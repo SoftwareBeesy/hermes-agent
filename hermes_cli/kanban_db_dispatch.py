@@ -1175,11 +1175,15 @@ def _owner_loss_is_infrastructure(
     * the run's worker fingerprint carries a DIFFERENT machine instantiation
       (``<boot_id>:<pid1_start>|<proc start>``) than the live one — the host rebooted or the
       container was recreated under the worker;
-    * the gateway left a clean-stop receipt for THIS boot that is not older than the run — a
-      planned restart (update, ``hermes gateway restart``), not a crash.
+    * the gateway left a clean-stop receipt for THIS boot, written by the process that held the
+      claim (the gateway records its own pid on stop), that is not older than the run — a planned
+      restart (update, ``hermes gateway restart``), not a crash. A receipt from another writer
+      never excuses this owner's death.
 
     An unclean gateway death on the same boot matches neither and keeps the pre-existing crash
-    accounting, as does a worker whose claim owner is still alive (or is us).
+    accounting, as does a worker whose claim owner is still alive (or is us). A receipt from
+    another process, or from an earlier boot, or older than the run, also keeps the old
+    accounting, fail closed.
     """
     owner = _claim_owner_pid(lock)
     if owner is None or owner == os.getpid() or _kb._pid_alive(owner):
@@ -1197,8 +1201,12 @@ def _owner_loss_is_infrastructure(
     receipt = _clean_stop_receipt()
     if receipt and live_epoch:
         at, boot = receipt.get("at"), receipt.get("boot_id")
+        writer = receipt.get("pid")
         if (
-            isinstance(at, (int, float))
+            isinstance(writer, int)
+            and not isinstance(writer, bool)
+            and writer == owner
+            and isinstance(at, (int, float))
             and isinstance(boot, str)
             and boot
             and boot == live_epoch.split(":", 1)[0]

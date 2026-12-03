@@ -84,7 +84,7 @@ def _state(conn, tid):
     return row["status"], row["consecutive_failures"], kinds, outcomes
 
 
-def _write_receipt(*, at: float | None = None) -> None:
+def _write_receipt(*, at: float | None = None, pid: int) -> None:
     from gateway.drain_control import current_instantiation_epoch
 
     epoch = current_instantiation_epoch()
@@ -94,7 +94,7 @@ def _write_receipt(*, at: float | None = None) -> None:
                 "at": time.time() if at is None else at,
                 "boot_id": epoch.split(":", 1)[0],
                 "epoch": epoch,
-                "pid": 1234,
+                "pid": pid,
             }
         ),
         encoding="utf-8",
@@ -123,9 +123,10 @@ def test_same_boot_clean_stop_receipt_reclaims(conn):
     """Planned gateway restart on the same boot: the receipt excuses the worker."""
     from gateway.drain_control import current_instantiation_epoch
 
-    _write_receipt()
+    owner = _dead_pid()
+    _write_receipt(pid=owner)
     tid = _running_card(
-        conn, claim_owner=_dead_pid(), worker_pid=_dead_pid(),
+        conn, claim_owner=owner, worker_pid=_dead_pid(),
         fingerprint=f"{current_instantiation_epoch()}|12345.67",
     )
 
@@ -135,6 +136,64 @@ def test_same_boot_clean_stop_receipt_reclaims(conn):
     assert status == "ready"
     assert failures == 0
     assert "reclaimed" in kinds and "gave_up" not in kinds
+
+
+def test_receipt_written_by_another_process_does_not_excuse_the_run(conn):
+    """A receipt identifies the instance, not just the boot: another writer cannot excuse us."""
+    from gateway.drain_control import current_instantiation_epoch
+
+    owner = _dead_pid()
+    other = _dead_pid()
+    while other == owner:
+        other = _dead_pid()
+    _write_receipt(pid=other)
+    tid = _running_card(
+        conn, claim_owner=owner, worker_pid=_dead_pid(),
+        fingerprint=f"{current_instantiation_epoch()}|12345.67",
+    )
+    row = conn.execute(
+        "SELECT claim_lock, worker_started_at, started_at FROM tasks WHERE id=?", (tid,)
+    ).fetchone()
+    lock = row["claim_lock"]
+    fingerprint = row["worker_started_at"]
+    started_at = kb._to_epoch(row["started_at"])
+
+    assert kbd._owner_loss_is_infrastructure(lock, fingerprint, started_at) is False
+
+    kbd.detect_crashed_workers(conn)
+
+    _, failures, kinds, _ = _state(conn, tid)
+    assert "reclaimed" not in kinds
+    assert "crashed" in kinds
+    assert failures == 1
+
+
+def test_receipt_with_non_int_pid_is_ignored(conn):
+    """Fail closed on a malformed receipt: a string pid is not a process identity."""
+    from gateway.drain_control import current_instantiation_epoch
+
+    epoch = current_instantiation_epoch()
+    (get_process_hermes_home() / kbd.CLEAN_STOP_RECEIPT_FILENAME).write_text(
+        json.dumps(
+            {
+                "at": time.time(),
+                "boot_id": epoch.split(":", 1)[0],
+                "epoch": epoch,
+                "pid": "1234",
+            }
+        ),
+        encoding="utf-8",
+    )
+    tid = _running_card(
+        conn, claim_owner=_dead_pid(), worker_pid=_dead_pid(),
+        fingerprint=f"{current_instantiation_epoch()}|12345.67",
+    )
+
+    kbd.detect_crashed_workers(conn)
+
+    _, failures, kinds, _ = _state(conn, tid)
+    assert "reclaimed" not in kinds
+    assert failures == 1
 
 
 def test_same_boot_without_receipt_still_charges_the_card(conn):
@@ -159,9 +218,10 @@ def test_stale_receipt_from_an_earlier_stop_does_not_excuse_a_later_run(conn):
     """A receipt older than the run cannot excuse it."""
     from gateway.drain_control import current_instantiation_epoch
 
-    _write_receipt(at=time.time() - 7200)
+    owner = _dead_pid()
+    _write_receipt(at=time.time() - 7200, pid=owner)
     tid = _running_card(
-        conn, claim_owner=_dead_pid(), worker_pid=_dead_pid(),
+        conn, claim_owner=owner, worker_pid=_dead_pid(),
         fingerprint=f"{current_instantiation_epoch()}|12345.67",
     )
 
