@@ -171,6 +171,11 @@ def _apply_project_board_wall(tool_name: str, args: dict, calling_task_id: Optio
     refused. Fail-open: an unreadable projects.db logs and behaves unscoped — kanban must not
     stop because the project store is corrupt."""
     try:
+        if cfg_get(load_config(), "kanban", "project_board_scope", default=True) is False:
+            return
+    except Exception:
+        pass
+    try:
         from hermes_cli import projects_db as pdb
         from tools.project_tools import _calling_session_project_id
 

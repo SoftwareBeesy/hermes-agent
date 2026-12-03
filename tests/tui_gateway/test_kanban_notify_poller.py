@@ -412,6 +412,30 @@ class TestProjectBoardWall:
         assert alpha in joined
         assert beta in joined
 
+    def test_scope_false_delivers_all_boards(self, tmp_path):
+        from hermes_constants import get_hermes_home
+
+        home = get_hermes_home()
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "config.yaml").write_text(
+            "kanban:\n  project_board_scope: false\n", encoding="utf-8"
+        )
+        kb.create_board("off-alpha")
+        kb.create_board("off-beta")
+        alpha = self._create_on("off-alpha", "off alpha")
+        beta = self._create_on("off-beta", "off beta")
+        self._complete_on("off-alpha", alpha, "off alpha summary")
+        self._complete_on("off-beta", beta, "off beta summary")
+        cwd = self._project(tmp_path, name="Alpha", board_slug="off-alpha")
+
+        texts = _collect_kanban_notifications({"session_key": SESSION_KEY, "cwd": cwd})
+
+        joined = "\n".join(str(t) for t in texts)
+        assert alpha in joined
+        assert "off alpha summary" in joined
+        assert beta in joined
+        assert "off beta summary" in joined
+
     def test_projects_db_error_fails_open(self, tmp_path, monkeypatch):
         kb.create_board("open-alpha")
         kb.create_board("open-beta")

@@ -36,6 +36,14 @@ def _scoped_session(tmp_path, *, board_slug=ALPHA_BOARD, name="Alpha"):
     return str(path)
 
 
+def _write_kanban_config(text):
+    from hermes_constants import get_hermes_home
+
+    home = get_hermes_home()
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.yaml").write_text(text, encoding="utf-8")
+
+
 def _titles_on(board):
     with kbc.connect(board=board) as conn:
         return {task.title for task in kb.list_tasks(conn)}
@@ -105,6 +113,32 @@ def test_project_without_a_board_reaches_only_default(boards, tmp_path):
     assert "on default" in _titles_on("default")
     assert "no board linked" in refused
     assert "on beta" not in _titles_on(BETA_BOARD)
+
+
+def test_scope_false_reopens_other_project_boards(boards, tmp_path):
+    _write_kanban_config("kanban:\n  project_board_scope: false\n")
+    _scoped_session(tmp_path)
+    try:
+        result = _create("cross board", board=BETA_BOARD)
+    finally:
+        clear_task_env_overrides(SESSION)
+
+    assert json.loads(result)["ok"] is True
+    assert "cross board" in _titles_on(BETA_BOARD)
+
+
+def test_missing_key_defaults_to_the_wall(boards, tmp_path):
+    _write_kanban_config("kanban:\n  auto_subscribe_on_create: self\n")
+    _scoped_session(tmp_path)
+    try:
+        result = _create("default wall")
+    finally:
+        clear_task_env_overrides(SESSION)
+
+    payload = json.loads(result)
+    assert payload["ok"] is True
+    assert "default wall" in _titles_on(ALPHA_BOARD)
+    assert "default wall" not in _titles_on(BETA_BOARD)
 
 
 def test_unscoped_caller_keeps_explicit_board_access(boards):

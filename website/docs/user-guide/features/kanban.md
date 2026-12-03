@@ -157,6 +157,12 @@ Per-board isolation is absolute:
   you really need cross-project refs, use free-text mentions and look
   them up by id manually).
 
+A session whose working directory belongs to a Hermes Project is confined to
+that project's linked board: `kanban_*` calls default to it, an explicit board
+from another project is refused, and notifications only cover that board. This
+is governed by `kanban.project_board_scope` (default `true`); set it to `false`
+only to deliberately let such a session reach every board.
+
 ### Managing boards from the CLI
 
 ```bash

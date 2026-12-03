@@ -1831,6 +1831,10 @@ DEFAULT_CONFIG = {
         # "self" (default): only cards assigned to this profile; "always": any assignee;
         # "off": never. The legacy boolean true still means "always" (false means "off").
         "auto_subscribe_on_create": "self",
+        # A session with a project only reaches that project's linked board and only receives
+        # that board's notifications. False is a deliberate escape (a profile that needs every
+        # board) and must be justified.
+        "project_board_scope": True,
         # Poll and deliver Kanban subscriptions from this gateway. Disable on profiles that do
         # not own notification subscriptions to avoid an idle five-second board probe.
         "notify_in_gateway": True,

@@ -580,9 +580,14 @@ def _collect_kanban_notifications(session: dict) -> list:
     # A project tab is a wall: when this session's cwd resolves to a project with a linked
     # board, deliver only that board's events. Fail-open (log + all boards) on a projects.db
     # read error — a corrupt project store must not silence kanban notifications.
+    try:
+        from hermes_cli.config import cfg_get, load_config
+        scope_enabled = cfg_get(load_config(), "kanban", "project_board_scope", default=True) is not False
+    except Exception:
+        scope_enabled = True
     boards = None
     cwd = session.get("cwd")
-    if cwd:
+    if scope_enabled and cwd:
         try:
             from hermes_cli import projects_db as _pdb
             with _pdb.connect_closing() as _pconn:

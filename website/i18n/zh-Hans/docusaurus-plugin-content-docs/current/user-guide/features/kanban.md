@@ -76,6 +76,8 @@ Hermes Kanban 是一个持久化任务看板，在所有 Hermes 配置文件之�
 - 为任务启动的 Worker 只能看到**其所在看板**的任务 —— 调度器在子进程环境中设置 `HERMES_KANBAN_BOARD`，worker 可访问的每个 `kanban_*` 工具都会读取它。
 - 不允许跨看板链接任务（保持 schema 简单；如果确实需要跨项目引用，请使用自由文本提及并通过 id 手动查找）。
 
+当会话的工作目录属于某个 Hermes Project 时，它被限制在该项目关联的看板上：`kanban_*` 调用默认使用该看板，显式指定其他项目的看板会被拒绝，通知也只覆盖该看板。这由 `kanban.project_board_scope` 控制（默认 `true`）；只有刻意让此类会话访问所有看板时才将其设为 `false`。
+
 ### 通过 CLI 管理看板
 
 ```bash

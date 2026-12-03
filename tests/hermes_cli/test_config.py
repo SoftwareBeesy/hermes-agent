@@ -1849,6 +1849,11 @@ def test_default_config_kanban_block_not_dropped_by_duplicate_key():
     assert "auto_decompose" in kanban
 
 
+def test_default_config_project_board_scope_is_on():
+    """The project-board wall is on by default; turning it off is a deliberate opt-out."""
+    assert DEFAULT_CONFIG["kanban"]["project_board_scope"] is True
+
+
 def test_default_config_has_no_duplicate_top_level_keys():
     """Guard against any duplicate key silently shadowing a default."""
     import ast
