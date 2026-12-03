@@ -159,9 +159,11 @@ Per-board isolation is absolute:
 
 A session whose working directory belongs to a Hermes Project is confined to
 that project's linked board: `kanban_*` calls default to it, an explicit board
-from another project is refused, and notifications only cover that board. This
-is governed by `kanban.project_board_scope` (default `true`); set it to `false`
-only to deliberately let such a session reach every board.
+other than the linked one (including `default`) is refused, and notifications
+only cover that board. A project **without** a linked board stays on the
+`default` board, and its notifications follow the same rule — only `default`.
+This is governed by `kanban.project_board_scope` (default `true`); set it to
+`false` only to deliberately let such a session reach every board.
 
 ### Managing boards from the CLI
 

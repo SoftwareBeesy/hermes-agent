@@ -397,11 +397,13 @@ class TestProjectBoardWall:
         assert beta not in joined
         assert "beta summary" not in joined
 
-    def test_project_without_a_board_falls_back_to_all_boards(self, tmp_path):
+    def test_project_without_a_board_stays_on_default_board(self, tmp_path):
         kb.create_board("free-alpha")
         kb.create_board("free-beta")
+        default = self._create_on(kb.DEFAULT_BOARD, "default event")
         alpha = self._create_on("free-alpha", "free alpha")
         beta = self._create_on("free-beta", "free beta")
+        self._complete_on(kb.DEFAULT_BOARD, default, "default summary")
         self._complete_on("free-alpha", alpha, "free alpha summary")
         self._complete_on("free-beta", beta, "free beta summary")
         cwd = self._project(tmp_path, name="Unlinked", board_slug=None)
@@ -409,8 +411,29 @@ class TestProjectBoardWall:
         texts = _collect_kanban_notifications({"session_key": SESSION_KEY, "cwd": cwd})
 
         joined = "\n".join(str(t) for t in texts)
-        assert alpha in joined
-        assert beta in joined
+        assert default in joined
+        assert "default summary" in joined
+        assert alpha not in joined
+        assert beta not in joined
+
+    def test_uppercase_linked_board_slug_still_delivers_that_board(self, tmp_path):
+        kb.create_board("wall-upper")
+        kb.create_board("other-upper")
+        linked = self._create_on("wall-upper", "linked event")
+        other = self._create_on("other-upper", "other event")
+        self._complete_on("wall-upper", linked, "linked summary")
+        self._complete_on("other-upper", other, "other summary")
+        cwd = self._project(tmp_path, name="Upper", board_slug="wall-upper")
+        with pdb.connect_closing() as conn:
+            conn.execute("UPDATE projects SET board_slug = ' WALL-UPPER ' WHERE primary_path = ?", (cwd,))
+            conn.commit()
+
+        texts = _collect_kanban_notifications({"session_key": SESSION_KEY, "cwd": cwd})
+
+        joined = "\n".join(str(t) for t in texts)
+        assert linked in joined
+        assert "linked summary" in joined
+        assert other not in joined
 
     def test_scope_false_delivers_all_boards(self, tmp_path):
         from hermes_constants import get_hermes_home
