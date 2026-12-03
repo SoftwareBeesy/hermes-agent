@@ -2021,6 +2021,26 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         if not ctx.timed_out:
             with suppress(Exception):
                 (_hermes_home / ".clean_shutdown").touch()
+            # Durable receipt for the kanban crash sweep: a worker whose claim owner is gone is
+            # infrastructure (planned restart), not a task failure. Read by
+            # hermes_cli.kanban_db_dispatch._owner_loss_is_infrastructure; stamped with the boot
+            # id and the stop instant so a later unclean death on the same boot is not excused.
+            with suppress(Exception):
+                from gateway.drain_control import current_instantiation_epoch
+                from hermes_cli.kanban_db_dispatch import CLEAN_STOP_RECEIPT_FILENAME
+
+                _epoch = current_instantiation_epoch()
+                (_hermes_home / CLEAN_STOP_RECEIPT_FILENAME).write_text(
+                    json.dumps(
+                        {
+                            "at": time.time(),
+                            "boot_id": _epoch.split(":", 1)[0],
+                            "epoch": _epoch,
+                            "pid": os.getpid(),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
         else:
             logger.info("Skipping .clean_shutdown marker — drain timed out with interrupted agents; "
                         "next startup will recover their interrupted turns.")

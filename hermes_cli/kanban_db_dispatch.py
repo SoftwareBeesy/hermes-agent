@@ -8,6 +8,7 @@ late-bound via ``_kb`` (import-cycle breaking) so monkeypatching
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import signal
@@ -1117,18 +1118,95 @@ def _classify_dead_worker_exit(
     return _DeadWorker(kind, code, error_text, "crashed", event_payload)
 
 
+# Durable receipt the gateway leaves behind on a CLEAN stop (planned restart, update, shutdown).
+# Read by ``_owner_loss_is_infrastructure`` so a worker that died with its gateway is reclaimed as
+# infrastructure instead of burning its card's breaker. One writer (gateway/run_shutdown.py).
+CLEAN_STOP_RECEIPT_FILENAME = ".kanban_clean_stop.json"
+
+
 @dataclass
 class _CrashSweep:
     """Everything ``detect_crashed_workers`` collects inside its reclaim txn."""
 
     crashed: list[str] = field(default_factory=list)
     rate_limited: list[str] = field(default_factory=list)
+    # Cards returned to their retry phase because the PROCESS that owned their claim is gone
+    # (gateway restart / host reboot): infrastructure, never a task failure.
+    reclaimed: list[str] = field(default_factory=list)
     # ``(task_id, pid, claimer, dead_worker)``: accounted after the txn via
     # ``_record_task_failure`` (needs its own write_txn).
     crash_details: list[tuple[str, int, str, _DeadWorker]] = field(default_factory=list)
     # Worker-exit observer payloads, fired only after every reclaim/accounting
     # txn has committed.
     exited_hook_payloads: list[dict] = field(default_factory=list)
+
+
+def _claim_owner_pid(lock: Optional[str]) -> Optional[int]:
+    """The PID encoded in a ``"<host>:<pid>"`` claim lock, when it carries one."""
+    tail = (lock or "").rsplit(":", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
+def _clean_stop_receipt() -> Optional[dict]:
+    """The last clean-stop receipt the gateway wrote, if it is still readable."""
+    try:
+        from hermes_constants import get_process_hermes_home
+
+        data = json.loads((get_process_hermes_home() / CLEAN_STOP_RECEIPT_FILENAME).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _owner_loss_is_infrastructure(
+    lock: Optional[str], worker_started_at: Any, run_started_at: Optional[float]
+) -> bool:
+    """Whether a dead worker was lost WITH the process that owned its claim.
+
+    A ``claim_lock`` names the dispatcher that spawned the worker. When that PID is gone, the
+    worker did not fail on its own: the process it was a child of — the gateway, or the whole
+    machine — went away with it. Booking that as a task failure charges the CARD for our own
+    downtime and, with three or more identical ``pid N not alive`` texts in one tick, trips the
+    systemic rule and parks every card on the board (the 2026-12-02 22:41 reboot did exactly
+    this: 16 cards gave_up at ``effective_limit: 1``).
+
+    Two independent proofs are accepted, both fail closed:
+
+    * the run's worker fingerprint carries a DIFFERENT machine instantiation
+      (``<boot_id>:<pid1_start>|<proc start>``) than the live one — the host rebooted or the
+      container was recreated under the worker;
+    * the gateway left a clean-stop receipt for THIS boot that is not older than the run — a
+      planned restart (update, ``hermes gateway restart``), not a crash.
+
+    An unclean gateway death on the same boot matches neither and keeps the pre-existing crash
+    accounting, as does a worker whose claim owner is still alive (or is us).
+    """
+    owner = _claim_owner_pid(lock)
+    if owner is None or owner == os.getpid() or _kb._pid_alive(owner):
+        return False
+    live_epoch = ""
+    with contextlib.suppress(Exception):
+        from gateway.drain_control import current_instantiation_epoch
+
+        live_epoch = current_instantiation_epoch()
+    recorded_epoch = ""
+    if isinstance(worker_started_at, str) and "|" in worker_started_at:
+        recorded_epoch = worker_started_at.rsplit("|", 1)[0]
+    if recorded_epoch and live_epoch and recorded_epoch != live_epoch:
+        return True
+    receipt = _clean_stop_receipt()
+    if receipt and live_epoch:
+        at, boot = receipt.get("at"), receipt.get("boot_id")
+        if (
+            isinstance(at, (int, float))
+            and isinstance(boot, str)
+            and boot
+            and boot == live_epoch.split(":", 1)[0]
+            and run_started_at is not None
+            and float(run_started_at) <= float(at) + 5
+        ):
+            return True
+    return False
 
 
 def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None) -> _CrashSweep:
@@ -1152,6 +1230,57 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
             if started_at is not None and time.time() - started_at < _kb._resolve_crash_grace_seconds():
                 continue
             if _worker_alive(row["worker_pid"], _kb._row_get(row, "worker_started_at")):
+                continue
+            # The process that owned this claim is gone: the worker was lost WITH the gateway or
+            # the machine, not by its own fault. Nothing about the CARD failed, so it goes back
+            # to its retry phase with the run booked as ``reclaimed`` and
+            # ``consecutive_failures`` untouched — a board-wide restart must never park cards.
+            if _owner_loss_is_infrastructure(
+                lock, _kb._row_get(row, "worker_started_at"), started_at
+            ):
+                pid = int(row["worker_pid"])
+                retry_status = _kb._retry_status_for_run(conn, row["id"])
+                payload = {
+                    "pid": pid,
+                    "claimer": lock,
+                    "retry_status": retry_status,
+                    "infrastructure": True,
+                    "reason": "claim_owner_gone",
+                }
+                cur = conn.execute(
+                    "UPDATE tasks SET status = ?, claim_lock = NULL, "
+                    "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL "
+                    "WHERE id = ? AND status = 'running' "
+                    "  AND worker_pid = ? AND claim_lock IS ?",
+                    (retry_status, row["id"], pid, row["claim_lock"]),
+                )
+                if cur.rowcount != 1:
+                    continue
+                run_id = _kb._end_run(
+                    conn,
+                    row["id"],
+                    outcome="reclaimed",
+                    status="reclaimed",
+                    error=(
+                        f"pid {pid} lost with the process that owned its claim ({lock}); "
+                        "booked as infrastructure, not a task failure"
+                    ),
+                    metadata=dict(payload),
+                )
+                _kb._append_event(conn, row["id"], "reclaimed", payload, run_id=run_id)
+                sweep.reclaimed.append(row["id"])
+                sweep.exited_hook_payloads.append(
+                    {
+                        "task_id": row["id"],
+                        "assignee": row["assignee"],
+                        "run_id": run_id,
+                        "worker_pid": pid,
+                        "exit_kind": "infrastructure_orphan",
+                        "exit_code": None,
+                        "outcome": "reclaimed",
+                        "retry_status": retry_status,
+                    }
+                )
                 continue
             # An ambiguous receipt holds the card while the attempt may still run; once nothing
             # can be executing it (a dead bound interpreter, or a run that never bound one): crash.
@@ -1307,6 +1436,9 @@ def detect_crashed_workers(conn: sqlite3.Connection, board: Optional[str] = None
     # requeues did NOT count a failure and are NOT crashes.
     detect_crashed_workers._last_auto_blocked = auto_blocked  # type: ignore[attr-defined]
     detect_crashed_workers._last_rate_limited = sweep.rate_limited  # type: ignore[attr-defined]
+    # Infrastructure reclaims (claim owner gone: gateway restart / reboot) count no failure and
+    # are NOT crashes; surfaced here for ``dispatch_once`` and for tests.
+    detect_crashed_workers._last_reclaimed = sweep.reclaimed  # type: ignore[attr-defined]
     # Fired only now, after the reclaim txn AND breaker accounting have
     # committed, so subscribers always observe fully durable board state.
     if sweep.exited_hook_payloads and _kb._kanban_observer_consumed("on_kanban_worker_exited"):
