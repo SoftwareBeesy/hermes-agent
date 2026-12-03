@@ -17,6 +17,7 @@ from unittest.mock import patch
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_notify as kbn
+from hermes_cli import projects_db as pdb
 from tui_gateway.server import (
     _collect_kanban_notifications,
     _format_kanban_event_text,
@@ -348,3 +349,85 @@ class TestNotificationPollerLoopKanbanWiring:
         assert any(tid in text for text in submits), submits
         assert session["_kanban_pending"] == []
         assert session["running"] is True
+
+
+class TestProjectBoardWall:
+    """A project tab's cwd narrows delivery to the project's linked board."""
+
+    @staticmethod
+    def _create_on(board: str, title: str) -> str:
+        conn = kbc.connect(board=board)
+        try:
+            tid = kb.create_task(conn, title=title, assignee="worker")
+            kbn.add_notify_sub(conn, task_id=tid, platform="tui", chat_id=SESSION_KEY)
+            return tid
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _complete_on(board: str, tid: str, summary: str) -> None:
+        conn = kbc.connect(board=board)
+        try:
+            kb.complete_task(conn, tid, summary=summary)
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _project(tmp_path, *, name: str, board_slug):
+        path = tmp_path / name.lower()
+        path.mkdir()
+        with pdb.connect_closing() as conn:
+            pdb.create_project(conn, name=name, primary_path=str(path), board_slug=board_slug)
+        return str(path)
+
+    def test_only_the_linked_board_is_delivered(self, tmp_path):
+        kb.create_board("wall-alpha")
+        kb.create_board("wall-beta")
+        alpha = self._create_on("wall-alpha", "alpha event")
+        beta = self._create_on("wall-beta", "beta event")
+        self._complete_on("wall-alpha", alpha, "alpha summary")
+        self._complete_on("wall-beta", beta, "beta summary")
+        cwd = self._project(tmp_path, name="Alpha", board_slug="wall-alpha")
+
+        texts = _collect_kanban_notifications({"session_key": SESSION_KEY, "cwd": cwd})
+
+        joined = "\n".join(str(t) for t in texts)
+        assert alpha in joined
+        assert "alpha summary" in joined
+        assert beta not in joined
+        assert "beta summary" not in joined
+
+    def test_project_without_a_board_falls_back_to_all_boards(self, tmp_path):
+        kb.create_board("free-alpha")
+        kb.create_board("free-beta")
+        alpha = self._create_on("free-alpha", "free alpha")
+        beta = self._create_on("free-beta", "free beta")
+        self._complete_on("free-alpha", alpha, "free alpha summary")
+        self._complete_on("free-beta", beta, "free beta summary")
+        cwd = self._project(tmp_path, name="Unlinked", board_slug=None)
+
+        texts = _collect_kanban_notifications({"session_key": SESSION_KEY, "cwd": cwd})
+
+        joined = "\n".join(str(t) for t in texts)
+        assert alpha in joined
+        assert beta in joined
+
+    def test_projects_db_error_fails_open(self, tmp_path, monkeypatch):
+        kb.create_board("open-alpha")
+        kb.create_board("open-beta")
+        alpha = self._create_on("open-alpha", "open alpha")
+        beta = self._create_on("open-beta", "open beta")
+        self._complete_on("open-alpha", alpha, "open alpha summary")
+        self._complete_on("open-beta", beta, "open beta summary")
+
+        def fail_lookup(*args, **kwargs):
+            raise OSError("projects.db unavailable")
+
+        monkeypatch.setattr(pdb, "project_for_path", fail_lookup)
+        texts = _collect_kanban_notifications(
+            {"session_key": SESSION_KEY, "cwd": str(tmp_path / "broken")}
+        )
+
+        joined = "\n".join(str(t) for t in texts)
+        assert alpha in joined
+        assert beta in joined

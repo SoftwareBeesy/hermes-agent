@@ -577,13 +577,29 @@ def _collect_kanban_notifications(session: dict) -> list:
         from hermes_cli import kanban_db as _kb
     except Exception:
         return []
-    try:
-        boards = _kb.list_boards(include_archived=False)
-    except Exception:
+    # A project tab is a wall: when this session's cwd resolves to a project with a linked
+    # board, deliver only that board's events. Fail-open (log + all boards) on a projects.db
+    # read error — a corrupt project store must not silence kanban notifications.
+    boards = None
+    cwd = session.get("cwd")
+    if cwd:
         try:
-            boards = [_kb.read_board_metadata(_kb.DEFAULT_BOARD)]
+            from hermes_cli import projects_db as _pdb
+            with _pdb.connect_closing() as _pconn:
+                _proj = _pdb.project_for_path(_pconn, cwd)
+                _wall = (_proj.board_slug or "").strip() if _proj else ""
+            if _wall:
+                boards = [_kb.read_board_metadata(_wall)]
         except Exception:
-            return []
+            logger.warning("kanban notify: project board wall unavailable; using all boards", exc_info=True)
+    if boards is None:
+        try:
+            boards = _kb.list_boards(include_archived=False)
+        except Exception:
+            try:
+                boards = [_kb.read_board_metadata(_kb.DEFAULT_BOARD)]
+            except Exception:
+                return []
     # dict keyed by resolved DB identity: first slug per DB wins (a pinned HERMES_KANBAN_DB aliases slugs).
     unique = {}
     for slug, resolved in (_kb_board_key(_kb, board_meta) for board_meta in boards):
