@@ -1,7 +1,8 @@
 import { host } from '@hermes/plugin-sdk'
 import type { ReactNode } from 'react'
 
-import { botRosterKey } from './data'
+import { botRosterKey, saveBotMeta } from './data'
+import { isBotPinned } from './hidden-bots'
 import type { useBots } from './i18n'
 import type { RosterGroupRow } from './roster-pane-derivation'
 import { GatewayKindGlyph, GatewaySectionHeading, RosterSectionHeader } from './roster-sections'
@@ -16,6 +17,8 @@ import {
   moveBotSection,
   moveBotsToSection,
   moveGroupChatsToSection,
+  PINNED_SECTION_ID,
+  PINNED_SECTION_KEY,
   UNASSIGNED_SECTION_KEY
 } from './user-sections'
 import { SectionDropZone, UserSectionHeader } from './user-sections-ui'
@@ -72,14 +75,53 @@ export function rosterSectionRenderers({
   // `keyPrefix` keeps row keys unique across the gateway buckets.
   type UserSectionRow = { bot: RosterRow; kind?: 'bot' } | RosterGroupRow
 
+  const isPinnedRow = (row: UserSectionRow) => row.kind !== 'group' && isBotPinned(row.bot, allMeta)
+
+  // Pinned is a plain foldable band: no rename/delete/move menu and no drop
+  // zone, because it is derived membership, not a section the user owns.
+  const renderPinnedBlock = (rows: UserSectionRow[], key: string) => {
+    const collapsed = rosterSectionCollapsed(key)
+
+    return (
+      <div className="min-w-0" key={key}>
+        <RosterSectionHeader
+          collapsed={collapsed}
+          count={rows.length}
+          icon="pinned"
+          label={b.roster.pinned}
+          onToggle={() => toggleRosterSection(key)}
+        />
+        {collapsed ? null : (
+          <div className="grid min-w-0 gap-0.5">
+            {rows.map(row => (row.kind === 'group' ? renderGroupRow(row) : renderBotRow(row.bot, `${key}:`)))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const renderUserSections = (rows: UserSectionRow[], keyPrefix = '') => {
-    // No sections made: the plain list, exactly as before this feature.
+    // No sections made: the plain list, exactly as before this feature — but
+    // pinned bots still gather into their own block above it.
     if (!userSections.length) {
-      return rows.map(row => (row.kind === 'group' ? renderGroupRow(row) : renderBotRow(row.bot, keyPrefix)))
+      const pinnedRows = rows.filter(isPinnedRow)
+
+      if (!pinnedRows.length) {
+        return rows.map(row => (row.kind === 'group' ? renderGroupRow(row) : renderBotRow(row.bot, keyPrefix)))
+      }
+
+      const pinnedKey = `${keyPrefix}${PINNED_SECTION_KEY}`
+
+      return [
+        renderPinnedBlock(pinnedRows, pinnedKey),
+        ...rows
+          .filter(row => !isPinnedRow(row))
+          .map(row => (row.kind === 'group' ? renderGroupRow(row) : renderBotRow(row.bot, keyPrefix)))
+      ]
     }
 
     const nested = Boolean(keyPrefix)
-    const blocks = groupRowsBySection(rows, userSections, allMeta, groupRooms)
+    const blocks = groupRowsBySection(rows, userSections, allMeta, groupRooms, isPinnedRow)
 
     return (
       blocks
@@ -88,9 +130,18 @@ export function rosterSectionRenderers({
         // Inside a gateway bucket the same empty section would repeat under
         // every connection, so there it only appears while a drag is in flight
         // (as the drop target it exists for); the row menu files into it
-        // regardless.
-        .filter(block => block.rows.length || (block.id && (!nested || dragging)))
+        // regardless. Pinned only exists when it has rows, and is never a drop
+        // target, so it bypasses that empty-heading rule entirely.
+        .filter(block =>
+          block.id === PINNED_SECTION_ID
+            ? block.rows.length > 0
+            : block.rows.length || (block.id && (!nested || dragging))
+        )
         .map(block => {
+          if (block.id === PINNED_SECTION_ID) {
+            return renderPinnedBlock(block.rows, `${keyPrefix}${PINNED_SECTION_KEY}`)
+          }
+
           const key = `${keyPrefix}${block.id ? `user-section:${block.id}` : UNASSIGNED_SECTION_KEY}`
           const collapsed = rosterSectionCollapsed(key)
           const order = userSections.findIndex(section => section.id === block.id)
@@ -117,7 +168,16 @@ export function rosterSectionRenderers({
                 const bot = roster.find(row => botRosterKey(row) === rosterKey)
 
                 if (bot) {
-                  void moveBotsToSection([bot], block.id)
+                  // Dropping a pinned bot into a named section (or Unassigned)
+                  // has to unpin it too, or the drop looks like it did nothing.
+                  // Sequential writes: one for the pin, then the section move.
+                  void (async () => {
+                    if (isBotPinned(bot, allMeta)) {
+                      await saveBotMeta(bot, { pinned: false })
+                    }
+
+                    await moveBotsToSection([bot], block.id)
+                  })()
                 }
               }}
             >
