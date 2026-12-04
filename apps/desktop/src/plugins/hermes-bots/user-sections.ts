@@ -35,6 +35,8 @@ export type SectionDialogState =
   null | { bot?: RosterRow; group?: string; mode: 'create' } | { id: string; mode: 'rename'; name: string }
 
 export const UNASSIGNED_SECTION_KEY = 'section:unassigned'
+export const PINNED_SECTION_ID = 'pinned'
+export const PINNED_SECTION_KEY = 'section:pinned'
 export const BOT_SECTIONS_KEY = 'bot-sections-v1'
 
 export interface BotSection {
@@ -365,6 +367,29 @@ export interface SectionBlock<TRow> {
   rows: TRow[]
 }
 
+/** The outer bands of the roster, top to bottom: Pinned, suites, repos, any
+ *  other named section, then Unassigned. Pure so the pane and its tests agree
+ *  on one order. */
+export function sectionOrderClass(id: null | string): 0 | 1 | 2 | 3 | 4 {
+  if (id === PINNED_SECTION_ID) {
+    return 0
+  }
+
+  if (id === null) {
+    return 4
+  }
+
+  if (id.startsWith('suite-')) {
+    return 1
+  }
+
+  if (id.startsWith('repo-')) {
+    return 2
+  }
+
+  return 3
+}
+
 /**
  * Split roster rows into section blocks, in section order, with Unassigned
  * last. Pure, and returns EVERY row exactly once: a row whose `sectionId`
@@ -372,20 +397,34 @@ export interface SectionBlock<TRow> {
  * vanishing, which is what makes deleting a section safe. Group rows seat per
  * their room record's `sectionId` (`rooms`); a group with no room yet is
  * unassigned.
+ *
+ * When `isPinnedRow` is supplied, pinned bots leave their own section for a
+ * Pinned block at the very top (in the order they arrived), the remaining
+ * blocks sort by `sectionOrderClass`, and groups still never pin. Without it
+ * the order is exactly the historic section order plus Unassigned.
  */
 export function groupRowsBySection<TRow extends { bot?: RosterRow } | RosterRow>(
   rows: TRow[],
   sections: unknown,
   metaByName: Record<string, BotMeta>,
-  groupRooms: Record<string, GroupChat> = {}
+  groupRooms: Record<string, GroupChat> = {},
+  isPinnedRow?: (row: TRow) => boolean
 ): SectionBlock<TRow>[] {
   const list = normalizeBotSections(sections)
   const known = new Set(list.map(s => s.id))
   const byId = new Map<string, TRow[]>(list.map(s => [s.id, [] as TRow[]]))
   const loose: TRow[] = []
+  const pinned: TRow[] = []
 
   for (const row of rows || []) {
     const group = (row as { kind?: string; name?: string })?.kind === 'group' ? row : null
+
+    // A group chat is never pinned, even if a caller's predicate says so.
+    if (isPinnedRow && !group && isPinnedRow(row)) {
+      pinned.push(row)
+
+      continue
+    }
 
     // A gateway room is not a Desktop room record: a same-name one must not seat it.
     const id = group
@@ -399,7 +438,15 @@ export function groupRowsBySection<TRow extends { bot?: RosterRow } | RosterRow>
     }
   }
 
-  const blocks: SectionBlock<TRow>[] = list.map(section => ({
+  // Stable sort by band: `index` breaks ties so `$botSections` order survives.
+  const ordered = isPinnedRow
+    ? list
+        .map((section, index) => ({ index, section }))
+        .sort((a, b) => sectionOrderClass(a.section.id) - sectionOrderClass(b.section.id) || a.index - b.index)
+        .map(entry => entry.section)
+    : list
+
+  const blocks: SectionBlock<TRow>[] = ordered.map(section => ({
     id: section.id,
     key: `section:${section.id}`,
     name: section.name,
@@ -407,6 +454,10 @@ export function groupRowsBySection<TRow extends { bot?: RosterRow } | RosterRow>
   }))
 
   blocks.push({ id: null, key: UNASSIGNED_SECTION_KEY, name: '', rows: loose })
+
+  if (pinned.length) {
+    blocks.unshift({ id: PINNED_SECTION_ID, key: PINNED_SECTION_KEY, name: '', rows: pinned })
+  }
 
   return blocks
 }
