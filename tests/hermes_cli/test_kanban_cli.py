@@ -281,6 +281,62 @@ def test_run_slash_reclaim_running_task(kanban_home):
     assert "ready" in out2.lower()
 
 
+# ---------------------------------------------------------------------------
+# completion-contract placeholder guard + sanctioned rebind
+# ---------------------------------------------------------------------------
+
+PR_URL = "https://github.com/acme/repo/pull/7"
+
+
+def _seed_legacy_placeholder_cli():
+    """Seed the legacy row the repair under test targets: create defaults to local-only,
+    the UPDATE replays what older versions persisted (fixture, not a repair path)."""
+    with kbc.connect_closing() as conn:
+        tid = kb.create_task(conn, title="legacy placeholder card")
+        conn.execute("UPDATE tasks SET completion_contract='OWNER/REPO' WHERE id = ?", (tid,))
+        conn.execute(
+            "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'pr_acceptance', ?, ?)",
+            (tid, json.dumps({"pr_url": PR_URL}), 1700000000),
+        )
+        conn.commit()
+    return tid
+
+
+def test_kanban_edit_rebinds_placeholder_contract(kanban_home):
+    """The sanctioned repair path: `edit --completion-contract` rebinds a legacy
+    OWNER/REPO row to the PR the acceptance gate already recorded, with the
+    reason audited on a contract_rebound event."""
+    tid = _seed_legacy_placeholder_cli()
+    out = kc.run_slash(f"edit {tid} --completion-contract {PR_URL} --contract-reason 'gate recorded it'")
+    assert "Edited" in out, out
+    with kbc.connect_closing() as conn:
+        assert kb.get_task(conn, tid).completion_contract == PR_URL
+        events = [event.kind for event in kb.list_events(conn, tid)]
+    assert "contract_rebound" in events
+
+
+def test_kanban_edit_rejects_rebind_without_completion_contract_flag(kanban_home):
+    """`--contract-reason` alone is refused before any edit runs; the card is untouched."""
+    tid = _seed_legacy_placeholder_cli()
+    out = kc.run_slash(f"edit {tid} --contract-reason 'no contract given'")
+    assert "--completion-contract" in out
+    with kbc.connect_closing() as conn:
+        assert kb.get_task(conn, tid).completion_contract == "OWNER/REPO"
+
+
+def test_kanban_create_rejects_placeholder_contract_cli(kanban_home):
+    """`create --completion-contract OWNER/REPO` exits 2 with the repair hint and
+    creates nothing — the placeholder is documentation, not a repository."""
+    parser = argparse.ArgumentParser(prog="hermes", add_help=False)
+    sub = parser.add_subparsers(dest="command")
+    kc.build_parser(sub)
+    args = parser.parse_args(
+        ["kanban", "create", "placeholder card", "--completion-contract", "OWNER/REPO"])
+    assert kc.kanban_command(args) == 2
+    with kbc.connect_closing() as conn:
+        assert kb.list_tasks(conn, limit=100) == []
+
+
 
 
 # ---------------------------------------------------------------------------
