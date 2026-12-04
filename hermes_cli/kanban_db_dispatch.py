@@ -2064,10 +2064,10 @@ def _tick_spawn_budget(
 
 
 def _admission_allows_spawn(result: DispatchResult, min_free_mib: Optional[int]) -> bool:
-    """Re-lê MemAvailable/PSI imediatamente antes de cada spawn; registra o motivo uma vez.
-
-    O orçamento do tick pode ter sido calculado com a RAM de há milissegundos —
-    exatamente a janela em que o OOM killer agiu no incidente de 04/12."""
+    """Re-lê MemAvailable/PSI imediatamente antes de cada spawn; registra e loga o motivo
+    uma vez por tick — ``result.admission_blocked`` é a marca do tick: uma queda no meio do
+    tick atinge ready e review no mesmo tick, e não re-loga. O orçamento do tick pode ter
+    sido calculado com a RAM de há milissegundos — a janela em que o OOM killer agiu em 04/12."""
     sample = _system_memory_sample()
     psi_sample = _system_pressure_sample()
     slots, reason = admission_slots(sample=sample, psi=psi_sample, min_free_mib=min_free_mib)
@@ -2075,11 +2075,11 @@ def _admission_allows_spawn(result: DispatchResult, min_free_mib: Optional[int])
         return True
     if result.admission_blocked is None:
         result.admission_blocked = reason
-    _kb._log.warning(
-        "kanban dispatch: admission gate refused (%s) right before spawn; "
-        "worker deferred, not dropped",
-        reason,
-    )
+        _kb._log.warning(
+            "kanban dispatch: admission gate refused (%s) right before spawn; "
+            "worker deferred, not dropped",
+            reason,
+        )
     return False
 
 

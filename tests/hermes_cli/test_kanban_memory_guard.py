@@ -17,6 +17,10 @@ Covers the two safeguards added in response:
 
 from __future__ import annotations
 
+import argparse
+import json
+import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -527,3 +531,201 @@ def test_daemon_resolves_min_free_mib_every_tick(kanban_home, monkeypatch):
         on_tick=lambda _res: stop.set() if len(seen) >= 2 else None,
     )
     assert seen == [6144, 2048]
+
+
+# ---------------------------------------------------------------------------
+# Card RAMADMIT: vagas × lote × fronteiras
+# ---------------------------------------------------------------------------
+
+
+def test_admission_one_ram_slot_admits_one_of_ten(
+    kanban_home, all_assignees_spawnable, monkeypatch,
+):
+    """1 vaga de RAM e 10 cards prontos → exatamente 1 admitido (card, textual).
+
+    Folga de 500 MiB (300..599) sobre o piso → 500 // 300 = 1 vaga; não houve
+    recusa por piso: houve 1 vaga e ela foi usada — ``admission_blocked`` vazio.
+    """
+    # Total 8 GiB: fração livre ~56% mantém o guard de pressão relativa em "ok".
+    sample = {"mem_available_kib": (4096 + 500) * 1024, "mem_total_kib": 8 * GIB}
+    monkeypatch.setattr(kbd, "_system_memory_sample", lambda: sample)
+    spawns = []
+
+    def fake_spawn(task, workspace, board=None):
+        spawns.append(task.id)
+        return os.getpid()
+
+    with kbc.connect() as conn:
+        tasks = [kb.create_task(conn, title=f"t{i}", assignee="alice") for i in range(10)]
+        res = kbd.dispatch_once(conn, spawn_fn=fake_spawn)
+
+    assert len(spawns) == 1
+    assert spawns == [tasks[0]]
+    assert res.admission_blocked is None
+    assert res.memory_pressure is None
+    with kbc.connect() as conn:
+        statuses = {row.id: row.status for row in kb.list_tasks(conn)}
+    assert statuses[tasks[0]] == "running"
+    for tid in tasks[1:]:
+        assert statuses[tid] == "ready"
+
+
+def test_admission_batch_capped_at_max_batch(
+    kanban_home, all_assignees_spawnable, monkeypatch,
+):
+    """Memória folgada (10 GiB sobre o piso) admite no teto ADMISSION_MAX_BATCH,
+    e o restante é adiamento, não perda: o tick seguinte admite mais 4."""
+    # 14336 MiB livres de 64 GiB: ~22% — acima dos 15% do guard relativo.
+    sample = {
+        "mem_available_kib": (4096 + 10 * 1024) * 1024,
+        "mem_total_kib": 64 * GIB,
+    }
+    monkeypatch.setattr(kbd, "_system_memory_sample", lambda: sample)
+    spawns = []
+
+    def fake_spawn(task, workspace, board=None):
+        spawns.append(task.id)
+        return os.getpid()
+
+    with kbc.connect() as conn:
+        for i in range(10):
+            kb.create_task(conn, title=f"t{i}", assignee="alice")
+        res = kbd.dispatch_once(conn, spawn_fn=fake_spawn)
+
+    assert len(spawns) == kbmg.ADMISSION_MAX_BATCH == 4
+    assert res.admission_blocked is None
+    with kbc.connect() as conn:
+        statuses = {row.id: row.status for row in kb.list_tasks(conn)}
+    assert all(statuses[tid] == "running" for tid in spawns)
+    assert sum(1 for s in statuses.values() if s == "ready") == 6
+
+    # Segundo tick com a mesma memória: mais ADMISSION_MAX_BATCH spawns.
+    spawns.clear()
+    with kbc.connect() as conn:
+        res2 = kbd.dispatch_once(conn, spawn_fn=fake_spawn)
+    assert len(spawns) == kbmg.ADMISSION_MAX_BATCH == 4
+    assert res2.admission_blocked is None
+
+
+def test_admission_slots_boundaries():
+    """Os números do card num só lugar (unitário, sem board)."""
+    min_free = kbmg.ADMISSION_MIN_FREE_MIB_DEFAULT  # 4096
+
+    def sample(available_mib, **extra):
+        base = {"mem_available_kib": available_mib * 1024, "mem_total_kib": 64 * GIB}
+        base.update(extra)
+        return base
+
+    def slots(available_mib, psi=None, **extra):
+        return kbmg.admission_slots(sample=sample(available_mib, **extra), psi=psi or {})
+
+    # Piso e faixa estreita: toda recusa carrega motivo "floor" — nenhum
+    # caminho devolve (0, "").
+    assert slots(min_free) == (0, "floor")
+    assert slots(min_free + 299) == (0, "floor")
+    assert slots(min_free + 300) == (1, "")
+    assert slots(min_free + 599) == (1, "")
+    assert slots(min_free + 600) == (2, "")
+    assert slots(min_free + 10 * 1024) == (kbmg.ADMISSION_MAX_BATCH, "")
+    # Amostra vazia / mem_available_kib ausente: sem restrição (fail-open).
+    assert kbmg.admission_slots(sample={}, psi={}) == (None, "")
+    assert kbmg.admission_slots(sample={"mem_total_kib": 64 * GIB}, psi={}) == (None, "")
+    # Swap: livre < 1 GiB com swap configurado recusa; SwapTotal=0 não tem
+    # swap para esgotar — sem restrição.
+    assert slots(
+        min_free + 10 * 1024,
+        swap_total_kib=4 * GIB, swap_free_kib=512 * 1024,
+    ) == (0, "swap")
+    assert slots(
+        min_free + 10 * 1024, swap_total_kib=0, swap_free_kib=0,
+    ) == (kbmg.ADMISSION_MAX_BATCH, "")
+    # PSI: 4.9 passa, 5.1 recusa.
+    assert slots(min_free + 10 * 1024, psi={"memory": {"some_avg60": 4.9}}) == (
+        kbmg.ADMISSION_MAX_BATCH, "",
+    )
+    assert slots(min_free + 10 * 1024, psi={"memory": {"some_avg60": 5.1}}) == (0, "psi")
+
+
+def test_admission_midtick_refusal_logs_once_per_tick(
+    kanban_home, all_assignees_spawnable, monkeypatch, caplog,
+):
+    """Memória que cai entre o orçamento e o primeiro spawn: 1 warning, 0 spawns.
+
+    O ``result.admission_blocked`` é a marca do tick — a recusa no meio do tick
+    atinge ready e review no mesmo tick, e não re-loga por lane.
+    """
+    ok = {"mem_available_kib": (4096 + 10 * 1024) * 1024, "mem_total_kib": 64 * GIB}
+    bad = {"mem_available_kib": 3 * GIB, "mem_total_kib": 64 * GIB}
+    reads = [ok, bad, bad]  # orçamento do tick, pré-spawn ready, pré-spawn review
+    monkeypatch.setattr(kbd, "_system_memory_sample", lambda: reads.pop(0))
+    spawns = []
+
+    def fake_spawn(task, workspace, board=None):
+        spawns.append(task.id)
+        return os.getpid()
+
+    with kbc.connect() as conn:
+        ready_id = kb.create_task(conn, title="ready", assignee="alice")
+        review_id = kb.create_task(conn, title="review", assignee="alice")
+        conn.execute("UPDATE tasks SET status = 'review' WHERE id = ?", (review_id,))
+        with caplog.at_level(logging.WARNING):
+            res = kbd.dispatch_once(conn, spawn_fn=fake_spawn)
+
+    assert reads == []
+    assert not spawns
+    assert res.admission_blocked == "floor"
+    warnings = [r for r in caplog.records if "admission gate refused" in r.getMessage()]
+    assert len(warnings) == 1
+    with kbc.connect() as conn:
+        assert kb.get_task(conn, ready_id).status == "ready"
+        assert kb.get_task(conn, review_id).status == "review"
+
+
+# ---------------------------------------------------------------------------
+# CLI `hermes kanban dispatch` mostra admission_blocked (humano e --json)
+# ---------------------------------------------------------------------------
+
+
+def test_dispatch_cli_dry_run_reports_admission_blocked(
+    kanban_home, all_assignees_spawnable, monkeypatch, capsys,
+):
+    """Doc (kanban.md) promete admission_blocked=<motivo> no --dry-run: o CLI
+    humano mostra o campo quando houve recusa — e não quando não houve."""
+    from hermes_cli.kanban import _cmd_dispatch
+
+    args = argparse.Namespace(dry_run=True, max=None, failure_limit=2, json=False)
+
+    monkeypatch.setattr(kbd, "_system_memory_sample", lambda: _free_sample(3))
+    with kbc.connect() as conn:
+        kb.create_task(conn, title="a", assignee="alice")
+    _cmd_dispatch(args)
+    out = capsys.readouterr().out
+    assert "admission_blocked=floor" in out
+
+    # Sem recusa: campo ausente (não impresso).
+    monkeypatch.setattr(kbd, "_system_memory_sample", lambda: _free_sample(5))
+    _cmd_dispatch(args)
+    assert "admission_blocked" not in capsys.readouterr().out
+
+
+def test_dispatch_cli_json_admission_blocked_only_when_refused(
+    kanban_home, all_assignees_spawnable, monkeypatch, capsys,
+):
+    """No --json, admission_blocked entra só quando houve recusa — campo
+    ausente, nunca None literal."""
+    from hermes_cli.kanban import _cmd_dispatch
+
+    args = argparse.Namespace(dry_run=True, max=None, failure_limit=2, json=True)
+
+    monkeypatch.setattr(kbd, "_system_memory_sample", lambda: _free_sample(3))
+    with kbc.connect() as conn:
+        kb.create_task(conn, title="a", assignee="alice")
+    _cmd_dispatch(args)
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["admission_blocked"] == "floor"
+
+    monkeypatch.setattr(kbd, "_system_memory_sample", lambda: _free_sample(5))
+    _cmd_dispatch(args)
+    payload = json.loads(capsys.readouterr().out)
+    assert "admission_blocked" not in payload
+    assert payload["memory_pressure"] is None
