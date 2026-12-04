@@ -310,6 +310,12 @@ _SPECS = [
         _arg("--body", help="Replace the task body"),
         _arg("--priority", type=int, help="Replace the task priority"),
         _arg("--result", help="Backfilled task result text for a done task"),
+        _arg("--completion-contract", metavar="VALUE",
+             help="Rebind an UNEXECUTABLE (placeholder) completion contract to the real <owner>/<repo> "
+                  "or the exact PR URL already recorded as acceptance evidence. Refused for contracts "
+                  "that are already executable, and for local-only."),
+        _arg("--contract-reason", metavar="TEXT",
+             help="Why the contract is being rebound (recorded in the contract_rebound event)"),
         *_STEP_HANDOFF,
     ], help="Edit task fields or recovery fields on an already-completed task"),
     _cmd("block", [
