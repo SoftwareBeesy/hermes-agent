@@ -179,6 +179,9 @@ def admission_slots(
     ):
         return 0, "psi"
     headroom_mib = mem_available_kib // 1024 - min_free
-    if headroom_mib <= 0:
+    slots = min(headroom_mib // ADMISSION_WORKER_FOOTPRINT_MIB, ADMISSION_MAX_BATCH)
+    if slots <= 0:
+        # Toda recusa carrega motivo: na faixa estreita (1..299 MiB de folga,
+        # headroom insuficiente para um worker inteiro) quem manda é o piso.
         return 0, "floor"
-    return min(headroom_mib // ADMISSION_WORKER_FOOTPRINT_MIB, ADMISSION_MAX_BATCH), ""
+    return slots, ""
