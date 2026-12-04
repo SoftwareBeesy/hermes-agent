@@ -461,7 +461,8 @@ def _neutralize_kanban_memory_guard(request, monkeypatch):
     """Pin the kanban dispatcher's memory guard to "no data" for every test.
 
     The dispatcher consults live system memory before spawning (OOF-30/
-    OOF-77: memory-derived default cap + pressure-based spawn restriction).
+    OOF-77: memory-derived default cap + pressure-based spawn restriction,
+    plus the RAM-free admission gate, RAMADMIT).
     Left un-patched, dispatch tests would pass or fail based on how loaded
     the CI runner happens to be. Defaulting the sample to ``{}`` makes the
     derived cap ``None`` and the pressure level ``"unknown"`` — i.e. the
@@ -473,9 +474,15 @@ def _neutralize_kanban_memory_guard(request, monkeypatch):
         return
     try:
         from hermes_cli import kanban_db_dispatch as _kbd_mod
+        from hermes_cli import kanban_db_memory_guard as _kbmg_mod
     except Exception:
         return
-    monkeypatch.setattr(_kbd_mod, "_system_memory_sample", dict, raising=False)
+    for _mem_mod in (_kbd_mod, _kbmg_mod):
+        # O fallback interno de _memory_pressure_level lê o seam no módulo
+        # guard; os call sites do dispatch leem o re-export. Neutralizar os
+        # dois namespaces mantém o contrato independente de quem chama.
+        monkeypatch.setattr(_mem_mod, "_system_memory_sample", dict, raising=False)
+    monkeypatch.setattr(_kbd_mod, "_system_pressure_sample", dict, raising=False)
 
 
 @pytest.fixture(autouse=True)
