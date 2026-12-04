@@ -33,9 +33,10 @@ _CORRUPT_DB_MARKERS = ("file is not a database", "database disk image is malform
 class _DispatcherSettings:
     """``kanban.*`` dispatch settings, resolved at boot.
 
-    The concurrency caps (``max_spawn``, ``max_in_progress``,
-    ``max_in_progress_per_profile``) are re-read every tick by
-    :meth:`_KanbanDispatcher.refresh_caps`; everything else needs a restart.
+    Os caps de concorrência (``max_spawn``, ``max_in_progress``,
+    ``max_in_progress_per_profile``) e o piso de admissão ``min_free_mib``
+    são relidos a cada tick por :meth:`_KanbanDispatcher.refresh_caps`;
+    todo o resto exige restart.
     """
 
     interval: float
@@ -46,6 +47,7 @@ class _DispatcherSettings:
     reconcile_orphans: bool
     default_assignee: Optional[str]
     max_in_progress_per_profile: Optional[int]
+    min_free_mib: Optional[int] = None
 
 
 def _resolve_dispatcher_settings(kanban_cfg: dict, kb: Any) -> _DispatcherSettings:
@@ -106,6 +108,18 @@ def _resolve_dispatcher_settings(kanban_cfg: dict, kb: Any) -> _DispatcherSettin
         logger.info("kanban dispatcher: default_assignee=%r (unassigned ready tasks "
                     "will route to this profile)", default_assignee)
 
+    # Piso de admissão por RAM livre (RAMADMIT): o dispatcher recusa workers
+    # novos quando MemAvailable cai abaixo disto. None mantém o default embutido.
+    raw_min_free = kanban_cfg.get("min_free_mib")
+    try:
+        min_free_mib = _kbd().parse_min_free_mib(raw_min_free)
+    except ValueError:
+        logger.warning("kanban dispatcher: invalid kanban.min_free_mib=%r; "
+                       "using the built-in default", raw_min_free)
+        min_free_mib = None
+    if min_free_mib is not None:
+        logger.info("kanban dispatcher: min_free_mib=%s", min_free_mib)
+
     return _DispatcherSettings(
         interval=interval,
         max_spawn=max_spawn,
@@ -119,6 +133,7 @@ def _resolve_dispatcher_settings(kanban_cfg: dict, kb: Any) -> _DispatcherSettin
         # Per-profile concurrency cap: no single profile's local model / API
         # quota / browser pool gets overwhelmed by a fan-out.
         max_in_progress_per_profile=_positive_int_setting(kanban_cfg, "max_in_progress_per_profile"),
+        min_free_mib=min_free_mib,
     )
 
 
@@ -140,15 +155,26 @@ def _positive_cap(key: str, raw: Any) -> Optional[int]:
     return value
 
 
+def _min_free_cap(raw: Any) -> Optional[int]:
+    """Piso de RAM livre: None quando ausente; ``_UntrustedCapRead`` quando inválido."""
+    if raw is None:
+        return None
+    try:
+        return _kbd().parse_min_free_mib(raw)
+    except ValueError as exc:
+        raise _UntrustedCapRead(str(exc)) from exc
+
+
 _LIVE_CAP_PARSERS = {
     "max_spawn": _spawn_cap,
     "max_in_progress": lambda raw: _kbd().resolve_max_in_progress(_positive_cap("max_in_progress", raw)),
     "max_in_progress_per_profile": lambda raw: _positive_cap("max_in_progress_per_profile", raw),
+    "min_free_mib": _min_free_cap,
 }
 
 
 def _live_caps(load_config) -> dict:
-    """The three caps from a fresh config read; raises ``_UntrustedCapRead`` instead of guessing."""
+    """The four caps from a fresh config read; raises ``_UntrustedCapRead`` instead of guessing."""
     from hermes_cli.config import get_config_path, read_raw_config
     from hermes_cli.config_backend import config_cache_version_or_none
     from hermes_cli.config_read_errors import FailedConfigRead
