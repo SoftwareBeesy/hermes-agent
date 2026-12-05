@@ -1,0 +1,79 @@
+name: beesy-ci
+
+# CI mínimo da Beesy para a base de staging (v0.23.5 + as nossas mudanças).
+#
+# Os 47 workflows herdados do upstream pedem runners `blacksmith-*` que esta org
+# não tem, então nenhum deles roda. Este é o único que roda em `ubuntu-latest` e é
+# o check que a proteção da branch exige ("sem check verde, não entra").
+#
+# Dispara no push de qualquer branch nossa. O check fica preso ao commit do head
+# do PR, que é exatamente o que o merge por check verde precisa.
+on:
+  push:
+    branches:
+      - 'front/**'
+      - 'beesy/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beesy-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  beesy-ci:
+    name: beesy-ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv and the locked CPython
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: '3.14'
+
+      - name: Install the locked test environment
+        # `[tool.uv] default-groups = []` no pyproject: sem --group dev o pytest
+        # não é instalado. O lock só cobre 3.14 (`environments`), por isso o pin.
+        run: uv sync --frozen --group dev
+
+      - name: Resolve os alvos deste commit
+        id: targets
+        run: |
+          set -euo pipefail
+          dir=.github/beesy-ci-targets
+          [ -d "$dir" ] || { echo "::error::$dir ausente"; exit 1; }
+          files=""
+          for list in "$dir"/*.txt; do
+            [ -e "$list" ] || continue
+            while IFS= read -r line || [ -n "$line" ]; do
+              line="${line%%#*}"
+              line="$(printf '%s' "$line" | tr -d '[:space:]')"
+              [ -z "$line" ] && continue
+              if [ -e "$line" ]; then
+                files="$files $line"
+              else
+                echo "::warning::$list lista $line, que não existe neste commit — ignorado"
+              fi
+            done < "$list"
+          done
+          files="${files# }"
+          if [ -z "$files" ]; then
+            echo "::error::nenhum arquivo de $dir existe neste commit"
+            exit 1
+          fi
+          printf 'files=%s\n' "$files" >> "$GITHUB_OUTPUT"
+          printf 'Alvos: %s\n' "$files"
+
+      - name: pytest (alvos da Beesy)
+        env:
+          OPENROUTER_API_KEY: ""
+          OPENAI_API_KEY: ""
+          NOUS_API_KEY: ""
+          ANTHROPIC_API_KEY: ""
+        run: .venv/bin/python -m pytest -q ${{ steps.targets.outputs.files }}
