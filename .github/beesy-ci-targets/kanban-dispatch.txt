@@ -1,0 +1,5 @@
+# RAMADMIT3 — gate de admissão por RAM livre (RAMADMIT) + caps ao vivo.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_memory_guard.py
+tests/gateway/test_kanban_dispatcher_live_caps.py
+tests/gateway/test_lifecycle_ledger.py

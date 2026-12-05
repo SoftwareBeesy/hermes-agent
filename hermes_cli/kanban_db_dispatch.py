@@ -29,6 +29,17 @@ from typing import TYPE_CHECKING
 from hermes_cli.quiet_single_query import KANBAN_WORKER_EXIT_TRAILER
 from hermes_cli._startup_fast import project_root_str
 from hermes_cli.kanban_worker_log import open_task_worker_log as _open_worker_log
+from hermes_cli.kanban_db_memory_guard import (
+    ADMISSION_MIN_FREE_MIB_DEFAULT,
+    _memory_pressure_level,
+    _system_memory_sample,
+    _system_pressure_sample,
+    admission_slots,
+    configured_max_in_progress,
+    configured_min_free_mib,
+    derive_default_max_in_progress,
+    parse_min_free_mib,
+)
 
 if TYPE_CHECKING:
     from hermes_cli.kanban_db import Task
@@ -151,6 +162,12 @@ class DispatchResult:
     """Memory pressure that restricted this tick: ``"critical"`` (no new
     workers), ``"elevated"`` (at most one), ``None`` (no restriction).
     Reclaim/promotion bookkeeping still ran; deferred tasks stay queued."""
+    admission_blocked: Optional[str] = None
+    """Motivo da recusa do gate de admissão por RAM livre (RAMADMIT) neste
+    tick: ``"floor"`` (MemAvailable abaixo de ``kanban.min_free_mib``),
+    ``"swap"`` (swap livre < 1 GiB), ``"psi"`` (PSI memory some avg60 > 5),
+    ``None`` (nada recusado). Reclaim/promoção continuam rodando; as tarefas
+    recusadas ficam prontas para o tick seguinte."""
 
 
 def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
@@ -165,6 +182,7 @@ def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
     """
     counts: dict[str, int] = {}
     pressure: Optional[str] = None
+    admission: Optional[str] = None
     for res in results:
         if res is None:
             continue
@@ -176,9 +194,13 @@ def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
             counts["skipped_locked"] = counts.get("skipped_locked", 0) + 1
         if res.memory_pressure:
             pressure = res.memory_pressure
+        if res.admission_blocked:
+            admission = res.admission_blocked
     parts = [f"{k}={v}" for k, v in sorted(counts.items())]
     if pressure:
         parts.append(f"memory_pressure={pressure}")
+    if admission:
+        parts.append(f"admission_blocked={admission}")
     return ", ".join(parts)
 
 
@@ -1830,51 +1852,6 @@ def review_dispatch_enabled() -> bool:
         return True
 
 
-# Memory-aware dispatch guard: an uncapped board once OOM'd a 1 GiB host. Two
-# safeguards — a memory-DERIVED default cap when none is configured
-# (``resolve_max_in_progress``) and a live memory-PRESSURE guard inside the
-# tick (``_memory_pressure_level``) because a static cap can't see other
-# tenants. Both fail open: non-Linux / read error → no cap / "unknown".
-
-# Assumed per-worker footprint for the derived cap; deliberately conservative
-# so the cap errs toward fewer workers on small VMs.
-MEMORY_GUARD_MB_PER_WORKER = 512
-
-# Derived default bounds: never below 2 (smallest VM must still progress),
-# never above 8 (more fan-out must be explicit in config).
-DERIVED_MAX_IN_PROGRESS_FLOOR = 2
-DERIVED_MAX_IN_PROGRESS_CEILING = 8
-
-
-def _system_memory_sample() -> dict:
-    """Best-effort system memory snapshot (KiB values), ``{}`` when unknown.
-
-    Local import keeps ``kanban_db`` importable without the gateway package.
-    Module-level indirection is also the test seam — conftest patches this to
-    ``{}`` so results don't depend on the CI runner's live memory.
-    """
-    try:
-        from gateway.lifecycle_ledger import sample_memory
-        return sample_memory() or {}
-    except Exception:
-        return {}
-
-
-def derive_default_max_in_progress(sample: Optional[Mapping[str, Any]] = None) -> Optional[int]:
-    """Memory-derived default for ``kanban.max_in_progress`` when unset:
-    ``clamp(MemTotal / MEMORY_GUARD_MB_PER_WORKER, FLOOR, CEILING)``. Returns
-    ``None`` (no cap) when total memory is unknown, so macOS/Windows dev
-    machines are unaffected.
-    """
-    if sample is None:
-        sample = _system_memory_sample()
-    total_kib = sample.get("mem_total_kib")
-    if isinstance(total_kib, bool) or not isinstance(total_kib, int) or total_kib <= 0:
-        return None
-    workers = (total_kib // 1024) // MEMORY_GUARD_MB_PER_WORKER
-    return max(DERIVED_MAX_IN_PROGRESS_FLOOR, min(workers, DERIVED_MAX_IN_PROGRESS_CEILING))
-
-
 def resolve_max_in_progress(configured: Optional[int]) -> Optional[int]:
     """Effective global concurrency cap: explicit config wins, else the
     memory-derived default. All config-parsing callers route through this so
@@ -1882,27 +1859,7 @@ def resolve_max_in_progress(configured: Optional[int]) -> Optional[int]:
     """
     if configured is not None:
         return configured
-    return derive_default_max_in_progress()
-
-
-def configured_max_in_progress() -> Optional[int]:
-    """Read ``kanban.max_in_progress`` from config, or None when unset/invalid.
-
-    Shared so every dispatch entry point agrees on "explicitly configured": a
-    positive integer wins, anything else falls through to the derived default.
-    """
-    try:
-        from hermes_cli.config import load_config_readonly
-        raw = (load_config_readonly() or {}).get("kanban", {}).get("max_in_progress")
-    except Exception:
-        return None
-    if raw is None:
-        return None
-    try:
-        ival = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return ival if ival >= 1 else None
+    return derive_default_max_in_progress(_system_memory_sample())
 
 
 def count_running_tasks(conn: sqlite3.Connection) -> int:
@@ -1959,25 +1916,6 @@ def count_running_tasks_other_boards(board: Optional[str] = None) -> int:
     return total
 
 
-def _memory_pressure_level(sample: Optional[Mapping[str, Any]] = None) -> str:
-    """Classify system memory pressure: ok/elevated/critical/unknown.
-
-    Reuses :func:`gateway.memory_status.classify_pressure` so "critical" matches
-    the dashboard banner and lifecycle-ledger OOM heuristics. ``unknown``
-    (non-Linux, read failure) imposes no restriction — never brick dispatch
-    where /proc is unavailable.
-    """
-    if sample is None:
-        sample = _system_memory_sample()
-    if not sample:
-        return "unknown"
-    try:
-        from gateway.memory_status import classify_pressure
-        return classify_pressure(sample.get("mem_available_kib"), sample.get("mem_total_kib"))
-    except Exception:
-        return "unknown"
-
-
 def dispatch_once(
     conn: sqlite3.Connection,
     *,
@@ -1991,6 +1929,7 @@ def dispatch_once(
     board: Optional[str] = None,
     default_assignee: Optional[str] = None,
     max_in_progress_per_profile: Optional[int] = None,
+    min_free_mib: Optional[int] = None,
     reconcile_orphans: bool = True,
 ) -> DispatchResult:
     """Run one dispatcher tick under the board's single-writer lock.
@@ -2014,6 +1953,7 @@ def dispatch_once(
             board=board,
             default_assignee=default_assignee,
             max_in_progress_per_profile=max_in_progress_per_profile,
+            min_free_mib=min_free_mib,
             reconcile_orphans=reconcile_orphans,
         )
 
@@ -2210,6 +2150,7 @@ def _tick_spawn_budget(
     max_spawn: Optional[int],
     max_in_progress: Optional[int],
     board: Optional[str],
+    min_free_mib: Optional[int] = None,
 ) -> tuple[bool, Optional[int]]:
     """``(may_spawn, spawn_budget)`` for this tick; ``budget None`` = uncapped.
 
@@ -2218,6 +2159,7 @@ def _tick_spawn_budget(
     by N every tick. ``max_in_progress`` is a HOST-level cap: running workers on
     every other board count against the same budget, else N boards multiply the
     cap by N — exactly the fan-out the memory-derived default exists to prevent.
+    ``min_free_mib`` é o piso de RAM livre do gate de admissão (RAMADMIT).
     """
     # Count already-running tasks so max_spawn enforces concurrency, not a
     # per-tick budget: "running" tasks stay running until the worker makes a terminal
@@ -2245,6 +2187,9 @@ def _tick_spawn_budget(
     # critical -> spawn nothing this tick; elevated -> at most one new worker.
     # Reclaim/promotion already ran, so bookkeeping stays live; deferred tasks
     # wait for a later tick. "unknown" imposes no restriction.
+    sample = _system_memory_sample()
+    # Contrato antigo do seam: _memory_pressure_level amostra por dentro (testes
+    # existentes patcham-na sem argumento); a amostra de cima alimenta o gate.
     pressure = _memory_pressure_level()
     if pressure == "critical":
         result.memory_pressure = pressure
@@ -2261,7 +2206,48 @@ def _tick_spawn_budget(
                 "limiting to at most 1 new worker this tick"
             )
             spawn_budget = 1
+
+    # Gate de admissão por RAM livre (RAMADMIT): amostra uma vez e reusa — o
+    # re-leitor por spawn (_admission_allows_spawn) volta a amostrar sozinho.
+    psi_sample = _system_pressure_sample()
+    slots, reason = admission_slots(sample=sample, psi=psi_sample, min_free_mib=min_free_mib)
+    if slots == 0:
+        result.admission_blocked = reason
+        _kb._log.warning(
+            "kanban dispatch: admission gate refused (%s): MemAvailable=%s KiB, "
+            "min_free_mib=%s, swap_free=%s KiB, psi some avg60=%s; "
+            "spawning no new workers this tick (deferred, not dropped)",
+            reason,
+            sample.get("mem_available_kib"),
+            ADMISSION_MIN_FREE_MIB_DEFAULT if min_free_mib is None else max(0, int(min_free_mib)),
+            sample.get("swap_free_kib"),
+            (psi_sample.get("memory") or {}).get("some_avg60"),
+        )
+        return False, None
+    if slots is not None and (spawn_budget is None or spawn_budget > slots):
+        # O gate só aperta: nunca afrouxa um cap explícito mais estreito.
+        spawn_budget = slots
     return True, spawn_budget
+
+
+def _admission_allows_spawn(result: DispatchResult, min_free_mib: Optional[int]) -> bool:
+    """Re-lê MemAvailable/PSI imediatamente antes de cada spawn; registra e loga o motivo
+    uma vez por tick — ``result.admission_blocked`` é a marca do tick: uma queda no meio do
+    tick atinge ready e review no mesmo tick, e não re-loga. O orçamento do tick pode ter
+    sido calculado com a RAM de há milissegundos — a janela em que o OOM killer agiu em 04/12."""
+    sample = _system_memory_sample()
+    psi_sample = _system_pressure_sample()
+    slots, reason = admission_slots(sample=sample, psi=psi_sample, min_free_mib=min_free_mib)
+    if slots != 0:
+        return True
+    if result.admission_blocked is None:
+        result.admission_blocked = reason
+        _kb._log.warning(
+            "kanban dispatch: admission gate refused (%s) right before spawn; "
+            "worker deferred, not dropped",
+            reason,
+        )
+    return False
 
 
 def _lane_rows(conn: sqlite3.Connection, status: str) -> list[sqlite3.Row]:
@@ -2336,6 +2322,7 @@ def _dispatch_once_locked(
     board: Optional[str] = None,
     default_assignee: Optional[str] = None,
     max_in_progress_per_profile: Optional[int] = None,
+    min_free_mib: Optional[int] = None,
     reconcile_orphans: bool = True,
 ) -> DispatchResult:
     """One dispatcher tick: reclaim stale/crashed running tasks, promote
@@ -2350,6 +2337,7 @@ def _dispatch_once_locked(
     )
     may_spawn, spawn_budget = _tick_spawn_budget(
         conn, result, max_spawn=max_spawn, max_in_progress=max_in_progress, board=board,
+        min_free_mib=min_free_mib,
     )
     if not may_spawn:
         return result
@@ -2403,6 +2391,8 @@ def _dispatch_once_locked(
             row_assignee = _kbda.fill_default_assignee(conn, row["id"], default_assignee, result, dry_run=dry_run)
             if not row_assignee:
                 continue
+        if not _admission_allows_spawn(result, min_free_mib):
+            break
         if _dispatch_lane_task(conn, row, row_assignee, result, lane="ready", **lane_kwargs):
             spawned += 1
 
@@ -2416,6 +2406,8 @@ def _dispatch_once_locked(
         if not row["assignee"]:
             result.skipped_unassigned.append(row["id"])
             continue
+        if not _admission_allows_spawn(result, min_free_mib):
+            break
         if _dispatch_lane_task(conn, row, row["assignee"], result, lane="review", **lane_kwargs):
             spawned += 1
     return result
@@ -2872,12 +2864,14 @@ def run_daemon(
             # Re-resolved every tick (config load is mtime-cached) so operator
             # edits apply without a restart.
             max_in_progress = resolve_max_in_progress(configured_max_in_progress())
+            min_free_mib = configured_min_free_mib()
             with contextlib.closing(_kbc.connect()) as conn:
                 res = dispatch_once(
                     conn,
                     max_spawn=max_spawn,
                     max_in_progress=max_in_progress,
                     failure_limit=failure_limit,
+                    min_free_mib=min_free_mib,
                 )
             if on_tick is not None:
                 with contextlib.suppress(Exception):
