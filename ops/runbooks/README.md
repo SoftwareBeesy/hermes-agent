@@ -24,16 +24,24 @@ pausada. Depois o operador roda `--resume`, que retoma e executa o smoke pós-re
 ```
 
 O `--apply` é idempotente: rodar de novo com o mesmo pin, estado `applied`, `origin` no
-fork e `HEAD` no pin apenas re-pausa e não repete o `update`.
+fork, `HEAD` no pin e o mesmo `script_sha256` apenas re-pausa e não repete o `update`.
 
 ## troca-origem-rollback
 
-Volta o updater ao upstream estável (`v0.23.5` = `a428f5344f777ccafe389c79d5b09384abef1437`):
-pausa, devolve `origin` ao upstream, roda `hermes update --yes --set-channel stable` e
-`hermes update --yes`, prova `--version` contém a tag, `HEAD == --expect-commit` e
-`git describe --tags --exact-match == --tag`, e então delega o `--resume`/smoke ao
-script principal. Rodar duas vezes é seguro: se `origin` já é o upstream e o `HEAD` já
-é o commit esperado, imprime `ROLLBACK JA APLICADO` e sai 0 sem `update`.
+Volta o updater ao upstream estável (`v0.23.5` = `a428f5344f777ccafe389c79d5b09384abef1437`)
+deterministicamente pela tag, não pelo canal `stable` (que já aponta para `v0.23.6`). Fluxo:
+busca a tag no upstream e confere que `refs/tags/<tag>^{commit} == --expect-commit`
+(divergência aborta sem mutar o clone) → pausa (`ESTOP`) → devolve `origin` ao upstream →
+`git checkout --force --detach` da tag → `hermes pm repair` → prova (`git describe --tags HEAD`
+igual a `--tag`, `--version` contém a tag, `HEAD == --expect-commit`, worktree limpo) →
+`hermes update --set-channel stable` **só** para restaurar o registro do canal (nunca puxa
+`v0.23.6` e nunca roda `update --yes` no meio) → delega o `--resume`/smoke ao script
+principal. Rodar duas vezes é seguro: se `origin` já é o upstream e o `HEAD` já é o commit
+esperado, imprime `ROLLBACK JA APLICADO` e sai 0 sem `update`.
+
+O `git checkout --force --detach` **descarta modificações em arquivos rastreados** no
+install-dir. Arquivos não rastreados sobrevivem ao checkout e ainda reprovam o gate de
+`git status --porcelain` seguinte (fail-closed), então limpe-os antes de rodar o rollback.
 
 ```
 /bin/bash ops/runbooks/troca-origem-rollback.sh

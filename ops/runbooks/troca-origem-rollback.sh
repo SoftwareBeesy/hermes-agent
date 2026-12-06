@@ -256,7 +256,7 @@ print_plan() {
   log "  1. fetch da tag $TAG e confere refs/tags/$TAG^{commit} == expect-commit (aborta sem mutar)"
   log "  2. pause (idempotente) + ESTOP"
   log "  3. git remote set-url origin $UPSTREAM_URL"
-  log "  4. git checkout --detach refs/tags/$TAG^{commit} + status --porcelain limpo"
+  log "  4. git checkout --force --detach refs/tags/$TAG^{commit} (modificacoes rastreadas no install-dir serao descartadas) + status --porcelain limpo"
   log "  5. hermes pm repair (dep env casa com o lockfile antigo)"
   log "  6. prova: describe == $TAG, --version contem 0.23.5, HEAD == expect-commit"
   log "  7. hermes update --set-channel stable (so registra o canal; nao puxa 0.23.6)"

@@ -411,6 +411,13 @@ def test_dry_run_alone_is_apply_preview(fleet: SimpleNamespace) -> None:
     assert _count_updates(fleet) == 0
 
 
+def test_apply_plan_does_not_claim_resume(fleet: SimpleNamespace) -> None:
+    proc = _run(RUNBOOK, ["--dry-run", *_apply_args(fleet)], fleet)
+    assert proc.returncode == 0, proc.stderr
+    assert "sem hermes resume aqui" in proc.stdout
+    assert "hermes resume no fim" not in proc.stdout
+
+
 def test_pin_mismatch_aborts_before_mutating(fleet: SimpleNamespace) -> None:
     proc = _run(RUNBOOK, ["--apply", *_apply_args(fleet, pin="0" * 40)], fleet)
     assert proc.returncode == 2, proc.stderr
@@ -465,6 +472,21 @@ def test_apply_then_idempotent(fleet: SimpleNamespace) -> None:
     assert again.returncode == 0, again.stderr
     assert "idempotente" in again.stdout
     assert _count_updates(fleet) == 1
+
+
+def test_idempotent_apply_rejects_edited_script(fleet: SimpleNamespace) -> None:
+    applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert applied.returncode == 0, applied.stderr
+    state_path = fleet.state / "troca-origem.lab.json"
+    state = json.loads(state_path.read_text())
+    state["script_sha256"] = "0" * 64
+    state_path.write_text(json.dumps(state))
+    before = _count_updates(fleet)
+
+    again = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert again.returncode == 2, again.stderr
+    assert "diverge do estado" in again.stderr
+    assert _count_updates(fleet) == before
 
 
 def test_smoke_requires_state(fleet: SimpleNamespace) -> None:
@@ -601,6 +623,17 @@ def test_resume_smoke_passes_with_cold_state(fleet: SimpleNamespace) -> None:
     assert lines.index("kanban --board smoke boards create smoke") < lines.index(
         "kanban --board smoke list"
     )
+
+
+def test_rollback_dry_run_plan_documents_force_checkout(
+    fleet: SimpleNamespace,
+) -> None:
+    applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert applied.returncode == 0, applied.stderr
+    proc = _run(ROLLBACK, ["--dry-run", *_rollback_args(fleet)], fleet)
+    assert proc.returncode == 0, proc.stderr
+    assert "checkout --force --detach" in proc.stdout
+    assert "descartadas" in proc.stdout
 
 
 def test_rollback_restores_upstream_and_is_idempotent(fleet: SimpleNamespace) -> None:
