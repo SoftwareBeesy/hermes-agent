@@ -24,6 +24,22 @@ from typing import Optional
 OWNER_WAIT_S = 180.0
 # Past the board lock wait: the owner's session setup and receipt before and after the write.
 ADMISSION_ANSWER_MARGIN_S = 60.0
+# An attempt whose receipt reads ``unknown`` is still the owner's to settle: the write that keeps
+# its result can land seconds after the first read. Bounded wait (``HERMES_KANBAN_SETTLEMENT_WAIT_S``
+# overrides, 0 for tests) before concluding the settlement is lost — a rescued attempt is never
+# requeued at all, and the neutral exit below keeps the rest out of the failure budget.
+SETTLEMENT_WAIT_S = 30.0
+
+
+def settlement_wait_budget():
+    """Seconds to keep re-reading a receipt that reads ``unknown`` before handing the decision back."""
+    raw = os.environ.get('HERMES_KANBAN_SETTLEMENT_WAIT_S')
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return SETTLEMENT_WAIT_S
 
 
 def admission_answer_budget():
@@ -118,17 +134,38 @@ async def _await_receipt(client, params, board_db, claim):
     else:
         receipt = await _receipt(client, claim)
     claim.answered = time.monotonic()
-    while receipt['status'] not in {'terminal', 'unknown'}:
-        await asyncio.sleep(.2)
+    pending_since = None
+    while True:
+        status = receipt['status']
+        if status == 'terminal':
+            return receipt
+        if status == 'unknown':
+            # Not a lost attempt: the owner retains a result it could not settle yet (a held
+            # ``state.db`` writer). The settlement may still commit, so keep asking — bounded, so a
+            # permanently lost one hands the decision back instead of parking this worker.
+            if pending_since is None:
+                pending_since = time.monotonic()
+            waited = time.monotonic() - pending_since
+            budget = settlement_wait_budget()
+            if waited >= budget:
+                return receipt
+            await asyncio.sleep(min(2.0, budget - waited))
+        else:
+            await asyncio.sleep(.2)
         receipt = await _receipt(client, claim)
         claim.answered = time.monotonic()
-    return receipt
 
 
 def _exit_code(receipt, params, board_db):
-    from hermes_cli.gateway_client import GatewayClientError
     if receipt['status'] == 'unknown':
-        raise GatewayClientError('Kanban execution unknown; retained by owner')
+        # The owner still holds an unsettled result: this attempt's outcome is not ours to guess, and
+        # a refusal here spends the card's failure budget on a storage stall. Leave with the neutral
+        # code the dispatcher requeues WITHOUT counting a failure.
+        from hermes_cli.kanban_db import KANBAN_SETTLEMENT_PENDING_EXIT_CODE
+        print("Kanban settlement pending: the owner retained this attempt's result after a storage "
+              "stall; the dispatcher will requeue it without counting a failure.",
+              file=sys.stderr, flush=True)
+        return KANBAN_SETTLEMENT_PENDING_EXIT_CODE
     from gateway.session_kanban import worker_result
     result = worker_result(board_db, params)
     # The attempt's reply ends the log, as a one-shot worker's did: crash diagnostics quote it.

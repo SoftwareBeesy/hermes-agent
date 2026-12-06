@@ -3,3 +3,5 @@
 tests/hermes_cli/test_kanban_memory_guard.py
 tests/gateway/test_kanban_dispatcher_live_caps.py
 tests/gateway/test_lifecycle_ledger.py
+# SETTLE — settlement `unknown` não condena o worker (exit 74) nem conta falha.
+tests/hermes_cli/test_kanban_settlement_pending.py

@@ -309,6 +309,13 @@ DEFAULT_CRASH_GRACE_SECONDS = 30
 # breaker must never trip on a throttle). 75 == BSD EX_TEMPFAIL.
 KANBAN_RATE_LIMIT_EXIT_CODE = 75
 
+# Worker exit "settlement pending": the profile owner could not settle this attempt's result and
+# retains it (``session_admissions.status='unknown'``) after a ``state.db`` write-lock stall. The
+# attempt itself did run, so this is not the card's failure: the dispatcher releases it to its
+# source phase, spaced by ``HERMES_KANBAN_SETTLEMENT_COOLDOWN_SECONDS``, WITHOUT counting a
+# failure. 74 == BSD EX_IOERR.
+KANBAN_SETTLEMENT_PENDING_EXIT_CODE = 74
+
 # Worker exit "provider rejected the configuration": credential revoked (401/403), model gone
 # (404), TLS chain broken — a retry cannot fix it, so the dispatcher parks the card blocked on
 # the FIRST occurrence instead of spending ``failure_limit`` identical spawns. 78 == BSD EX_CONFIG.
@@ -323,6 +330,11 @@ def _resolve_crash_grace_seconds() -> int:
 def _resolve_rate_limit_cooldown_seconds() -> int:
     """``HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS`` (0 = next tick, for tests) else default."""
     return _env_int("HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS", DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS)
+
+
+def _resolve_settlement_cooldown_seconds() -> int:
+    """``HERMES_KANBAN_SETTLEMENT_COOLDOWN_SECONDS`` (0 = next tick, for tests) else the rate-limit default."""
+    return _env_int("HERMES_KANBAN_SETTLEMENT_COOLDOWN_SECONDS", DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS)
 
 
 # --- Paths ---
