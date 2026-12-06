@@ -1,0 +1,4 @@
+# P-01 KANBAN-CC-REBIND — recusa do contrato placeholder e rebind sancionado.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_pr_acceptance.py
+tests/hermes_cli/test_kanban_cli.py
