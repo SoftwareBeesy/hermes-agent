@@ -1,0 +1,101 @@
+# Runbooks de ops
+
+Scripts operacionais determinísticos, versionados com o código e executados pelo
+`runbook-exec` (argv explícito, sem montar comando por string). Cada script tem um
+manifesto `<nome>.runbook.yaml` ao lado, com `sha256` do script, `args`, `exit_codes`,
+`smoke` e, quando existe, `rollback`.
+
+## troca-origem
+
+Troca a origem do updater do Hermes do upstream (`NousResearch/hermes-agent`) para o
+fork da Beesy (`SoftwareBeesy/hermes-agent`, ref de instalação `release/v0.23.5.1`, pin
+explícito), pausando a frota antes de qualquer mutação de git. A `release/v0.23.5.1` é a
+linha de release, congelada por tag; a `main` é linha de integração e **não** é fonte de
+instalação. **Não retoma sozinho**: a retomada é um passo
+separado (`--resume`), para que o operador confirme o resultado e rode o smoke.
+
+Fluxo: `--apply` → valida precondições → `hermes pause` (cria `ESTOP`) → `origin` passa
+a apontar para o fork → `hermes update --yes --branch release/v0.23.5.1` → prova (`--version`,
+`git log`, `git status --porcelain`, `HEAD == --pin`) → grava estado e mantém a frota
+pausada. Depois o operador roda `--resume`, que retoma e executa o smoke pós-resume.
+
+```
+/bin/bash ops/runbooks/troca-origem.sh --dry-run   # planeja, não muta nada
+/bin/bash ops/runbooks/troca-origem.sh --apply --pin <40-hex>
+/bin/bash ops/runbooks/troca-origem.sh --resume
+```
+
+O `--apply` é idempotente: rodar de novo com o mesmo pin, estado `applied`, `origin` no
+fork, `HEAD` no pin e o mesmo `script_sha256` apenas re-pausa e não repete o `update`.
+
+## troca-origem-rollback
+
+Volta o updater ao upstream estável (`v0.23.5` = `a428f5344f777ccafe389c79d5b09384abef1437`)
+deterministicamente pela tag, não pelo canal `stable` (que já aponta para `v0.23.6`). Fluxo:
+busca a tag no upstream e confere que `refs/tags/<tag>^{commit} == --expect-commit`
+(divergência aborta com exit 2 sem tocar em `HEAD`, `origin` nem no worktree, e sem
+`pause`/`update`/`pm repair`; o `git fetch --force` da tag, que **precede** o abort, atualiza
+a ref local da tag e baixa objetos no clone — é benigno, e é assim que a prova é feita) → pausa (`ESTOP`) → devolve `origin` ao upstream →
+`git checkout --force --detach` da tag → `hermes pm repair` → prova (`git describe --tags HEAD`
+igual a `--tag`, `--version` contém a tag, `HEAD == --expect-commit`, worktree limpo) →
+`hermes update --set-channel stable` **só** para restaurar o registro do canal (nunca puxa
+`v0.23.6` e nunca roda `update --yes` no meio) → delega o `--resume`/smoke ao script
+principal. Rodar duas vezes é seguro: se `origin` já é o upstream e o `HEAD` já é o commit
+esperado, imprime `ROLLBACK JA APLICADO` e sai 0 sem `update`.
+
+O `git checkout --force --detach` **descarta modificações em arquivos rastreados** no
+install-dir. Arquivos não rastreados sobrevivem ao checkout e ainda reprovam o gate de
+`git status --porcelain` seguinte (fail-closed), então limpe-os antes de rodar o rollback.
+
+```
+/bin/bash ops/runbooks/troca-origem-rollback.sh
+```
+
+O script principal encaminha `--rollback` para este arquivo (e este aceita `--rollback`
+como no-op), então `troca-origem.sh --rollback` é válido.
+
+## Exit codes
+
+| código | significado | efeito no executor |
+|---|---|---|
+| 0 | ok | sucesso |
+| 2 | precondição/abort | `aborted` |
+| 3 | falha operacional | `failure` → dispara o `rollback` do manifesto |
+
+Os manifestos mapeiam só `0: ok` e `2: aborted`. O `3` fica **sem mapping de propósito**:
+o executor trata o código não mapeado como `failure` e roda o runbook de rollback. Mapear
+`3: unrecovered` faria o executor encerrar sem rollback, deixando a frota pausada e sem
+sinal de recuperação automática.
+
+## Smoke
+
+O smoke roda no mesmo ref do PR e detecta o que o runbook promete:
+
+- **Kanban:** `boards create`, `create` com `owner/repo` recusa com exit 2 (placeholder de
+  documentação), `create` com repo real cria a tarefa, `complete --result smoke` sem PR
+  falha, e `show --json` confirma `status` não-terminal e `last_failure_error` contendo
+  `PR acceptance missing`.
+- **Hooks:** `hooks test pre_tool_call` executa um hook que bloqueia (`smoke deny`) e um
+  silencioso (contribui nada); `hooks test pre_llm_call` pós-resume sem hooks.
+- **Pós-resume:** `--version`, `kanban list`, `hooks test pre_llm_call`.
+
+O smoke usa `HERMES_KANBAN_HOME` descartável sob o state-dir e um `HERMES_HOME` temporário
+só para os hooks, para não sobrescrever o `config.yaml` da frota. A última linha é
+`SMOKE OK`; qualquer falha imprime `SMOKE FAIL` e sai 3.
+
+## Estado e segurança
+
+Estado em `<state-dir>/troca-origem.<profile>.json` (default `$PWD/.state`), com fase,
+origin anterior, pin, `head_before`/`head_after`, `applied_at` e `script_sha256`. O smoke
+aborta (2) se o script no workdir divergir do `RUNBOOK_SHA256` (sha do manifesto) ou do
+sha gravado no estado — protege contra rodar uma versão diferente da que foi executada.
+
+O gate de `script_sha256` é **fail-closed** nos dois caminhos que o leem: `--smoke` e o `--apply`
+idempotente abortam com exit 2 quando o estado não tem o campo (estado artesanal/legado), em vez de
+seguir sem comparar. A mensagem imprime o sha atual do script e as duas saídas: gravar
+`script_sha256=<sha>` no estado ou apagar o arquivo para refazer o `apply` do zero. Não há caminho que
+pule a comparação em silêncio.
+
+Nunca use `hermes update --force`: os scripts não passam essa flag. O perfil `lab` recusa
+o home da frota (`/home/beesy/.hermes`) e `prod` exige esse home, evitando mutar a frota
+com o perfil errado.
