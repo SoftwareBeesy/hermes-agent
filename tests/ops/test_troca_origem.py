@@ -360,6 +360,7 @@ def fleet(tmp_path: Path) -> SimpleNamespace:
     _git("add", "-A", cwd=seed)
     _git("commit", "-q", "-m", "pin", cwd=seed)
     _git("push", "-q", str(fork), "forkwork:main", cwd=seed)
+    _git("push", "-q", str(fork), "forkwork:refs/heads/release/v0.23.5.1", cwd=seed)
     pin = _git("rev-parse", "HEAD", cwd=seed).stdout.strip()
     _git("checkout", "-q", "main", cwd=seed)
 
@@ -426,6 +427,75 @@ def test_pin_mismatch_aborts_before_mutating(fleet: SimpleNamespace) -> None:
     assert origin == str(fleet.upstream)
     assert not (fleet.home / "ESTOP").exists()
     assert _count_updates(fleet) == 0
+
+
+def test_default_uses_release_branch_for_pin_check_and_update(
+    fleet: SimpleNamespace,
+) -> None:
+    # A main do fork diverge do pin; so o ref de release casa. Se o pin-check
+    # olhasse main, abortaria. Assim provamos que o default e release/v0.23.5.1.
+    _git(
+        "push",
+        "-q",
+        str(fleet.fork),
+        f"+{fleet.expect}:refs/heads/main",
+        cwd=fleet.install,
+    )
+    proc = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert proc.returncode == 0, proc.stderr
+    assert "APPLY OK" in proc.stdout
+    calls = fleet.calls.read_text()
+    assert "update --yes --branch release/v0.23.5.1" in calls
+    assert "update --yes --branch main\n" not in calls
+    state = json.loads((fleet.state / "troca-origem.lab.json").read_text())
+    assert state["branch"] == "release/v0.23.5.1"
+    head = _git("rev-parse", "HEAD", cwd=fleet.install).stdout.strip()
+    assert head == fleet.pin
+
+
+def test_explicit_main_branch_is_honoured(fleet: SimpleNamespace) -> None:
+    proc = _run(
+        RUNBOOK, ["--apply", "--branch", "main", *_apply_args(fleet)], fleet
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "update --yes --branch main\n" in fleet.calls.read_text()
+    state = json.loads((fleet.state / "troca-origem.lab.json").read_text())
+    assert state["branch"] == "main"
+
+
+def test_pin_mismatch_on_release_ref_aborts_without_mutating(
+    fleet: SimpleNamespace,
+) -> None:
+    head_before = _git("rev-parse", "HEAD", cwd=fleet.install).stdout.strip()
+    # Avanca so o ref de release para um commit diferente do pin.
+    _git(
+        "push",
+        "-q",
+        str(fleet.fork),
+        f"+{fleet.expect}:refs/heads/release/v0.23.5.1",
+        cwd=fleet.install,
+    )
+    proc = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert proc.returncode == 2, proc.stderr
+    assert "pin divergente" in proc.stderr
+    assert "release/v0.23.5.1" in proc.stderr
+    assert _git("rev-parse", "HEAD", cwd=fleet.install).stdout.strip() == head_before
+    origin = _git("remote", "get-url", "origin", cwd=fleet.install).stdout.strip()
+    assert origin == str(fleet.upstream)
+    assert not (fleet.home / "ESTOP").exists()
+    assert not (fleet.state / "troca-origem.lab.json").exists()
+    assert _count_updates(fleet) == 0
+
+
+@pytest.mark.parametrize("bad", ["-x", "a b", "foo/../bar"])
+def test_invalid_branch_aborts(fleet: SimpleNamespace, bad: str) -> None:
+    proc = _run(
+        RUNBOOK, ["--apply", "--branch", bad, *_apply_args(fleet)], fleet
+    )
+    assert proc.returncode == 2, proc.stderr
+    assert "--branch invalido" in proc.stderr
+    assert _count_updates(fleet) == 0
+    assert not (fleet.state / "troca-origem.lab.json").exists()
 
 
 def test_lab_refuses_fleet_home(fleet: SimpleNamespace) -> None:

@@ -8,12 +8,14 @@ manifesto `<nome>.runbook.yaml` ao lado, com `sha256` do script, `args`, `exit_c
 ## troca-origem
 
 Troca a origem do updater do Hermes do upstream (`NousResearch/hermes-agent`) para o
-fork da Beesy (`SoftwareBeesy/hermes-agent`, branch `main`, pin explícito), pausando a
-frota antes de qualquer mutação de git. **Não retoma sozinho**: a retomada é um passo
+fork da Beesy (`SoftwareBeesy/hermes-agent`, ref de instalação `release/v0.23.5.1`, pin
+explícito), pausando a frota antes de qualquer mutação de git. A `release/v0.23.5.1` é a
+linha de release, congelada por tag; a `main` é linha de integração e **não** é fonte de
+instalação. **Não retoma sozinho**: a retomada é um passo
 separado (`--resume`), para que o operador confirme o resultado e rode o smoke.
 
 Fluxo: `--apply` → valida precondições → `hermes pause` (cria `ESTOP`) → `origin` passa
-a apontar para o fork → `hermes update --yes --branch main` → prova (`--version`,
+a apontar para o fork → `hermes update --yes --branch release/v0.23.5.1` → prova (`--version`,
 `git log`, `git status --porcelain`, `HEAD == --pin`) → grava estado e mantém a frota
 pausada. Depois o operador roda `--resume`, que retoma e executa o smoke pós-resume.
 

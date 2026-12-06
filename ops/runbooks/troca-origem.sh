@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Troca a origem do updater do Hermes para o fork SoftwareBeesy/hermes-agent.
+# O ref de instalacao e release/v0.23.5.1 (linha congelada por tag); a main e
+# linha de integracao e nao e fonte de instalacao.
 #
 # Contrato do executor: /bin/bash troca-origem.sh <flags>
 #   --apply                      executa a troca (pausa a frota antes de mutar git)
@@ -33,6 +35,7 @@ STATE_DIR_SET=0
 PROFILE=${RUNBOOK_PROFILE:-lab}
 PIN=
 FORK_URL=$DEFAULT_FORK_URL
+BRANCH="release/v0.23.5.1"   # ref de instalação da frota (refs/heads/release/v0.23.5.1; linha congelada por tag; main é linha de integração)
 
 log() { printf '%s\n' "$*"; }
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 2; }
@@ -49,6 +52,7 @@ Flags comuns:
   --state-dir DIR      diretorio de estado (default: $PWD/.state)
   --profile lab|prod   perfil da frota (default: $RUNBOOK_PROFILE ou lab)
   --fork-url URL       origem do fork (default: https://github.com/SoftwareBeesy/hermes-agent.git)
+  --branch NOME        ref de instalação no fork (default: release/v0.23.5.1)
   --pin SHA            commit pinado do fork (obrigatorio em --apply)
   --dry-run            pre-visualiza o verbo (precondicoes + plano), sem mutar nada;
                        sozinho equivale a --apply --dry-run
@@ -57,6 +61,17 @@ EOF
 
 need_value() {
   [ "$#" -ge 2 ] || abort "faltou valor para $1"
+}
+
+valid_branch() {
+  local ref=$1
+  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$ ]] || return 1
+  case $ref in
+    *..*) return 1 ;;
+    */) return 1 ;;
+    -|--) return 1 ;;
+  esac
+  return 0
 }
 
 sha256_file() {
@@ -163,6 +178,14 @@ while [ "$#" -gt 0 ]; do
     --smoke) MODE=smoke; shift; continue ;;
     --resume) MODE=resume; shift; continue ;;
     --dry-run) DRY_RUN=1; shift; continue ;;
+    --branch)
+      need_value "$opt" "$@"
+      valid_branch "$2" \
+        || abort "--branch invalido: $2 (esperado ref de branch, ex.: release/v0.23.5.1)"
+      BRANCH=$2
+      shift 2
+      continue
+      ;;
     --install-dir|--hermes-home|--hermes-bin|--state-dir|--profile|--fork-url|--pin)
       need_value "$opt" "$@"
       val=$2
@@ -257,12 +280,12 @@ preconditions_apply() {
   out=$(HERMES_HOME="$HERMES_HOME_DIR" "$HERMES_BIN" --version 2>&1)
   rc=$?
   [ "$rc" -eq 0 ] || abort "hermes --version falhou (rc=$rc): $out"
-  remote=$(git ls-remote "$FORK_URL" refs/heads/main 2>/dev/null) \
+  remote=$(git ls-remote "$FORK_URL" "refs/heads/$BRANCH" 2>/dev/null) \
     || abort "git ls-remote falhou para $FORK_URL"
   remote=${remote%%[[:space:]]*}
-  [ -n "$remote" ] || abort "fork sem refs/heads/main: $FORK_URL"
+  [ -n "$remote" ] || abort "fork sem refs/heads/$BRANCH: $FORK_URL"
   [ "$remote" = "$PIN" ] \
-    || abort "pin divergente: fork main=$remote, --pin=$PIN"
+    || abort "pin divergente: fork $BRANCH=$remote, --pin=$PIN"
 }
 
 print_plan() {
@@ -273,9 +296,10 @@ print_plan() {
   log "  profile:       $PROFILE"
   log "  estado:        $(state_file)"
   log "  fork:          $FORK_URL"
+  log "  branch:        $BRANCH"
   log "  pin:           $PIN"
   log "  1. git remote set-url origin $FORK_URL"
-  log "  2. hermes update --yes --branch main (timeout ${UPDATE_TIMEOUT}s)"
+  log "  2. hermes update --yes --branch $BRANCH (timeout ${UPDATE_TIMEOUT}s)"
   log "  3. verifica --version, git log -1, git status --porcelain, HEAD == pin"
   log "  4. grava estado applied e mantem a frota pausada (sem hermes resume aqui)"
 }
@@ -339,10 +363,10 @@ do_apply() {
 
   state_set "$sf" phase updating profile "$PROFILE" install_dir "$INSTALL_DIR" \
     hermes_home "$HERMES_HOME_DIR" previous_origin "$prev_origin" \
-    fork_url "$FORK_URL" pin "$PIN" head_before "$head_before" paused true
+    fork_url "$FORK_URL" branch "$BRANCH" pin "$PIN" head_before "$head_before" paused true
 
   out=$(timeout "$UPDATE_TIMEOUT" env HERMES_HOME="$HERMES_HOME_DIR" \
-    "$HERMES_BIN" update --yes --branch main 2>&1)
+    "$HERMES_BIN" update --yes --branch "$BRANCH" 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
     printf '%s\n' "$out" >&2
@@ -359,7 +383,7 @@ do_apply() {
   [ "$head_after" = "$PIN" ] || fail "HEAD ($head_after) != pin ($PIN)"
 
   state_set "$sf" phase applied head_after "$head_after" paused true \
-    applied_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    branch "$BRANCH" applied_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     script_sha256 "${RUNBOOK_SHA256:-$(sha256_file "$0")}"
   log "APPLY OK head=$head_after pin=$PIN"
   log "FROTA PAUSADA — retome com: troca-origem.sh --resume --profile $PROFILE"

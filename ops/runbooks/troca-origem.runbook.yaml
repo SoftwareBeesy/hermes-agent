@@ -5,7 +5,7 @@ description: >-
   e deixa a retomada explicita em --resume (nunca retoma sozinho).
   Estado sem script_sha256 (artesanal/legado) faz o --apply idempotente e o --smoke abortarem
   com exit 2 (fail-closed), em vez de seguir sem comparar.
-sha256: "6af90026966de7b5903b4c6ee424330298490cf30d340759f0a1e336629cfe23"
+sha256: "67d0dbadb708d55c7d420f52972f9e465965b219b6dc79c4a87f51c0af2e6687"
 timeout_s: 1800
 args:
   install_dir:
@@ -34,6 +34,13 @@ args:
     kind: value
     pattern: "^https://github\\.com/SoftwareBeesy/hermes-agent\\.git$"
     default: https://github.com/SoftwareBeesy/hermes-agent.git
+  branch:
+    # ref de instalacao no fork (default: release/v0.23.5.1; main e linha de integracao)
+    flag: --branch
+    required: false
+    kind: value
+    pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$"
+    default: release/v0.23.5.1
   dry_run:
     flag: --dry-run
     required: false
