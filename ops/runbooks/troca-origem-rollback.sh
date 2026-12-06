@@ -1,0 +1,336 @@
+#!/usr/bin/env bash
+# Rollback do troca-origem: devolve o updater do Hermes ao upstream estavel v0.23.5.
+#
+# Contrato do executor: /bin/bash troca-origem-rollback.sh <flags>
+#   (sem verbo)                  executa o rollback
+#   --smoke                      delega ao troca-origem.sh --smoke
+#   --resume                     delega ao troca-origem.sh --resume
+#
+# Exit: 0 ok, 2 precondicao/abort, 3 falha operacional.
+# Fala somente bash builtins + python3 + coreutils (git e permitido).
+set -uo pipefail
+
+DEFAULT_INSTALL_DIR=/home/beesy/.hermes/hermes-agent
+DEFAULT_HERMES_HOME=/home/beesy/.hermes
+DEFAULT_FLEET_HOME=/home/beesy/.hermes
+DEFAULT_TAG=v0.23.5
+DEFAULT_EXPECT_COMMIT=a428f5344f777ccafe389c79d5b09384abef1437
+DEFAULT_UPSTREAM_URL=https://github.com/NousResearch/hermes-agent.git
+UPDATE_TIMEOUT=1500
+
+DRY_RUN=0
+INSTALL_DIR=$DEFAULT_INSTALL_DIR
+INSTALL_DIR_SET=0
+HERMES_HOME_DIR=$DEFAULT_HERMES_HOME
+HERMES_HOME_SET=0
+HERMES_BIN=
+HERMES_BIN_SET=0
+STATE_DIR=$PWD/.state
+STATE_DIR_SET=0
+PROFILE=${RUNBOOK_PROFILE:-lab}
+TAG=$DEFAULT_TAG
+EXPECT_COMMIT=$DEFAULT_EXPECT_COMMIT
+UPSTREAM_URL=$DEFAULT_UPSTREAM_URL
+
+log() { printf '%s\n' "$*"; }
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 2; }
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 3; }
+
+need_value() {
+  [ "$#" -ge 2 ] || abort "faltou valor para $1"
+}
+
+usage() {
+  cat <<'EOF'
+Usage: troca-origem-rollback.sh [--rollback] [--dry-run] [flags]
+
+Flags:
+  --install-dir DIR    clone git do Hermes (default: /home/beesy/.hermes/hermes-agent)
+  --hermes-home DIR    HERMES_HOME da frota (default: /home/beesy/.hermes)
+  --hermes-bin PATH    binario do hermes (default: <install>/.hermes/bin/hermes, senao PATH)
+  --state-dir DIR      diretorio de estado (default: $PWD/.state)
+  --profile lab|prod   perfil da frota (default: $RUNBOOK_PROFILE ou lab)
+  --tag TAG            tag esperada (default: v0.23.5)
+  --expect-commit SHA  commit esperado (default: a428f5344f777ccafe389c79d5b09384abef1437)
+  --upstream-url URL   origem upstream (default: https://github.com/NousResearch/hermes-agent.git)
+  --dry-run            apenas precondicoes + plano
+EOF
+}
+
+resolve_path() {
+  python3 - "$1" <<'PY'
+import os
+import sys
+print(os.path.realpath(os.path.expanduser(sys.argv[1])))
+PY
+}
+
+state_file() {
+  printf '%s/troca-origem.%s.json' "$STATE_DIR" "$PROFILE"
+}
+
+state_get() {
+  local file=$1 key=$2
+  python3 - "$file" "$key" <<'PY'
+import json
+import sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception:
+    sys.exit(0)
+if not isinstance(data, dict):
+    sys.exit(0)
+value = data.get(sys.argv[2])
+if value is None:
+    sys.exit(0)
+if isinstance(value, bool):
+    print("true" if value else "false")
+else:
+    print(value)
+PY
+}
+
+state_set() {
+  local file=$1
+  shift
+  python3 - "$file" "$@" <<'PY'
+import json
+import os
+import sys
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        data = {}
+except Exception:
+    data = {}
+it = iter(sys.argv[2:])
+for key, value in zip(it, it):
+    if value.lower() in ("true", "false"):
+        data[key] = value.lower() == "true"
+    else:
+        data[key] = value
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, ensure_ascii=False, indent=2, sort_keys=True)
+    fh.write("\n")
+os.replace(tmp, path)
+PY
+}
+
+run_hermes() {
+  HERMES_HOME="$HERMES_HOME_DIR" "$HERMES_BIN" "$@"
+}
+
+cleanup_smoke() {
+  [ -n "${STATE_DIR:-}" ] || return 0
+  rm -rf "$STATE_DIR/kanban-smoke" "$STATE_DIR/hooks-smoke" 2>/dev/null || true
+}
+
+main_script() {
+  local dir candidate
+  dir=$(dirname "$0")
+  candidate=$dir/troca-origem.sh
+  [ -f "$candidate" ] || candidate=$PWD/ops/runbooks/troca-origem.sh
+  [ -f "$candidate" ] || abort "script principal nao encontrado"
+  printf '%s' "$candidate"
+}
+
+for _arg in "$@"; do
+  case $_arg in
+    --smoke|--resume)
+      exec /bin/bash "$(main_script)" "$@"
+      ;;
+  esac
+done
+
+while [ "$#" -gt 0 ]; do
+  opt=$1
+  case $opt in
+    --rollback) shift; continue ;;
+    --dry-run) DRY_RUN=1; shift; continue ;;
+    --install-dir|--hermes-home|--hermes-bin|--state-dir|--profile|--tag|--expect-commit|--upstream-url)
+      need_value "$opt" "$@"
+      val=$2
+      case $opt in
+        --install-dir) INSTALL_DIR=$val; INSTALL_DIR_SET=1 ;;
+        --hermes-home) HERMES_HOME_DIR=$val; HERMES_HOME_SET=1 ;;
+        --hermes-bin) HERMES_BIN=$val; HERMES_BIN_SET=1 ;;
+        --state-dir) STATE_DIR=$val; STATE_DIR_SET=1 ;;
+        --profile) PROFILE=$val ;;
+        --tag) TAG=$val ;;
+        --expect-commit) EXPECT_COMMIT=$val ;;
+        --upstream-url) UPSTREAM_URL=$val ;;
+      esac
+      shift 2
+      continue
+      ;;
+    -h|--help) usage; exit 0 ;;
+    *) abort "argumento desconhecido: $opt" ;;
+  esac
+done
+
+[[ "$PROFILE" =~ ^[A-Za-z0-9_-]+$ ]] || abort "profile invalido: $PROFILE"
+
+load_state_paths() {
+  local sf
+  sf=$(state_file)
+  [ -f "$sf" ] || return 0
+  if [ "$INSTALL_DIR_SET" -eq 0 ]; then
+    local v
+    v=$(state_get "$sf" install_dir)
+    [ -n "$v" ] && INSTALL_DIR=$v
+  fi
+  if [ "$HERMES_HOME_SET" -eq 0 ]; then
+    local v
+    v=$(state_get "$sf" hermes_home)
+    [ -n "$v" ] && HERMES_HOME_DIR=$v
+  fi
+}
+
+resolve_hermes_bin() {
+  if [ "$HERMES_BIN_SET" -eq 0 ]; then
+    if [ -x "$INSTALL_DIR/.hermes/bin/hermes" ]; then
+      HERMES_BIN=$INSTALL_DIR/.hermes/bin/hermes
+    else
+      HERMES_BIN=$(command -v hermes 2>/dev/null || true)
+    fi
+  fi
+  [ -n "$HERMES_BIN" ] && [ -x "$HERMES_BIN" ] || abort "hermes nao encontrado (use --hermes-bin)"
+}
+
+check_profile_guard() {
+  local fleet home
+  fleet=$(resolve_path "$DEFAULT_FLEET_HOME")
+  home=$(resolve_path "$HERMES_HOME_DIR")
+  case $PROFILE in
+    lab)
+      [ "$home" != "$fleet" ] || abort "profile lab nao pode usar o home da frota ($fleet)"
+      ;;
+    prod)
+      [ "$home" = "$fleet" ] || abort "profile prod exige o home da frota ($fleet), veio $home"
+      ;;
+    *) abort "profile invalido: $PROFILE" ;;
+  esac
+}
+
+preconditions() {
+  [[ "$EXPECT_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
+    || abort "--expect-commit deve ser um sha de 40 hex (veio: ${EXPECT_COMMIT:-<vazio>})"
+  [ -e "$INSTALL_DIR/.git" ] || abort "install-dir nao e um clone git: $INSTALL_DIR"
+  git -C "$INSTALL_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+    || abort "install-dir nao e worktree git: $INSTALL_DIR"
+  check_profile_guard
+  [ -d "$HERMES_HOME_DIR" ] || abort "hermes-home nao existe: $HERMES_HOME_DIR"
+  [ -f "$HERMES_HOME_DIR/config.yaml" ] || abort "hermes-home sem config.yaml: $HERMES_HOME_DIR"
+}
+
+print_plan() {
+  log "PLANO DE ROLLBACK"
+  log "  install-dir:   $INSTALL_DIR"
+  log "  hermes-home:   $HERMES_HOME_DIR"
+  log "  hermes-bin:    $HERMES_BIN"
+  log "  profile:       $PROFILE"
+  log "  estado:        $(state_file)"
+  log "  upstream:      $UPSTREAM_URL"
+  log "  tag:           $TAG"
+  log "  expect-commit: $EXPECT_COMMIT"
+  log "  1. pause (idempotente) + ESTOP"
+  log "  2. git remote set-url origin $UPSTREAM_URL"
+  log "  3. hermes update --yes --set-channel stable; hermes update --yes (timeout ${UPDATE_TIMEOUT}s)"
+  log "  4. prova: --version contem $TAG, HEAD == expect-commit, describe == $TAG, status limpo"
+  log "  5. resume + smoke pos-resume (RESUME OK)"
+}
+
+run_update() {
+  local out rc
+  out=$(timeout "$UPDATE_TIMEOUT" env HERMES_HOME="$HERMES_HOME_DIR" \
+    "$HERMES_BIN" update --yes --set-channel stable 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "$out" >&2
+    fail "hermes update --set-channel stable falhou (rc=$rc)"
+  fi
+  out=$(timeout "$UPDATE_TIMEOUT" env HERMES_HOME="$HERMES_HOME_DIR" \
+    "$HERMES_BIN" update --yes 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "$out" >&2
+    fail "hermes update falhou (rc=$rc); frota segue pausada"
+  fi
+}
+
+verify_back() {
+  local head out desc
+  head=$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)
+  [ "$head" = "$EXPECT_COMMIT" ] \
+    || fail "HEAD ($head) != expect-commit ($EXPECT_COMMIT)"
+  out=$(run_hermes --version 2>&1) || fail "hermes --version falhou: $out"
+  case $out in
+    *"$TAG"*) : ;;
+    *) fail "hermes --version nao contem $TAG: $out" ;;
+  esac
+  desc=$(git -C "$INSTALL_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)
+  [ "$desc" = "$TAG" ] || fail "describe ($desc) != $TAG"
+  [ -z "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ] \
+    || fail "worktree sujo apos rollback"
+  log "prova: HEAD=$head tag=$desc"
+}
+
+do_rollback() {
+  load_state_paths
+  resolve_hermes_bin
+  preconditions
+
+  local sf cur_origin cur_head
+  sf=$(state_file)
+  mkdir -p "$STATE_DIR" || fail "nao criei $STATE_DIR"
+  cur_origin=$(git -C "$INSTALL_DIR" remote get-url origin 2>/dev/null || true)
+  cur_head=$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)
+
+  if [ "$cur_origin" = "$UPSTREAM_URL" ] && [ "$cur_head" = "$EXPECT_COMMIT" ]; then
+    log "ROLLBACK JA APLICADO origin=$cur_origin head=$cur_head"
+    exit 0
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_plan
+    log "DRY-RUN: nada foi mutado"
+    exit 0
+  fi
+
+  local out
+  out=$(run_hermes pause 2>&1) || fail "hermes pause falhou: $out"
+  [ -f "$HERMES_HOME_DIR/ESTOP" ] || fail "pause nao criou $HERMES_HOME_DIR/ESTOP"
+
+  if git -C "$INSTALL_DIR" remote get-url origin >/dev/null 2>&1; then
+    git -C "$INSTALL_DIR" remote set-url origin "$UPSTREAM_URL" \
+      || fail "git remote set-url falhou"
+  else
+    git -C "$INSTALL_DIR" remote add origin "$UPSTREAM_URL" \
+      || fail "git remote add origin falhou"
+  fi
+
+  run_update
+  verify_back
+
+  local head_after
+  head_after=$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)
+  state_set "$sf" phase rolled-back origin "$UPSTREAM_URL" head_after "$head_after" \
+    upstream_url "$UPSTREAM_URL" tag "$TAG" expect_commit "$EXPECT_COMMIT" \
+    paused false rolled_back_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  local -a resume_args
+  resume_args=(--resume --state-dir "$STATE_DIR" --profile "$PROFILE" \
+    --install-dir "$INSTALL_DIR" --hermes-home "$HERMES_HOME_DIR")
+  [ -n "$HERMES_BIN" ] && resume_args+=(--hermes-bin "$HERMES_BIN")
+  trap cleanup_smoke EXIT
+  /bin/bash "$(main_script)" "${resume_args[@]}" \
+    || fail "resume + smoke pos-rollback falhou"
+
+  log "ROLLBACK OK head=$head_after tag=$TAG"
+}
+
+do_rollback

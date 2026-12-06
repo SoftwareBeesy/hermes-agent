@@ -1,0 +1,4 @@
+# Alvos do beesy-ci para o PR de runbooks do Hermes (origem do updater).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite os outros.
+tests/ops/test_troca_origem.py

@@ -1,0 +1,53 @@
+name: troca-origem-rollback
+description: >-
+  Devolve o updater do Hermes ao upstream estavel v0.23.5. Pausa a frota,
+  troca origin de volta para o upstream, roda o update ate o commit/tag
+  esperados e so entao retoma (resume + smoke pos-resume).
+sha256: "39adfe1f6be2a16484d9615107b5cac02b658a0611b4e82a8b55e039d4b07217"
+timeout_s: 3600
+args:
+  install_dir:
+    flag: --install-dir
+    required: false
+    kind: value
+    default: /home/beesy/.hermes/hermes-agent
+  hermes_home:
+    flag: --hermes-home
+    required: false
+    kind: value
+    default: /home/beesy/.hermes
+  hermes_bin:
+    flag: --hermes-bin
+    required: false
+    kind: value
+    default: /home/beesy/.hermes/hermes-agent/.hermes/bin/hermes
+  tag:
+    flag: --tag
+    required: false
+    kind: value
+    pattern: "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+    default: v0.23.5
+  expect_commit:
+    flag: --expect-commit
+    required: false
+    kind: value
+    pattern: "^[0-9a-f]{40}$"
+    default: a428f5344f777ccafe389c79d5b09384abef1437
+  upstream_url:
+    flag: --upstream-url
+    required: false
+    kind: value
+    default: https://github.com/NousResearch/hermes-agent.git
+# 3 nao e mapeado de proposito: o default interno "failure" mantem a frota
+# pausada e sinaliza falha operacional sem mascarar o resultado.
+exit_codes:
+  0: ok
+  2: aborted
+smoke:
+  - type: cmd
+    argv:
+      - /bin/bash
+      - ops/runbooks/troca-origem-rollback.sh
+      - --smoke
+    timeout_s: 600
+    expect_stdout: "^SMOKE OK$"
