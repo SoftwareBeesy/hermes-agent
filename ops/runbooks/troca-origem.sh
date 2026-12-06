@@ -482,6 +482,8 @@ smoke_resumed() {
   out=$(HERMES_HOME="$HERMES_HOME_DIR" "$HERMES_BIN" --version 2>&1) \
     || fail "SMOKE FAIL version (--version falhou): $out"
   log "version: $out"
+  out=$(kanban_smoke boards create smoke 2>&1) \
+    || fail "SMOKE FAIL kanban (boards create apos resume): $out"
   kanban_smoke list >/dev/null 2>&1 \
     || fail "SMOKE FAIL kanban (list apos resume)"
   hooks_smoke pre_llm_call >/dev/null 2>&1 \

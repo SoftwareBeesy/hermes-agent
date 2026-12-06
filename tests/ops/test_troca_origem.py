@@ -104,6 +104,9 @@ case $cmd in
       boards)
         action=${1:-}
         [ $# -gt 0 ] && shift || true
+        if [ "$action" = "create" ]; then
+          mkdir -p "$kanban_home/boards/$board"
+        fi
         printf "Board '%s' ready.\n" "${1:-$board}"
         exit 0
         ;;
@@ -126,6 +129,11 @@ case $cmd in
         exit 0
         ;;
       list)
+        if [ ! -d "$kanban_home/boards/$board" ]; then
+          printf "kanban: board '%s' does not exist. Create it with \`hermes kanban boards create %s\`.\n" \
+            "$board" "$board" >&2
+          exit 1
+        fi
         [ -f "$store" ] && cat "$store"
         exit 0
         ;;
@@ -559,6 +567,40 @@ def test_smoke_paused_and_after_resume(fleet: SimpleNamespace) -> None:
     assert after.returncode == 0, after.stderr
     assert after.stdout.strip().splitlines()[-1] == "SMOKE OK"
     assert "hooks test pre_llm_call" in fleet.calls.read_text()
+
+
+def test_resume_smoke_passes_with_cold_state(fleet: SimpleNamespace) -> None:
+    applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert applied.returncode == 0, applied.stderr
+    assert (fleet.home / "ESTOP").exists()
+    # Estado frio: o apply nao cria os dirs do smoke; so o resume os encontra vazios.
+    assert not (fleet.state / "kanban-smoke").exists()
+    assert not (fleet.state / "hooks-smoke").exists()
+
+    resumed = _run(
+        RUNBOOK,
+        [
+            "--resume",
+            "--install-dir",
+            str(fleet.install),
+            "--hermes-home",
+            str(fleet.home),
+            "--state-dir",
+            str(fleet.state),
+            "--profile",
+            "lab",
+        ],
+        fleet,
+        extra_env=DIRTY_DISPATCHER_ENV,
+    )
+    assert resumed.returncode == 0, resumed.stderr
+    assert "RESUME OK" in resumed.stdout
+    lines = fleet.calls.read_text().splitlines()
+    assert "kanban --board smoke boards create smoke" in lines
+    assert "kanban --board smoke list" in lines
+    assert lines.index("kanban --board smoke boards create smoke") < lines.index(
+        "kanban --board smoke list"
+    )
 
 
 def test_rollback_restores_upstream_and_is_idempotent(fleet: SimpleNamespace) -> None:
