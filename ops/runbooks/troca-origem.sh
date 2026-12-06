@@ -6,7 +6,8 @@
 #   --smoke                      valida o resultado (fase pausada ou pos-resume)
 #   --resume                     retoma a frota e roda o smoke pos-resume
 #   --rollback                   delega ao troca-origem-rollback.sh
-#   --dry-run                    roda precondicoes e imprime o plano, sem mutar nada
+#   --dry-run                    pre-visualiza o verbo (precondicoes + plano), sem
+#                                mutar nada; sozinho equivale a --apply --dry-run
 #
 # Exit: 0 ok, 2 precondicao/abort, 3 falha operacional.
 # Fala somente bash builtins + python3 + coreutils (git e permitido).
@@ -39,7 +40,7 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 3; }
 
 usage() {
   cat <<'EOF'
-Usage: troca-origem.sh <--apply|--smoke|--resume|--rollback|--dry-run> [flags]
+Usage: troca-origem.sh <--apply|--smoke|--resume|--rollback> [--dry-run] [flags]
 
 Flags comuns:
   --install-dir DIR    clone git do Hermes (default: /home/beesy/.hermes/hermes-agent)
@@ -49,7 +50,8 @@ Flags comuns:
   --profile lab|prod   perfil da frota (default: $RUNBOOK_PROFILE ou lab)
   --fork-url URL       origem do fork (default: https://github.com/SoftwareBeesy/hermes-agent.git)
   --pin SHA            commit pinado do fork (obrigatorio em --apply)
-  --dry-run            apenas precondicoes + plano
+  --dry-run            pre-visualiza o verbo (precondicoes + plano), sem mutar nada;
+                       sozinho equivale a --apply --dry-run
 EOF
 }
 
@@ -181,7 +183,12 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-[ -n "$MODE" ] || { usage >&2; abort "informe um verbo (--apply, --smoke, --resume, --dry-run)"; }
+# --dry-run sozinho e o modo seco do --apply; com um verbo explicito, pre-visualiza
+# aquele verbo (mesmo formato de plano, sem mutar).
+if [ -z "$MODE" ] && [ "$DRY_RUN" -eq 1 ]; then
+  MODE=apply
+fi
+[ -n "$MODE" ] || { usage >&2; abort "informe um verbo (--apply, --smoke, --resume, --rollback); --dry-run sozinho pre-visualiza --apply"; }
 [[ "$PROFILE" =~ ^[A-Za-z0-9_-]+$ ]] || abort "profile invalido: $PROFILE"
 
 load_state_paths() {
@@ -352,12 +359,28 @@ smoke_paths() {
 }
 
 kanban_smoke() {
-  HERMES_HOME="$HERMES_HOME_DIR" HERMES_KANBAN_HOME="$SMOKE_KANBAN" \
+  smoke_cli HERMES_HOME="$HERMES_HOME_DIR" HERMES_KANBAN_HOME="$SMOKE_KANBAN" \
     "$HERMES_BIN" kanban --board smoke "$@"
 }
 
 hooks_smoke() {
-  HERMES_HOME="$SMOKE_HOOKS" "$HERMES_BIN" hooks test "$@"
+  smoke_cli HERMES_HOME="$SMOKE_HOOKS" "$HERMES_BIN" hooks test "$@"
+}
+
+# O ambiente herdado de um worker/agente pina o dispatcher no board de producao
+# (HERMES_KANBAN_DB) e marca o contexto como delegado; nesse contexto o Kanban CLI
+# recusa qualquer mutacao. Confiar no pino e pior que falhar: escreveria no board
+# errado. O smoke invoca o binario com esse ambiente limpo (HERMES_HOME e
+# HERMES_KANBAN_HOME o script fixa logo abaixo).
+smoke_cli() {
+  env -u HERMES_DELEGATED_CHILD_CONTEXT \
+      -u HERMES_KANBAN_DB \
+      -u HERMES_KANBAN_BOARD \
+      -u HERMES_KANBAN_TASK \
+      -u HERMES_KANBAN_WORKSPACE \
+      -u HERMES_KANBAN_WORKSPACES_ROOT \
+      -u HERMES_KANBAN_BRANCH \
+      "$@"
 }
 
 run_smoke_kanban() {
@@ -466,6 +489,21 @@ smoke_resumed() {
   log "kanban: list ok; hooks: pre_llm_call ok"
 }
 
+print_smoke_plan() {
+  log "PLANO DE SMOKE"
+  log "  install-dir:   $INSTALL_DIR"
+  log "  hermes-home:   $HERMES_HOME_DIR"
+  log "  hermes-bin:    $HERMES_BIN"
+  log "  profile:       $PROFILE"
+  log "  estado:        $(state_file)"
+  if [ -f "$HERMES_HOME_DIR/ESTOP" ]; then
+    log "  1. fase pausada: kanban (placeholder recusado, PR acceptance ausente)"
+    log "  2. hooks pre_tool_call (bloqueia + silencioso libera)"
+  else
+    log "  1. fase retomada: --version, kanban list, hooks pre_llm_call"
+  fi
+}
+
 do_smoke() {
   load_state_paths
   resolve_hermes_bin
@@ -481,6 +519,11 @@ do_smoke() {
   if [ -n "$st_sha" ] && [ "$st_sha" != "$self_sha" ]; then
     abort "sha do script diverge do estado (script editado apos o apply)"
   fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_smoke_plan
+    log "DRY-RUN: nada foi mutado"
+    exit 0
+  fi
   if [ -f "$HERMES_HOME_DIR/ESTOP" ]; then
     smoke_paused
   else
@@ -494,6 +537,18 @@ do_resume() {
   resolve_hermes_bin
   trap cleanup_smoke EXIT
   local out
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "PLANO DE RESUME"
+    log "  install-dir:   $INSTALL_DIR"
+    log "  hermes-home:   $HERMES_HOME_DIR"
+    log "  hermes-bin:    $HERMES_BIN"
+    log "  profile:       $PROFILE"
+    log "  estado:        $(state_file)"
+    log "  1. hermes resume (remove ESTOP)"
+    log "  2. smoke pos-resume: --version, kanban list, hooks pre_llm_call"
+    log "DRY-RUN: nada foi mutado"
+    exit 0
+  fi
   out=$(run_hermes resume 2>&1) || fail "hermes resume falhou: $out"
   [ ! -f "$HERMES_HOME_DIR/ESTOP" ] || fail "resume nao removeu $HERMES_HOME_DIR/ESTOP"
   smoke_resumed

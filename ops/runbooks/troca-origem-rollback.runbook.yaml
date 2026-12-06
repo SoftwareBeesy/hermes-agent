@@ -3,8 +3,8 @@ description: >-
   Devolve o updater do Hermes ao upstream estavel v0.23.5. Pausa a frota,
   troca origin de volta para o upstream, roda o update ate o commit/tag
   esperados e so entao retoma (resume + smoke pos-resume).
-sha256: "240983c9840215166fba98e07cb37d36f09ac1824dd703582b41e770dccf73ed"
-timeout_s: 3600
+sha256: "d354a20f7dd676b33f02d97c21e7a1356bfe958e13fb08e03460fae51fdba077"
+timeout_s: 1800
 args:
   install_dir:
     flag: --install-dir
