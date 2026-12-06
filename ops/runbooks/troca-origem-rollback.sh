@@ -262,6 +262,16 @@ run_update() {
   fi
 }
 
+resume_and_smoke() {
+  local -a resume_args
+  resume_args=(--resume --state-dir "$STATE_DIR" --profile "$PROFILE" \
+    --install-dir "$INSTALL_DIR" --hermes-home "$HERMES_HOME_DIR")
+  [ -n "$HERMES_BIN" ] && resume_args+=(--hermes-bin "$HERMES_BIN")
+  trap cleanup_smoke EXIT
+  /bin/bash "$(main_script)" "${resume_args[@]}" \
+    || fail "resume + smoke falhou"
+}
+
 verify_back() {
   local head out desc
   head=$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)
@@ -292,6 +302,11 @@ do_rollback() {
 
   if [ "$cur_origin" = "$UPSTREAM_URL" ] && [ "$cur_head" = "$EXPECT_COMMIT" ]; then
     log "ROLLBACK JA APLICADO origin=$cur_origin head=$cur_head"
+    if [ "$DRY_RUN" -eq 0 ] && [ -f "$HERMES_HOME_DIR/ESTOP" ]; then
+      log "ESTOP pendente: retomando a frota antes de reportar sucesso"
+      resume_and_smoke
+      log "ROLLBACK OK head=$cur_head tag=$TAG"
+    fi
     exit 0
   fi
 
@@ -322,13 +337,7 @@ do_rollback() {
     upstream_url "$UPSTREAM_URL" tag "$TAG" expect_commit "$EXPECT_COMMIT" \
     paused false rolled_back_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-  local -a resume_args
-  resume_args=(--resume --state-dir "$STATE_DIR" --profile "$PROFILE" \
-    --install-dir "$INSTALL_DIR" --hermes-home "$HERMES_HOME_DIR")
-  [ -n "$HERMES_BIN" ] && resume_args+=(--hermes-bin "$HERMES_BIN")
-  trap cleanup_smoke EXIT
-  /bin/bash "$(main_script)" "${resume_args[@]}" \
-    || fail "resume + smoke pos-rollback falhou"
+  resume_and_smoke
 
   log "ROLLBACK OK head=$head_after tag=$TAG"
 }
