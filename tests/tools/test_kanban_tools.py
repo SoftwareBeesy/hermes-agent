@@ -1120,7 +1120,7 @@ def test_create_subscribes_gateway_session(monkeypatch, worker_env):
 
     out = kt._handle_create({
         "title": "auto-sub gateway",
-        "assignee": "peer",
+        "assignee": "test-worker",
     })
     d = json.loads(out)
     assert d["ok"] is True
@@ -1154,7 +1154,7 @@ def test_create_subscribes_tui_session_via_session_key(monkeypatch, worker_env):
 
     out = kt._handle_create({
         "title": "auto-sub tui",
-        "assignee": "peer",
+        "assignee": "test-worker",
     })
     d = json.loads(out)
     assert d["ok"] is True
@@ -1213,7 +1213,7 @@ def test_create_tui_subscription_binds_to_live_session_after_compaction_fork(mon
 
     out = kt._handle_create({
         "title": "auto-sub tui post-fork",
-        "assignee": "peer",
+        "assignee": "default",
     })
     d = json.loads(out)
     assert d["ok"] is True
@@ -1312,7 +1312,7 @@ def test_maybe_auto_subscribe_swallows_add_notify_sub_failure(monkeypatch, worke
 
     out = kt._handle_create({
         "title": "auto-sub tolerates add_notify_sub failure",
-        "assignee": "peer",
+        "assignee": "test-worker",
     })
     d = json.loads(out)
     assert d["ok"] is True, d
