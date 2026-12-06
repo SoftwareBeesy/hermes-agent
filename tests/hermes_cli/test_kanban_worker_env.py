@@ -19,6 +19,18 @@ def test_drops_everything_else(tmp_path):
     assert worker_client_env(env, tmp_path / "assignee") == {"PATH": "/bin"}
 
 
+def test_keeps_host_kanban_tuning_but_not_task_identity(tmp_path):
+    """The operator's host knobs (board root, busy timeout, settlement wait) cross the filter; the
+    worker's task identity and any secret do not."""
+    env = {"PATH": "/bin", "HERMES_KANBAN_HOME": "/board", "HERMES_KANBAN_BUSY_TIMEOUT_MS": "5000",
+           "HERMES_KANBAN_SETTLEMENT_WAIT_S": "120", "HERMES_KANBAN_TASK": "t",
+           "HERMES_KANBAN_RUN_ID": "7", "HERMES_KANBAN_CLAIM_LOCK": "c", "OPENAI_API_KEY": "sk-x"}
+    assert worker_client_env(env, tmp_path / "assignee") == {
+        "PATH": "/bin", "HERMES_KANBAN_HOME": "/board",
+        "HERMES_KANBAN_BUSY_TIMEOUT_MS": "5000", "HERMES_KANBAN_SETTLEMENT_WAIT_S": "120",
+    }
+
+
 def test_keeps_the_instance_config_deployment_and_managed_dir(tmp_path, monkeypatch):
     """The config backend's deployment (which backend, plane and instance) and the managed-scope
     directory are the instance's, not a profile's: a gateway the client cold-starts for the assignee

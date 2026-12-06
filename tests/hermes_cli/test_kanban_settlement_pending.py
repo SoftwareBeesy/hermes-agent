@@ -85,6 +85,18 @@ def test_worker_insists_on_unknown_until_receipt_terminal(monkeypatch):
     assert client.calls == ["kanban.run", "prompt.receipt", "prompt.receipt"]
 
 
+@pytest.mark.parametrize("raw", ["abc", "", "-5"])
+def test_settlement_wait_invalid_or_negative_falls_back_to_default(monkeypatch, raw):
+    """An unparseable, empty or negative value never shrinks the wait: it falls back to 30 s."""
+    monkeypatch.setenv("HERMES_KANBAN_SETTLEMENT_WAIT_S", raw)
+    assert kwc.settlement_wait_budget() == kwc.SETTLEMENT_WAIT_S == 30.0
+
+
+def test_settlement_wait_accepts_fractional_override(monkeypatch):
+    monkeypatch.setenv("HERMES_KANBAN_SETTLEMENT_WAIT_S", "2.5")
+    assert kwc.settlement_wait_budget() == 2.5
+
+
 def test_settlement_wait_zero_reads_once_then_gives_up(monkeypatch):
     """``HERMES_KANBAN_SETTLEMENT_WAIT_S=0`` means a single read: no extra poll, straight out."""
     monkeypatch.setenv("HERMES_KANBAN_SETTLEMENT_WAIT_S", "0")
