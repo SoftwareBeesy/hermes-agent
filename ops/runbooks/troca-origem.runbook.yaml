@@ -1,0 +1,53 @@
+name: troca-origem
+description: >-
+  Troca a origem do updater do Hermes para o fork SoftwareBeesy/hermes-agent.
+  Pausa a frota antes de mutar o git, aponta origin para o fork, roda o update
+  e deixa a retomada explicita em --resume (nunca retoma sozinho).
+sha256: "83db4c47c51a7e200a29b9dcf64bca84da01ec58bf9bd8ef4ffb880fdb9e64c0"
+timeout_s: 1800
+args:
+  install_dir:
+    flag: --install-dir
+    required: false
+    kind: value
+    default: /home/beesy/.hermes/hermes-agent
+  hermes_home:
+    flag: --hermes-home
+    required: false
+    kind: value
+    default: /home/beesy/.hermes
+  hermes_bin:
+    flag: --hermes-bin
+    required: false
+    kind: value
+    default: /home/beesy/.hermes/hermes-agent/.hermes/bin/hermes
+  pin:
+    flag: --pin
+    required: true
+    kind: value
+    pattern: "^[0-9a-f]{40}$"
+  fork_url:
+    flag: --fork-url
+    required: false
+    kind: value
+    pattern: "^https://github\\.com/SoftwareBeesy/hermes-agent\\.git$"
+    default: https://github.com/SoftwareBeesy/hermes-agent.git
+  dry_run:
+    flag: --dry-run
+    required: false
+    kind: switch
+# 3 nao e mapeado de proposito: o default interno "failure" faz o executor rodar
+# o rollback. Mapear 3 para "unrecovered" pularia o rollback.
+exit_codes:
+  0: ok
+  2: aborted
+smoke:
+  - type: cmd
+    argv:
+      - /bin/bash
+      - ops/runbooks/troca-origem.sh
+      - --smoke
+    timeout_s: 600
+    expect_stdout: "^SMOKE OK$"
+rollback:
+  runbook: troca-origem-rollback
