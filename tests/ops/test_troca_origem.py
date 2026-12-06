@@ -89,6 +89,8 @@ case $cmd in
   kanban)
     board=
     while [ $# -gt 0 ] && [ "$1" = "--board" ]; do board=$2; shift 2; done
+    kanban_home=${HERMES_KANBAN_HOME:-$hermes_home}
+    store=${FAKE_KANBAN_STORE:-$kanban_home/tasks.list}
     sub=${1:-}
     [ $# -gt 0 ] && shift || true
     case $sub in
@@ -99,6 +101,7 @@ case $cmd in
         exit 0
         ;;
       create)
+        title=${1:-}
         contract=
         while [ $# -gt 0 ]; do
           case $1 in
@@ -108,9 +111,15 @@ case $cmd in
         done
         if [ "$contract" = "owner/repo" ]; then
           printf "kanban: 'OWNER/REPO' is the documentation placeholder, not a repo.\n" >&2
-          exit 2
+          exit 1
         fi
+        mkdir -p "$(dirname "$store")"
+        printf '%s\n' "$title" >> "$store"
         printf 'Created t_deadbeef  (ready, assignee=-)\n'
+        exit 0
+        ;;
+      list)
+        [ -f "$store" ] && cat "$store"
         exit 0
         ;;
       complete)
@@ -208,6 +217,7 @@ def _run_env(fleet: SimpleNamespace) -> dict[str, str]:
         "HOME": str(fleet.exec_home),
         "RUNBOOK_PROFILE": "lab",
         "FAKE_CALLS_LOG": str(fleet.calls),
+        "FAKE_KANBAN_STORE": str(fleet.root / "kanban-tasks.list"),
         "GIT_TERMINAL_PROMPT": "0",
     }
 
@@ -442,6 +452,8 @@ def test_smoke_paused_and_after_resume(fleet: SimpleNamespace) -> None:
         "--completion-contract owner/repo"
     ) in calls
     assert "hooks test pre_tool_call --for-tool terminal" in calls
+    tasks = (fleet.root / "kanban-tasks.list").read_text().splitlines()
+    assert tasks == ["probe pr"]
 
     resumed = _run(
         RUNBOOK,
@@ -504,6 +516,26 @@ def test_rollback_restores_upstream_and_is_idempotent(fleet: SimpleNamespace) ->
     assert again.returncode == 0, again.stderr
     assert "ROLLBACK JA APLICADO" in again.stdout
     assert _count_updates(fleet) == before + 2
+
+
+def test_rollback_already_applied_with_pending_estop_resumes(
+    fleet: SimpleNamespace,
+) -> None:
+    applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert applied.returncode == 0, applied.stderr
+    assert (fleet.home / "ESTOP").exists()
+
+    _git("remote", "set-url", "origin", str(fleet.upstream), cwd=fleet.install)
+    _git("reset", "--hard", fleet.expect, cwd=fleet.install)
+    assert (fleet.home / "ESTOP").exists()
+    before = _count_updates(fleet)
+
+    again = _run(ROLLBACK, _rollback_args(fleet), fleet)
+    assert again.returncode == 0, again.stderr
+    assert "ROLLBACK JA APLICADO" in again.stdout
+    assert "RESUME OK" in again.stdout
+    assert not (fleet.home / "ESTOP").exists()
+    assert _count_updates(fleet) == before
 
 
 def test_scripts_never_use_force() -> None:

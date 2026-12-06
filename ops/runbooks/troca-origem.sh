@@ -361,16 +361,26 @@ hooks_smoke() {
 }
 
 run_smoke_kanban() {
-  local out rc created id json status err
+  local out rc created id json status err before after
   out=$(kanban_smoke boards create smoke 2>&1) \
     || fail "SMOKE FAIL kanban (boards create): $out"
 
+  before=$(kanban_smoke list 2>&1) \
+    || fail "SMOKE FAIL kanban (list antes do placeholder): $before"
   out=$(kanban_smoke create "probe placeholder" --completion-contract owner/repo 2>&1)
   rc=$?
-  [ "$rc" -eq 2 ] || fail "SMOKE FAIL kanban (placeholder deveria recusar com exit 2, veio $rc)"
+  # exit 1: _err(msg, rc=1) em hermes_cli/kanban_output.py:54 via hermes_cli/kanban.py:194-197
+  [ "$rc" -eq 1 ] || fail "SMOKE FAIL kanban (placeholder deveria recusar com exit 1, veio $rc)"
   case $out in
     *"is the documentation placeholder"*) : ;;
     *) fail "SMOKE FAIL kanban (mensagem de placeholder ausente): $out" ;;
+  esac
+  after=$(kanban_smoke list 2>&1) \
+    || fail "SMOKE FAIL kanban (list depois do placeholder): $after"
+  [ "$after" = "$before" ] \
+    || fail "SMOKE FAIL kanban (placeholder criou tarefa: list mudou)"
+  case $after in
+    *"probe placeholder"*) fail "SMOKE FAIL kanban (placeholder aparece na list): $after" ;;
   esac
 
   created=$(kanban_smoke create "probe pr" --completion-contract SoftwareBeesy/hermes-agent 2>&1) \
