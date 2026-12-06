@@ -253,7 +253,7 @@ print_plan() {
   log "  upstream:      $UPSTREAM_URL"
   log "  tag:           $TAG"
   log "  expect-commit: $EXPECT_COMMIT"
-  log "  1. fetch da tag $TAG e confere refs/tags/$TAG^{commit} == expect-commit (aborta sem mutar)"
+  log "  1. fetch da tag $TAG (atualiza a ref local e baixa objetos) e confere refs/tags/$TAG^{commit} == expect-commit (divergencia aborta com exit 2 sem tocar em HEAD/origin/worktree nem pause/update/pm repair)"
   log "  2. pause (idempotente) + ESTOP"
   log "  3. git remote set-url origin $UPSTREAM_URL"
   log "  4. git checkout --force --detach refs/tags/$TAG^{commit} (modificacoes rastreadas no install-dir serao descartadas) + status --porcelain limpo"
@@ -264,7 +264,10 @@ print_plan() {
 }
 
 # Busca a tag no upstream e exige que ela resolva para o expect-commit. Roda antes
-# de pause/set-url/checkout: divergencia aborta (exit 2) sem tocar no clone.
+# de pause/set-url/checkout: divergencia aborta com exit 2 sem tocar em HEAD, origin
+# ou worktree, e sem pause, update nem pm repair. O fetch da tag vem antes da
+# checagem, e o --force dele atualiza a ref local e baixa objetos no clone —
+# benigno, e e assim que a prova e feita.
 fetch_and_verify_tag() {
   local tag_commit
   git -C "$INSTALL_DIR" fetch --force "$UPSTREAM_URL" \
@@ -273,7 +276,7 @@ fetch_and_verify_tag() {
   tag_commit=$(git -C "$INSTALL_DIR" rev-parse "refs/tags/$TAG^{commit}" 2>/dev/null || true)
   [ -n "$tag_commit" ] || abort "tag $TAG nao resolve para um commit"
   [ "$tag_commit" = "$EXPECT_COMMIT" ] \
-    || abort "tag $TAG -> $tag_commit != expect-commit $EXPECT_COMMIT (nada mutado)"
+    || abort "tag $TAG -> $tag_commit != expect-commit $EXPECT_COMMIT (abortado: HEAD/origin/worktree intactos, sem pause/update/pm repair)"
 }
 
 checkout_tag() {
