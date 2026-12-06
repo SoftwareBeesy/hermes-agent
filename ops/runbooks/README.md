@@ -31,7 +31,9 @@ fork, `HEAD` no pin e o mesmo `script_sha256` apenas re-pausa e não repete o `u
 Volta o updater ao upstream estável (`v0.23.5` = `a428f5344f777ccafe389c79d5b09384abef1437`)
 deterministicamente pela tag, não pelo canal `stable` (que já aponta para `v0.23.6`). Fluxo:
 busca a tag no upstream e confere que `refs/tags/<tag>^{commit} == --expect-commit`
-(divergência aborta sem mutar o clone) → pausa (`ESTOP`) → devolve `origin` ao upstream →
+(divergência aborta com exit 2 sem tocar em `HEAD`, `origin` nem no worktree, e sem
+`pause`/`update`/`pm repair`; o `git fetch --force` da tag, que **precede** o abort, atualiza
+a ref local da tag e baixa objetos no clone — é benigno, e é assim que a prova é feita) → pausa (`ESTOP`) → devolve `origin` ao upstream →
 `git checkout --force --detach` da tag → `hermes pm repair` → prova (`git describe --tags HEAD`
 igual a `--tag`, `--version` contém a tag, `HEAD == --expect-commit`, worktree limpo) →
 `hermes update --set-channel stable` **só** para restaurar o registro do canal (nunca puxa
@@ -85,6 +87,12 @@ Estado em `<state-dir>/troca-origem.<profile>.json` (default `$PWD/.state`), com
 origin anterior, pin, `head_before`/`head_after`, `applied_at` e `script_sha256`. O smoke
 aborta (2) se o script no workdir divergir do `RUNBOOK_SHA256` (sha do manifesto) ou do
 sha gravado no estado — protege contra rodar uma versão diferente da que foi executada.
+
+O gate de `script_sha256` é **fail-closed** nos dois caminhos que o leem: `--smoke` e o `--apply`
+idempotente abortam com exit 2 quando o estado não tem o campo (estado artesanal/legado), em vez de
+seguir sem comparar. A mensagem imprime o sha atual do script e as duas saídas: gravar
+`script_sha256=<sha>` no estado ou apagar o arquivo para refazer o `apply` do zero. Não há caminho que
+pule a comparação em silêncio.
 
 Nunca use `hermes update --force`: os scripts não passam essa flag. O perfil `lab` recusa
 o home da frota (`/home/beesy/.hermes`) e `prod` exige esse home, evitando mutar a frota

@@ -304,10 +304,13 @@ do_apply() {
     cur_head=$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)
     if [ "$phase" = "applied" ] && [ "$st_pin" = "$PIN" ] \
        && [ "$cur_origin" = "$FORK_URL" ] && [ "$cur_head" = "$PIN" ]; then
-      # Mesmo gate do --smoke: nao reporta idempotencia com um script diferente do
-      # que gravou o estado (RUNBOOK_SHA256/arquivo editado). Aborta em vez de cair
-      # no apply completo, que sobrescreveria head_before.
-      if [ -n "$st_sha" ] && [ "$st_sha" != "$self_sha" ]; then
+      # Gate de integridade do estado: nao reporta idempotencia sem saber QUAL script
+      # gravou o estado. Estado sem script_sha256 (artesanal/legado) tem procedencia
+      # desconhecida — falha fechado em vez de afirmar "APPLY OK" sem comparacao.
+      if [ -z "$st_sha" ]; then
+        abort "estado sem script_sha256 em $sf (procedencia desconhecida); grave script_sha256=$(sha256_file "$0") no estado ou apague o arquivo para refazer o apply do zero"
+      fi
+      if [ "$st_sha" != "$self_sha" ]; then
         abort "sha do script diverge do estado (script editado apos o apply); rode --smoke ou reavalie"
       fi
       out=$(run_hermes pause 2>&1) || fail "hermes pause falhou: $out"
@@ -526,7 +529,10 @@ do_smoke() {
   if [ -n "$expected" ] && [ "$expected" != "$self_sha" ]; then
     abort "workdir desatualizado: RUNBOOK_SHA256 != sha do script"
   fi
-  if [ -n "$st_sha" ] && [ "$st_sha" != "$self_sha" ]; then
+  if [ -z "$st_sha" ]; then
+    abort "estado sem script_sha256 em $sf (procedencia desconhecida); grave script_sha256=$(sha256_file "$0") no estado ou apague o arquivo para refazer o apply do zero"
+  fi
+  if [ "$st_sha" != "$self_sha" ]; then
     abort "sha do script diverge do estado (script editado apos o apply)"
   fi
   if [ "$DRY_RUN" -eq 1 ]; then

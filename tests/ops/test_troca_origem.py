@@ -489,6 +489,21 @@ def test_idempotent_apply_rejects_edited_script(fleet: SimpleNamespace) -> None:
     assert _count_updates(fleet) == before
 
 
+def test_idempotent_apply_rejects_state_without_script_sha256(fleet: SimpleNamespace) -> None:
+    applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert applied.returncode == 0, applied.stderr
+    state_path = fleet.state / "troca-origem.lab.json"
+    state = json.loads(state_path.read_text())
+    state.pop("script_sha256", None)
+    state_path.write_text(json.dumps(state))
+    before = _count_updates(fleet)
+
+    again = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert again.returncode == 2, again.stderr
+    assert "estado sem script_sha256" in again.stderr
+    assert _count_updates(fleet) == before
+
+
 def test_smoke_requires_state(fleet: SimpleNamespace) -> None:
     proc = _run(
         RUNBOOK,
@@ -676,7 +691,7 @@ def test_rollback_aborts_when_tag_is_not_expect_commit(
     bogus = "1" * 40
     proc = _run(ROLLBACK, _rollback_args(fleet, expect=bogus), fleet)
     assert proc.returncode == 2, proc.stderr
-    assert "nada mutado" in proc.stderr
+    assert "HEAD/origin/worktree intactos" in proc.stderr
     origin = _git("remote", "get-url", "origin", cwd=fleet.install).stdout.strip()
     head = _git("rev-parse", "HEAD", cwd=fleet.install).stdout.strip()
     assert origin == str(fleet.fork)
@@ -709,7 +724,11 @@ def test_rollback_already_applied_with_pending_estop_resumes(
 
 def test_scripts_never_force_update_or_full_backup() -> None:
     for script in (RUNBOOK, ROLLBACK):
-        text = script.read_text(encoding="utf-8")
+        text = "\n".join(
+            line
+            for line in script.read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("#")
+        )
         assert re.search(r"\bupdate\b[^\n]*--force", text) is None
         assert "--backup full" not in text
 
