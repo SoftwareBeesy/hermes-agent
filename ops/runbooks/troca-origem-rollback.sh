@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Rollback do troca-origem: devolve o updater do Hermes ao upstream estavel v0.23.5.
+# Volta deterministicamente pela tag (fetch + checkout), nao pelo canal `stable`
+# (que sempre resolve a ultima release e ja aponta para v0.23.6).
 #
 # Contrato do executor: /bin/bash troca-origem-rollback.sh <flags>
 #   (sem verbo)                  executa o rollback
@@ -30,6 +32,7 @@ STATE_DIR_SET=0
 PROFILE=${RUNBOOK_PROFILE:-lab}
 TAG=$DEFAULT_TAG
 EXPECT_COMMIT=$DEFAULT_EXPECT_COMMIT
+EXPECT_COMMIT_SET=0
 UPSTREAM_URL=$DEFAULT_UPSTREAM_URL
 
 log() { printf '%s\n' "$*"; }
@@ -161,7 +164,7 @@ while [ "$#" -gt 0 ]; do
         --state-dir) STATE_DIR=$val; STATE_DIR_SET=1 ;;
         --profile) PROFILE=$val ;;
         --tag) TAG=$val ;;
-        --expect-commit) EXPECT_COMMIT=$val ;;
+        --expect-commit) EXPECT_COMMIT=$val; EXPECT_COMMIT_SET=1 ;;
         --upstream-url) UPSTREAM_URL=$val ;;
       esac
       shift 2
@@ -227,6 +230,19 @@ preconditions() {
   [ -f "$HERMES_HOME_DIR/config.yaml" ] || abort "hermes-home sem config.yaml: $HERMES_HOME_DIR"
 }
 
+# Usa o head_before do estado do --apply como expect-commit quando o operador nao
+# passou --expect-commit explicito. Assim o rollback volta exatamente para o commit
+# que estava em producao antes da troca, nao para "o que o canal stable resolver".
+resolve_expect_from_state() {
+  local sf hb
+  [ "$EXPECT_COMMIT_SET" -eq 0 ] || return 0
+  sf=$(state_file)
+  [ -f "$sf" ] || return 0
+  hb=$(state_get "$sf" head_before)
+  [ -n "$hb" ] && EXPECT_COMMIT=$hb
+  return 0
+}
+
 print_plan() {
   log "PLANO DE ROLLBACK"
   log "  install-dir:   $INSTALL_DIR"
@@ -237,28 +253,57 @@ print_plan() {
   log "  upstream:      $UPSTREAM_URL"
   log "  tag:           $TAG"
   log "  expect-commit: $EXPECT_COMMIT"
-  log "  1. pause (idempotente) + ESTOP"
-  log "  2. git remote set-url origin $UPSTREAM_URL"
-  log "  3. hermes update --yes --set-channel stable; hermes update --yes (timeout ${UPDATE_TIMEOUT}s)"
-  log "  4. prova: --version contem $TAG, HEAD == expect-commit, describe == $TAG, status limpo"
-  log "  5. resume + smoke pos-resume (RESUME OK)"
+  log "  1. fetch da tag $TAG e confere refs/tags/$TAG^{commit} == expect-commit (aborta sem mutar)"
+  log "  2. pause (idempotente) + ESTOP"
+  log "  3. git remote set-url origin $UPSTREAM_URL"
+  log "  4. git checkout --detach refs/tags/$TAG^{commit} + status --porcelain limpo"
+  log "  5. hermes pm repair (dep env casa com o lockfile antigo)"
+  log "  6. prova: describe == $TAG, --version contem 0.23.5, HEAD == expect-commit"
+  log "  7. hermes update --set-channel stable (so registra o canal; nao puxa 0.23.6)"
+  log "  8. resume + smoke pos-resume (RESUME OK)"
 }
 
-run_update() {
+# Busca a tag no upstream e exige que ela resolva para o expect-commit. Roda antes
+# de pause/set-url/checkout: divergencia aborta (exit 2) sem tocar no clone.
+fetch_and_verify_tag() {
+  local tag_commit
+  git -C "$INSTALL_DIR" fetch --force "$UPSTREAM_URL" \
+    "+refs/tags/$TAG:refs/tags/$TAG" >/dev/null 2>&1 \
+    || abort "fetch da tag $TAG falhou (upstream $UPSTREAM_URL)"
+  tag_commit=$(git -C "$INSTALL_DIR" rev-parse "refs/tags/$TAG^{commit}" 2>/dev/null || true)
+  [ -n "$tag_commit" ] || abort "tag $TAG nao resolve para um commit"
+  [ "$tag_commit" = "$EXPECT_COMMIT" ] \
+    || abort "tag $TAG -> $tag_commit != expect-commit $EXPECT_COMMIT (nada mutado)"
+}
+
+checkout_tag() {
+  git -C "$INSTALL_DIR" checkout -q --force --detach "refs/tags/$TAG^{commit}" \
+    || fail "git checkout $TAG falhou"
+  [ -z "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ] \
+    || fail "worktree sujo apos checkout de $TAG"
+}
+
+pm_repair() {
   local out rc
   out=$(timeout "$UPDATE_TIMEOUT" env HERMES_HOME="$HERMES_HOME_DIR" \
-    "$HERMES_BIN" update --yes --set-channel stable 2>&1)
+    "$HERMES_BIN" pm repair 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
     printf '%s\n' "$out" >&2
-    fail "hermes update --set-channel stable falhou (rc=$rc)"
+    fail "hermes pm repair falhou (rc=$rc)"
   fi
+}
+
+# O canal nao e o que traz o codigo de volta (stable ja aponta para v0.23.6). Aqui
+# so restauramos o registro do canal; nunca rodamos `hermes update` sem --set-channel.
+restore_channel() {
+  local out rc
   out=$(timeout "$UPDATE_TIMEOUT" env HERMES_HOME="$HERMES_HOME_DIR" \
-    "$HERMES_BIN" update --yes 2>&1)
+    "$HERMES_BIN" update --set-channel stable 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
     printf '%s\n' "$out" >&2
-    fail "hermes update falhou (rc=$rc); frota segue pausada"
+    fail "restaurar canal stable falhou (rc=$rc)"
   fi
 }
 
@@ -273,17 +318,18 @@ resume_and_smoke() {
 }
 
 verify_back() {
-  local head out desc
+  local head out desc version
   head=$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)
   [ "$head" = "$EXPECT_COMMIT" ] \
     || fail "HEAD ($head) != expect-commit ($EXPECT_COMMIT)"
+  desc=$(git -C "$INSTALL_DIR" describe --tags HEAD 2>/dev/null || true)
+  [ "$desc" = "$TAG" ] || fail "describe ($desc) != $TAG"
+  version=${TAG#v}
   out=$(run_hermes --version 2>&1) || fail "hermes --version falhou: $out"
   case $out in
-    *"$TAG"*) : ;;
-    *) fail "hermes --version nao contem $TAG: $out" ;;
+    *"$version"*) : ;;
+    *) fail "hermes --version nao contem $version: $out" ;;
   esac
-  desc=$(git -C "$INSTALL_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)
-  [ "$desc" = "$TAG" ] || fail "describe ($desc) != $TAG"
   [ -z "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ] \
     || fail "worktree sujo apos rollback"
   log "prova: HEAD=$head tag=$desc"
@@ -291,6 +337,7 @@ verify_back() {
 
 do_rollback() {
   load_state_paths
+  resolve_expect_from_state
   resolve_hermes_bin
   preconditions
 
@@ -316,6 +363,9 @@ do_rollback() {
     exit 0
   fi
 
+  # Prova da tag antes de qualquer mutacao: pause, set-url e checkout so depois.
+  fetch_and_verify_tag
+
   local out
   out=$(run_hermes pause 2>&1) || fail "hermes pause falhou: $out"
   [ -f "$HERMES_HOME_DIR/ESTOP" ] || fail "pause nao criou $HERMES_HOME_DIR/ESTOP"
@@ -328,8 +378,10 @@ do_rollback() {
       || fail "git remote add origin falhou"
   fi
 
-  run_update
+  checkout_tag
+  pm_repair
   verify_back
+  restore_channel
 
   local head_after
   head_after=$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)

@@ -3,7 +3,7 @@ description: >-
   Troca a origem do updater do Hermes para o fork SoftwareBeesy/hermes-agent.
   Pausa a frota antes de mutar o git, aponta origin para o fork, roda o update
   e deixa a retomada explicita em --resume (nunca retoma sozinho).
-sha256: "2b80b5656316f2677ecaff1d377040623e92f8708f07999fb95a97aa31b888f5"
+sha256: "83db4c47c51a7e200a29b9dcf64bca84da01ec58bf9bd8ef4ffb880fdb9e64c0"
 timeout_s: 1800
 args:
   install_dir:

@@ -87,6 +87,13 @@ case $cmd in
     exit 0
     ;;
   kanban)
+    if [ -n "${HERMES_DELEGATED_CHILD_CONTEXT:-}" ] \
+       || [ -n "${HERMES_KANBAN_DB:-}" ] || [ -n "${HERMES_KANBAN_BOARD:-}" ] \
+       || [ -n "${HERMES_KANBAN_TASK:-}" ] || [ -n "${HERMES_KANBAN_WORKSPACE:-}" ] \
+       || [ -n "${HERMES_KANBAN_WORKSPACES_ROOT:-}" ] || [ -n "${HERMES_KANBAN_BRANCH:-}" ]; then
+      printf 'kanban: delegate_task child contexts cannot mutate Kanban tasks via the CLI\n' >&2
+      exit 3
+    fi
     board=
     while [ $# -gt 0 ] && [ "$1" = "--board" ]; do board=$2; shift 2; done
     kanban_home=${HERMES_KANBAN_HOME:-$hermes_home}
@@ -97,6 +104,9 @@ case $cmd in
       boards)
         action=${1:-}
         [ $# -gt 0 ] && shift || true
+        if [ "$action" = "create" ]; then
+          mkdir -p "$kanban_home/boards/$board"
+        fi
         printf "Board '%s' ready.\n" "${1:-$board}"
         exit 0
         ;;
@@ -119,6 +129,11 @@ case $cmd in
         exit 0
         ;;
       list)
+        if [ ! -d "$kanban_home/boards/$board" ]; then
+          printf "kanban: board '%s' does not exist. Create it with \`hermes kanban boards create %s\`.\n" \
+            "$board" "$board" >&2
+          exit 1
+        fi
         [ -f "$store" ] && cat "$store"
         exit 0
         ;;
@@ -134,6 +149,13 @@ case $cmd in
     esac
     ;;
   hooks)
+    if [ -n "${HERMES_DELEGATED_CHILD_CONTEXT:-}" ] \
+       || [ -n "${HERMES_KANBAN_DB:-}" ] || [ -n "${HERMES_KANBAN_BOARD:-}" ] \
+       || [ -n "${HERMES_KANBAN_TASK:-}" ] || [ -n "${HERMES_KANBAN_WORKSPACE:-}" ] \
+       || [ -n "${HERMES_KANBAN_WORKSPACES_ROOT:-}" ] || [ -n "${HERMES_KANBAN_BRANCH:-}" ]; then
+      printf 'hooks: delegate_task child contexts cannot mutate via the CLI\n' >&2
+      exit 3
+    fi
     sub=${1:-}
     [ $# -gt 0 ] && shift || true
     event=${1:-}
@@ -222,13 +244,32 @@ def _run_env(fleet: SimpleNamespace) -> dict[str, str]:
     }
 
 
+# Ambiente herdado de um worker/agente: contexto delegado + pinos do dispatcher.
+# O Kanban CLI recusa mutacao nele, e o pino aponta para o board de producao.
+DIRTY_DISPATCHER_ENV = {
+    "HERMES_DELEGATED_CHILD_CONTEXT": "/home/beesy/.hermes",
+    "HERMES_KANBAN_DB": "/home/beesy/.hermes/kanban/tasks.db",
+    "HERMES_KANBAN_BOARD": "b-production",
+    "HERMES_KANBAN_TASK": "t_production",
+    "HERMES_KANBAN_WORKSPACE": "/home/beesy/.hermes/work/ws",
+    "HERMES_KANBAN_WORKSPACES_ROOT": "/home/beesy/.hermes/work",
+    "HERMES_KANBAN_BRANCH": "kanban/production",
+}
+
+
 def _run(
-    script: Path, args: list[str], fleet: SimpleNamespace
+    script: Path,
+    args: list[str],
+    fleet: SimpleNamespace,
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    env = _run_env(fleet)
+    if extra_env:
+        env.update(extra_env)
     return subprocess.run(
         ["/bin/bash", str(script), *args],
         cwd=str(fleet.root),
-        env=_run_env(fleet),
+        env=env,
         capture_output=True,
         text=True,
         timeout=180,
@@ -253,7 +294,7 @@ def _apply_args(fleet: SimpleNamespace, pin: str | None = None) -> list[str]:
     ]
 
 
-def _rollback_args(fleet: SimpleNamespace) -> list[str]:
+def _rollback_args(fleet: SimpleNamespace, expect: str | None = None) -> list[str]:
     return [
         "--install-dir",
         str(fleet.install),
@@ -266,7 +307,7 @@ def _rollback_args(fleet: SimpleNamespace) -> list[str]:
         "--tag",
         TAG,
         "--expect-commit",
-        fleet.expect,
+        expect or fleet.expect,
         "--upstream-url",
         str(fleet.upstream),
     ]
@@ -358,6 +399,18 @@ def test_dry_run_plans_without_mutating(fleet: SimpleNamespace) -> None:
     assert _count_updates(fleet) == 0
 
 
+def test_dry_run_alone_is_apply_preview(fleet: SimpleNamespace) -> None:
+    proc = _run(RUNBOOK, ["--dry-run", *_apply_args(fleet)], fleet)
+    assert proc.returncode == 0, proc.stderr
+    assert "PLANO DE TROCA DE ORIGEM" in proc.stdout
+    assert "DRY-RUN" in proc.stdout
+    origin = _git("remote", "get-url", "origin", cwd=fleet.install).stdout.strip()
+    assert origin == str(fleet.upstream)
+    assert not (fleet.home / "ESTOP").exists()
+    assert not (fleet.state / "troca-origem.lab.json").exists()
+    assert _count_updates(fleet) == 0
+
+
 def test_pin_mismatch_aborts_before_mutating(fleet: SimpleNamespace) -> None:
     proc = _run(RUNBOOK, ["--apply", *_apply_args(fleet, pin="0" * 40)], fleet)
     assert proc.returncode == 2, proc.stderr
@@ -428,6 +481,26 @@ def test_smoke_paused_and_after_resume(fleet: SimpleNamespace) -> None:
     applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
     assert applied.returncode == 0, applied.stderr
 
+    preview = _run(
+        RUNBOOK,
+        [
+            "--smoke",
+            "--dry-run",
+            "--install-dir",
+            str(fleet.install),
+            "--hermes-home",
+            str(fleet.home),
+            "--state-dir",
+            str(fleet.state),
+            "--profile",
+            "lab",
+        ],
+        fleet,
+    )
+    assert preview.returncode == 0, preview.stderr
+    assert "PLANO DE SMOKE" in preview.stdout
+    assert not (fleet.state / "kanban-smoke").exists()
+
     smoke = _run(
         RUNBOOK,
         [
@@ -442,6 +515,7 @@ def test_smoke_paused_and_after_resume(fleet: SimpleNamespace) -> None:
             "lab",
         ],
         fleet,
+        extra_env=DIRTY_DISPATCHER_ENV,
     )
     assert smoke.returncode == 0, smoke.stderr
     assert smoke.stdout.strip().splitlines()[-1] == "SMOKE OK"
@@ -469,6 +543,7 @@ def test_smoke_paused_and_after_resume(fleet: SimpleNamespace) -> None:
             "lab",
         ],
         fleet,
+        extra_env=DIRTY_DISPATCHER_ENV,
     )
     assert resumed.returncode == 0, resumed.stderr
     assert "RESUME OK" in resumed.stdout
@@ -494,12 +569,48 @@ def test_smoke_paused_and_after_resume(fleet: SimpleNamespace) -> None:
     assert "hooks test pre_llm_call" in fleet.calls.read_text()
 
 
+def test_resume_smoke_passes_with_cold_state(fleet: SimpleNamespace) -> None:
+    applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert applied.returncode == 0, applied.stderr
+    assert (fleet.home / "ESTOP").exists()
+    # Estado frio: o apply nao cria os dirs do smoke; so o resume os encontra vazios.
+    assert not (fleet.state / "kanban-smoke").exists()
+    assert not (fleet.state / "hooks-smoke").exists()
+
+    resumed = _run(
+        RUNBOOK,
+        [
+            "--resume",
+            "--install-dir",
+            str(fleet.install),
+            "--hermes-home",
+            str(fleet.home),
+            "--state-dir",
+            str(fleet.state),
+            "--profile",
+            "lab",
+        ],
+        fleet,
+        extra_env=DIRTY_DISPATCHER_ENV,
+    )
+    assert resumed.returncode == 0, resumed.stderr
+    assert "RESUME OK" in resumed.stdout
+    lines = fleet.calls.read_text().splitlines()
+    assert "kanban --board smoke boards create smoke" in lines
+    assert "kanban --board smoke list" in lines
+    assert lines.index("kanban --board smoke boards create smoke") < lines.index(
+        "kanban --board smoke list"
+    )
+
+
 def test_rollback_restores_upstream_and_is_idempotent(fleet: SimpleNamespace) -> None:
     applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
     assert applied.returncode == 0, applied.stderr
     before = _count_updates(fleet)
 
-    rolled = _run(ROLLBACK, _rollback_args(fleet), fleet)
+    rolled = _run(
+        ROLLBACK, _rollback_args(fleet), fleet, extra_env=DIRTY_DISPATCHER_ENV
+    )
     assert rolled.returncode == 0, rolled.stderr
     assert "ROLLBACK OK" in rolled.stdout
     assert not (fleet.home / "ESTOP").exists()
@@ -507,7 +618,10 @@ def test_rollback_restores_upstream_and_is_idempotent(fleet: SimpleNamespace) ->
     head = _git("rev-parse", "HEAD", cwd=fleet.install).stdout.strip()
     assert origin == str(fleet.upstream)
     assert head == fleet.expect
-    assert _count_updates(fleet) == before + 2
+    assert _count_updates(fleet) == before + 1
+    calls = fleet.calls.read_text()
+    assert "pm repair" in calls
+    assert "update --set-channel stable" in calls
     state = json.loads((fleet.state / "troca-origem.lab.json").read_text())
     assert state["phase"] == "rolled-back"
     assert state["origin"] == str(fleet.upstream)
@@ -515,7 +629,29 @@ def test_rollback_restores_upstream_and_is_idempotent(fleet: SimpleNamespace) ->
     again = _run(ROLLBACK, _rollback_args(fleet), fleet)
     assert again.returncode == 0, again.stderr
     assert "ROLLBACK JA APLICADO" in again.stdout
-    assert _count_updates(fleet) == before + 2
+    assert _count_updates(fleet) == before + 1
+
+
+def test_rollback_aborts_when_tag_is_not_expect_commit(
+    fleet: SimpleNamespace,
+) -> None:
+    applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert applied.returncode == 0, applied.stderr
+    calls_before = _count_updates(fleet)
+    head_before = _git("rev-parse", "HEAD", cwd=fleet.install).stdout.strip()
+
+    bogus = "1" * 40
+    proc = _run(ROLLBACK, _rollback_args(fleet, expect=bogus), fleet)
+    assert proc.returncode == 2, proc.stderr
+    assert "nada mutado" in proc.stderr
+    origin = _git("remote", "get-url", "origin", cwd=fleet.install).stdout.strip()
+    head = _git("rev-parse", "HEAD", cwd=fleet.install).stdout.strip()
+    assert origin == str(fleet.fork)
+    assert head == head_before == fleet.pin
+    assert _count_updates(fleet) == calls_before
+    assert "pm repair" not in fleet.calls.read_text()
+    state = json.loads((fleet.state / "troca-origem.lab.json").read_text())
+    assert state["phase"] == "applied"
 
 
 def test_rollback_already_applied_with_pending_estop_resumes(
@@ -538,9 +674,11 @@ def test_rollback_already_applied_with_pending_estop_resumes(
     assert _count_updates(fleet) == before
 
 
-def test_scripts_never_use_force() -> None:
+def test_scripts_never_force_update_or_full_backup() -> None:
     for script in (RUNBOOK, ROLLBACK):
-        assert "--force" not in script.read_text(encoding="utf-8")
+        text = script.read_text(encoding="utf-8")
+        assert re.search(r"\bupdate\b[^\n]*--force", text) is None
+        assert "--backup full" not in text
 
 
 @pytest.mark.parametrize(
