@@ -369,8 +369,9 @@ run_smoke_kanban() {
     || fail "SMOKE FAIL kanban (list antes do placeholder): $before"
   out=$(kanban_smoke create "probe placeholder" --completion-contract owner/repo 2>&1)
   rc=$?
-  # exit 1: _err(msg, rc=1) em hermes_cli/kanban_output.py:54 via hermes_cli/kanban.py:194-197
-  [ "$rc" -eq 1 ] || fail "SMOKE FAIL kanban (placeholder deveria recusar com exit 1, veio $rc)"
+  # exit 2: hermes_cli/kanban.py:381-383 no head do fork (except ValueError -> _err(..., 2)).
+  # O smoke roda pos-update, contra o codigo instalado, nunca contra o v0.23.5 (que devolveria 1).
+  [ "$rc" -eq 2 ] || fail "SMOKE FAIL kanban (placeholder deveria recusar com exit 2, veio $rc)"
   case $out in
     *"is the documentation placeholder"*) : ;;
     *) fail "SMOKE FAIL kanban (mensagem de placeholder ausente): $out" ;;
