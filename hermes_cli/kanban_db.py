@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- settlement-pending neutral exit (KANBAN-SETTLE2): one float env helper, one exit-code constant, one cooldown resolver and one re-export at the existing import block; no logic moved out because the change is confined to this file and its dispatch/respawn-guard siblings
 """SQLite-backed Kanban board shared across profiles (the cross-profile coordination primitive).
 
 Lives under the shared Hermes root: ``default`` board DB at ``<root>/kanban.db`` (pre-boards
@@ -82,6 +83,19 @@ def _env_int(name: str, default: int, *, minimum: int = 0) -> int:
     if raw:
         try:
             parsed = int(raw)
+        except ValueError:
+            return default
+        if parsed >= minimum:
+            return parsed
+    return default
+
+
+def _env_float(name: str, default: float, *, minimum: float = 0.0) -> float:
+    """Float env override: absent/empty/non-numeric/below ``minimum`` falls back to ``default``."""
+    raw = os.environ.get(name, "").strip()
+    if raw:
+        try:
+            parsed = float(raw)
         except ValueError:
             return default
         if parsed >= minimum:
@@ -315,6 +329,12 @@ KANBAN_RATE_LIMIT_EXIT_CODE = 75
 # the FIRST occurrence instead of spending ``failure_limit`` identical spawns. 78 == BSD EX_CONFIG.
 KANBAN_TERMINAL_PROVIDER_EXIT_CODE = 78
 
+# Worker exit "settlement pending": the owner retained this attempt's result after a storage
+# stall (``database is locked`` / ``WriterMutexTimeout``). NEUTRAL exit — the run was retained by
+# the owner, not failed, so the card is requeued immediately WITHOUT counting a failure. 74 is
+# free (75/78 above are rate-limit/terminal-provider).
+KANBAN_SETTLEMENT_PENDING_EXIT_CODE = 74
+
 
 def _resolve_crash_grace_seconds() -> int:
     """``HERMES_KANBAN_CRASH_GRACE_SECONDS`` (0 = immediate, for tests) else default."""
@@ -324,6 +344,13 @@ def _resolve_crash_grace_seconds() -> int:
 def _resolve_rate_limit_cooldown_seconds() -> int:
     """``HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS`` (0 = next tick, for tests) else default."""
     return _env_int("HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS", DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS)
+
+
+def _resolve_settlement_pending_cooldown_seconds() -> float:
+    """``HERMES_KANBAN_SETTLEMENT_PENDING_COOLDOWN_SECONDS`` (0 = next tick, for tests) else default."""
+    return _env_float(
+        "HERMES_KANBAN_SETTLEMENT_PENDING_COOLDOWN_SECONDS", DEFAULT_SETTLEMENT_PENDING_COOLDOWN_SECONDS,
+    )
 
 
 # --- Paths ---
@@ -4249,6 +4276,7 @@ from hermes_cli.kanban_db_workspace import (
 from hermes_cli.kanban_db_dispatch import (
     DEFAULT_FAILURE_LIMIT,
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
+    DEFAULT_SETTLEMENT_PENDING_COOLDOWN_SECONDS,
     DispatchResult,
     _clear_failure_counter,
     _defer_reclaim_for_live_worker,
