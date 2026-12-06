@@ -149,6 +149,60 @@ def _persisted_identity() -> str:
     return current_profile_name("worker") or "worker"
 
 
+def _board_wall_error(tool_name: str, requested: str, proj, wall: Optional[str], owners: list) -> str:
+    """Rejection naming the board's owner so the model understands the wall, not a typo."""
+    reach = f"only reaches board '{wall}'." if wall else "has no board linked (default board only)."
+    if owners:
+        owner = owners[0]
+        return (f"{tool_name} refused: board '{requested}' belongs to project "
+                f"'{owner.name}' ({owner.slug}). This chat is in project '{proj.name}' and {reach}")
+    if wall:
+        return (f"{tool_name} refused: board '{requested}' is outside project "
+                f"'{proj.name}' (board '{wall}').")
+    return (f"{tool_name} refused: board '{requested}' is outside project "
+            f"'{proj.name}' (no board linked).")
+
+
+def _apply_project_board_wall(tool_name: str, args: dict, calling_task_id: Optional[str]) -> None:
+    """Confine this call to the calling session's project board: a project tab is a wall, not a
+    label. ``calling_task_id`` is the CALLING session id injected by the dispatcher — never the
+    card id in ``args['task_id']``. A project without a linked board stays on the profile default
+    board (an explicit ``default`` is allowed) but an explicit board of another project is still
+    refused. Fail-open: an unreadable projects.db logs and behaves unscoped — kanban must not
+    stop because the project store is corrupt."""
+    try:
+        if cfg_get(load_config(), "kanban", "project_board_scope", default=True) is False:
+            return
+    except Exception:
+        pass
+    try:
+        from hermes_cli import projects_db as pdb
+        from tools.project_tools import _calling_session_project_id
+
+        with pdb.connect_closing() as conn:
+            scoped, project_id = _calling_session_project_id(conn, calling_task_id)
+            if not scoped:
+                return
+            proj = pdb.get_project(conn, project_id) if project_id else None
+            if proj is None:
+                return
+            wall = (proj.board_slug or "").strip().lower() or None
+            requested = str(args.get("board") or "").strip().lower() or None
+            if requested is None:
+                if wall:
+                    args["board"] = wall
+                return
+            if requested == wall or (wall is None and requested == "default"):
+                return
+            owners = [p for p in pdb.list_projects(conn)
+                      if (p.board_slug or "").strip().lower() == requested and p.id != proj.id]
+            raise _Reject(_board_wall_error(tool_name, requested, proj, wall, owners))
+    except _Reject:
+        raise
+    except Exception:
+        logger.warning("%s: project board wall unavailable; running unscoped", tool_name, exc_info=True)
+
+
 def _kanban_handler(tool_name: str) -> Callable:
     """Wrap a handler so every failure is a structured tool error. ``ValueError``
     (invalid board slug, DB validation such as cycle/self-link, ``AttachmentTooLarge``)
@@ -164,6 +218,9 @@ def _kanban_handler(tool_name: str) -> Callable:
                 _check(not unknown,
                        f"{tool_name}: unknown parameter(s): {', '.join(unknown)}. "
                        f"Valid parameters: {', '.join(sorted(properties))}. Nothing changed.")
+                # Board-routing tools (all of them declare ``board``) honour the project wall once.
+                if "board" in properties:
+                    _apply_project_board_wall(tool_name, args, kw.get("task_id"))
                 return fn(args, **kw)
             except _Reject as e:
                 return e.args[0]
@@ -1247,18 +1304,53 @@ def _resolve_notify_target() -> Optional[dict[str, Any]]:
         delivery_metadata=delivery_metadata or None)
 
 
+_AUTO_SUBSCRIBE_UNKNOWN_LOGGED = False
+
+
+def _auto_subscribe_mode() -> str:
+    """Normalize ``kanban.auto_subscribe_on_create`` to ``self`` / ``always`` / ``off``.
+
+    ``self`` (default) subscribes only when the new card is assigned to this profile; ``always``
+    keeps the old any-assignee behaviour; ``off`` never subscribes. The legacy boolean ``True``
+    still means ``always`` so existing configs keep their meaning. An unknown value degrades to
+    ``self`` and warns once."""
+    global _AUTO_SUBSCRIBE_UNKNOWN_LOGGED
+    try:
+        raw = cfg_get(load_config(), "kanban", "auto_subscribe_on_create", default="self")
+    except Exception:
+        return "self"  # unreadable config keeps the safe default
+    if raw is True:
+        return "always"
+    if raw is False:
+        return "off"
+    mode = str(raw or "").strip().lower()
+    if mode in ("self", "always", "off"):
+        return mode
+    if not _AUTO_SUBSCRIBE_UNKNOWN_LOGGED:
+        logger.warning(
+            "kanban.auto_subscribe_on_create=%r is not one of self/always/off; treating as 'self'",
+            raw)
+        _AUTO_SUBSCRIBE_UNKNOWN_LOGGED = True
+    return "self"
+
+
 def _maybe_auto_subscribe(conn: Any, task_id: str) -> bool:
     """Subscribe the calling session to completion/block events; True iff a row was
     written (surfaced as ``subscribed`` so an orchestrator can fall back to explicit
-    ``kanban_notify-subscribe``). Gated by ``kanban.auto_subscribe_on_create`` (default
-    True). Failures are logged and swallowed: bookkeeping must never fail kanban_create."""
-    try:
-        if not cfg_get(load_config(), "kanban", "auto_subscribe_on_create", default=True):
-            return False
-    except Exception:
-        pass  # unreadable config keeps the user-friendly default (True)
+    ``kanban_notify-subscribe``). Gated by ``kanban.auto_subscribe_on_create``: ``self``
+    (default) only for cards assigned to this profile, ``always`` for any assignee, ``off``
+    never. Failures are logged and swallowed: bookkeeping must never fail kanban_create."""
+    mode = _auto_subscribe_mode()
+    if mode == "off":
+        return False
     target = None
     try:
+        if mode == "self":
+            from hermes_cli import kanban_db as _kb
+            task = _kb.get_task(conn, task_id)
+            assignee = (getattr(task, "assignee", None) or "").strip()
+            if not assignee or assignee != _persisted_identity():
+                return False
         target = _resolve_notify_target()
         if target is None:
             return False  # CLI / cron / test — no persistent channel

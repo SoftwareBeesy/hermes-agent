@@ -577,13 +577,35 @@ def _collect_kanban_notifications(session: dict) -> list:
         from hermes_cli import kanban_db as _kb
     except Exception:
         return []
+    # A project tab is a wall: when this session's cwd resolves to a project, deliver only that
+    # project's linked board — or the ``default`` board when the project has none, matching the
+    # tools' ``_apply_project_board_wall``. Fail-open (log + all boards) on a projects.db read
+    # error — a corrupt project store must not silence kanban notifications.
     try:
-        boards = _kb.list_boards(include_archived=False)
+        from hermes_cli.config import cfg_get, load_config
+        scope_enabled = cfg_get(load_config(), "kanban", "project_board_scope", default=True) is not False
     except Exception:
+        scope_enabled = True
+    boards = None
+    cwd = session.get("cwd")
+    if scope_enabled and cwd:
         try:
-            boards = [_kb.read_board_metadata(_kb.DEFAULT_BOARD)]
+            from hermes_cli import projects_db as _pdb
+            with _pdb.connect_closing() as _pconn:
+                _proj = _pdb.project_for_path(_pconn, cwd)
+                _wall = (_proj.board_slug or "").strip().lower() if _proj else ""
+            if _proj is not None:
+                boards = [_kb.read_board_metadata(_wall or _kb.DEFAULT_BOARD)]
         except Exception:
-            return []
+            logger.warning("kanban notify: project board wall unavailable; using all boards", exc_info=True)
+    if boards is None:
+        try:
+            boards = _kb.list_boards(include_archived=False)
+        except Exception:
+            try:
+                boards = [_kb.read_board_metadata(_kb.DEFAULT_BOARD)]
+            except Exception:
+                return []
     # dict keyed by resolved DB identity: first slug per DB wins (a pinned HERMES_KANBAN_DB aliases slugs).
     unique = {}
     for slug, resolved in (_kb_board_key(_kb, board_meta) for board_meta in boards):

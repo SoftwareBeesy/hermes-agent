@@ -498,8 +498,12 @@ KANBAN_CREATE_SCHEMA = _schema(
                 "work. When false, the worker is a classic single-shot worker."
         )), "default": False},
         "completion_contract": {**_prop("string", (
-            "Declare at creation: local-only, OWNER/REPO for PR publication, or an exact GitHub PR URL. "
-            "PR tasks cannot complete until repository-required exact-head CI passes. On publication pass metadata.published_pr."
+            "Declare at creation: local-only (default) when no PR gate is needed, <owner>/<repo> with the "
+            "REAL repository (e.g. 'SoftwareBeesy/hermes-agent'), or the exact "
+            "https://github.com/<owner>/<repo>/pull/<n> URL. The literal documentation placeholder "
+            "'OWNER/REPO' is rejected — a card that stores it could never satisfy the gate. "
+            "PR tasks cannot complete until repository-required exact-head CI passes. "
+            "On publication pass metadata.published_pr."
         )), "default": "local-only"},
         "goal_max_turns": _prop("integer", (
                 "Turn budget for goal_mode workers. Caps how many "
