@@ -1,9 +1,14 @@
 name: troca-origem-rollback
 description: >-
-  Devolve o updater do Hermes ao upstream estavel v0.23.5. Pausa a frota,
-  troca origin de volta para o upstream, roda o update ate o commit/tag
-  esperados e so entao retoma (resume + smoke pos-resume).
-sha256: "d354a20f7dd676b33f02d97c21e7a1356bfe958e13fb08e03460fae51fdba077"
+  Devolve o updater do Hermes ao upstream estavel v0.23.5 deterministicamente
+  pela tag, nao pelo canal stable. Busca a tag e confere que ela resolve para
+  --expect-commit (divergencia aborta sem mutar), pausa a frota, troca origin
+  de volta para o upstream, faz checkout --force --detach da tag (descarta
+  modificacoes em arquivos rastreados no install-dir), roda hermes pm repair,
+  prova describe/--version/HEAD e restaura so o registro do canal com update
+  --set-channel stable; nunca roda update --yes no meio. So entao retoma
+  (resume + smoke pos-resume).
+sha256: "8ce5f44a3e8d1474cf96040b13bd789f79029c91714218721b0922e86a70dad9"
 timeout_s: 1800
 args:
   install_dir:

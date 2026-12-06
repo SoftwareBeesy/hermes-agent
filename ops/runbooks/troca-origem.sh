@@ -277,7 +277,7 @@ print_plan() {
   log "  1. git remote set-url origin $FORK_URL"
   log "  2. hermes update --yes --branch main (timeout ${UPDATE_TIMEOUT}s)"
   log "  3. verifica --version, git log -1, git status --porcelain, HEAD == pin"
-  log "  4. grava estado applied e mantem a frota pausada (hermes resume no fim)"
+  log "  4. grava estado applied e mantem a frota pausada (sem hermes resume aqui)"
 }
 
 do_apply() {
@@ -295,13 +295,21 @@ do_apply() {
   mkdir -p "$STATE_DIR" || fail "nao criei $STATE_DIR"
 
   if [ -f "$sf" ]; then
-    local phase st_pin
+    local phase st_pin st_sha self_sha
     phase=$(state_get "$sf" phase)
     st_pin=$(state_get "$sf" pin)
+    st_sha=$(state_get "$sf" script_sha256)
+    self_sha=$(sha256_file "$0")
     cur_origin=$(git -C "$INSTALL_DIR" remote get-url origin 2>/dev/null || true)
     cur_head=$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)
     if [ "$phase" = "applied" ] && [ "$st_pin" = "$PIN" ] \
        && [ "$cur_origin" = "$FORK_URL" ] && [ "$cur_head" = "$PIN" ]; then
+      # Mesmo gate do --smoke: nao reporta idempotencia com um script diferente do
+      # que gravou o estado (RUNBOOK_SHA256/arquivo editado). Aborta em vez de cair
+      # no apply completo, que sobrescreveria head_before.
+      if [ -n "$st_sha" ] && [ "$st_sha" != "$self_sha" ]; then
+        abort "sha do script diverge do estado (script editado apos o apply); rode --smoke ou reavalie"
+      fi
       out=$(run_hermes pause 2>&1) || fail "hermes pause falhou: $out"
       [ -f "$HERMES_HOME_DIR/ESTOP" ] || fail "pause nao criou $HERMES_HOME_DIR/ESTOP"
       log "APPLY OK head=$cur_head pin=$PIN (idempotente, update nao executado)"
