@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- settlement-pending neutral exit (KANBAN-SETTLE2): the 74 classifier/booking, the streak guard and its post-txn give-up are the same crash-accounting path this module already owns; splitting it would put one reclaim flow in two files and is out of scope for this fix
 """Dispatcher: crash/stale/orphan detection, failure accounting and the respawn circuit breaker, memory-aware concurrency caps, the one-shot ``dispatch_once`` pass, worker spawning (``_default_spawn``), worker-log rotation and the long-lived ``run_daemon`` loop.
 
 Split out of ``hermes_cli.kanban_db``; origin-resident helpers are reached
@@ -53,6 +54,12 @@ TERMINAL_WORKER_REAP_GRACE_SECONDS = 120
 # wall, burning a worker slot every tick for hours. Overridable via
 # ``HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS``.
 DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS = 300  # 5 minutes
+
+# Cooldown after a settlement-pending requeue (the owner retained the run's result after a storage
+# stall) before re-spawning. The stall is the host's, not the card's; space the retries without
+# counting a failure. Overridable via ``HERMES_KANBAN_SETTLEMENT_PENDING_COOLDOWN_SECONDS``
+# (0 = next tick).
+DEFAULT_SETTLEMENT_PENDING_COOLDOWN_SECONDS = 60.0
 
 
 @dataclass
@@ -112,6 +119,10 @@ class DispatchResult:
     """Task ids whose workers bailed on a provider rate-limit / quota wall
     (EX_TEMPFAIL sentinel exit) and were released to ``ready`` WITHOUT counting
     a failure — a long quota window must never trip the circuit breaker."""
+    settlement_pending: list[str] = field(default_factory=list)
+    """Task ids whose workers exited settlement-pending (the owner retained the
+    attempt's result after a storage stall) and were released to ``ready``
+    WITHOUT counting a failure — the stall is the host's, not the card's."""
     skipped_locked: bool = False
     """True when another process held the board's dispatch lock: this tick did
     no DB writes; the lock holder is making progress on the same board."""
@@ -140,6 +151,8 @@ def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
             counts[reason] = counts.get(reason, 0) + 1
         if res.rate_limited:
             counts["rate_limited"] = counts.get("rate_limited", 0) + len(res.rate_limited)
+        if res.settlement_pending:
+            counts["settlement_pending"] = counts.get("settlement_pending", 0) + len(res.settlement_pending)
         if res.skipped_locked:
             counts["skipped_locked"] = counts.get("skipped_locked", 0) + 1
         if res.memory_pressure:
@@ -221,6 +234,8 @@ def _exit_code_kind(code: int) -> tuple[str, int]:
         return ("rate_limited", code)
     if code == _kb.KANBAN_TERMINAL_PROVIDER_EXIT_CODE:
         return ("terminal_provider", code)
+    if code == _kb.KANBAN_SETTLEMENT_PENDING_EXIT_CODE:
+        return ("settlement_pending", code)
     return ("nonzero_exit", code)
 
 
@@ -939,6 +954,34 @@ def _protocol_violation_streak(conn: sqlite3.Connection, task_id: str) -> int:
     return streak
 
 
+# A settlement stall is the host's fault, not the card's, so requeues are neutral. But a
+# PERMANENT stall must not respawn in silence forever: after this many consecutive
+# settlement-pending runs the card is condemned like a crash (``settlement_pending_streak``).
+_SETTLEMENT_PENDING_FAILURE_LIMIT = 6
+
+
+def _settlement_pending_streak(conn: sqlite3.Connection, task_id: str) -> int:
+    """Count the task's trailing run of ``settlement_pending`` runs.
+
+    Only CLOSED runs count (``ended_at IS NOT NULL``): the sweep calls this while the current
+    run is still open, so the count reaches ``_SETTLEMENT_PENDING_FAILURE_LIMIT`` on the attempt
+    that would be the next stall, not one late.
+    """
+    streak = 0
+    rows = conn.execute(
+        "SELECT outcome FROM task_runs "
+        "WHERE task_id = ? AND ended_at IS NOT NULL "
+        "ORDER BY id DESC LIMIT ?",
+        (task_id, _PROTOCOL_VIOLATION_SCAN_LIMIT),
+    ).fetchall()
+    for row in rows:
+        if row["outcome"] == "settlement_pending":
+            streak += 1
+            continue
+        break
+    return streak
+
+
 WORKER_OUTPUT_SEP = " Worker's last output: "  # dead-worker error text: our words, then the worker's
 _PROTOCOL_VIOLATION_ERROR = (
     # Worker subprocess returned 0 but its task is still ``running`` in the DB — it exited without calling
@@ -1016,6 +1059,10 @@ class _DeadWorker:
     event_payload: dict
     protocol_violation: bool = False
     rate_limited: bool = False
+    settlement_pending: bool = False
+    """``KANBAN_SETTLEMENT_PENDING_EXIT_CODE``: the owner retained the attempt's result after a
+    storage stall. NEUTRAL — the run is requeued, never counted as a failure (unless a streak
+    condemns it; see ``_SETTLEMENT_PENDING_FAILURE_LIMIT``)."""
     terminal_provider: bool = False
     """``KANBAN_TERMINAL_PROVIDER_EXIT_CODE``: the provider rejected the worker's
     credential/model — trips the breaker on this first occurrence."""
@@ -1024,7 +1071,11 @@ class _DeadWorker:
     def run_outcome(self) -> str:
         # A rate-limited requeue is recorded as ``rate_limited`` so board history
         # doesn't show a phantom crash for a quota wall.
-        return "rate_limited" if self.rate_limited else "crashed"
+        if self.rate_limited:
+            return "rate_limited"
+        if self.settlement_pending:
+            return "settlement_pending"
+        return "crashed"
 
 
 def _classify_dead_worker(
@@ -1104,6 +1155,17 @@ def _classify_dead_worker_exit(
             {"pid": pid, "claimer": claimer, "exit_kind": kind, "exit_code": code, "terminal_provider": True},
             terminal_provider=True,
         )
+    if kind == "settlement_pending":
+        # The owner retained the attempt's result after a storage stall: the run did not fail, it
+        # just has no settled receipt yet, so requeue it without charging the breaker.
+        return _DeadWorker(
+            kind, code,
+            f"pid {pid} exited settlement-pending (exit {code}): the owner retained this attempt's "
+            "result after a storage stall — requeued without counting a failure",
+            "settlement_pending",
+            {"pid": pid, "claimer": claimer, "exit_kind": kind, "exit_code": code},
+            settlement_pending=True,
+        )
     if kind == "nonzero_exit":
         error_text = f"pid {pid} exited with code {code}"
     elif kind == "signaled":
@@ -1123,6 +1185,10 @@ class _CrashSweep:
 
     crashed: list[str] = field(default_factory=list)
     rate_limited: list[str] = field(default_factory=list)
+    settlement_pending: list[str] = field(default_factory=list)
+    # ``(task_id, pid, claimer, error_text)``: the settlement-pending streak hit its limit, so
+    # ``_record_task_failure`` condemns the card AFTER the reclaim txn (it opens its own).
+    settlement_pending_gave_up: list[tuple[str, int, str, str]] = field(default_factory=list)
     # ``(task_id, pid, claimer, dead_worker)``: accounted after the txn via
     # ``_record_task_failure`` (needs its own write_txn).
     crash_details: list[tuple[str, int, str, _DeadWorker]] = field(default_factory=list)
@@ -1165,6 +1231,13 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
             apply_attempt_note(conn, row["id"], pid, dead)
             retry_status = _kb._retry_status_for_run(conn, row["id"])
             dead.event_payload["retry_status"] = retry_status
+            # Count BEFORE closing this run: ``_settlement_pending_streak`` only sees closed
+            # runs, and this attempt is still open, so ``>= limit`` means this death would be
+            # the (limit+1)th consecutive stall — condemn it instead of respawning again.
+            settlement_pending_doomed = (
+                dead.settlement_pending
+                and _settlement_pending_streak(conn, row["id"]) >= _SETTLEMENT_PENDING_FAILURE_LIMIT
+            )
             cur = conn.execute(
                 "UPDATE tasks SET status = ?, claim_lock = NULL, "
                 "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL "
@@ -1191,7 +1264,7 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 "outcome": dead.run_outcome,
                 "retry_status": retry_status,
             })
-            if dead.rate_limited or dead.protocol_violation:
+            if dead.rate_limited or dead.protocol_violation or dead.settlement_pending:
                 # Stamp last_failure_error WITHOUT touching ``consecutive_failures``
                 # for the board UI and the retry worker (``check_respawn_guard``
                 # judges a rate-limited run by its outcome, not this text); a
@@ -1203,6 +1276,14 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 )
             if dead.rate_limited:
                 sweep.rate_limited.append(row["id"])
+            elif dead.settlement_pending:
+                if settlement_pending_doomed:
+                    # A permanent stall: block it after the txn (like a crash) so the
+                    # respawn loop cannot run in silence forever.
+                    sweep.settlement_pending_gave_up.append(
+                        (row["id"], pid, row["claim_lock"], dead.error_text))
+                else:
+                    sweep.settlement_pending.append(row["id"])
             else:
                 sweep.crashed.append(row["id"])
                 sweep.crash_details.append((row["id"], pid, row["claim_lock"], dead))
@@ -1289,6 +1370,30 @@ def _account_crashes(conn: sqlite3.Connection, crash_details: list) -> list[str]
     return auto_blocked
 
 
+def _settlement_pending_gave_up(
+    conn: sqlite3.Connection, task_id: str, error: str, *, pid: int, claimer: Optional[str],
+) -> bool:
+    """Condemn a card after ``_SETTLEMENT_PENDING_FAILURE_LIMIT`` consecutive storage stalls.
+
+    A permanent stall must not respawn in silence forever: the next death is blocked like a
+    crash, tagged ``gave_up_reason="settlement_pending_streak"`` so the operator can tell it
+    apart from a genuine crash. Returns True when the card was blocked.
+    """
+    return _record_task_failure(
+        conn, task_id,
+        error=error,
+        outcome="crashed",
+        force_trip=True,
+        release_claim=False,
+        end_run=False,
+        event_payload_extra={
+            "gave_up_reason": "settlement_pending_streak",
+            "pid": pid,
+            "claimer": claimer,
+        },
+    )
+
+
 def detect_crashed_workers(conn: sqlite3.Connection, board: Optional[str] = None) -> list[str]:
     """Reclaim ``running`` tasks whose worker PID is no longer alive.
 
@@ -1298,15 +1403,23 @@ def detect_crashed_workers(conn: sqlite3.Connection, board: Optional[str] = None
     violation-only retry budget; ``KANBAN_RATE_LIMIT_EXIT_CODE`` is a quota
     wall, released WITHOUT counting a failure and surfaced via the
     ``_last_rate_limited`` attribute (the return stays crashed-only).
+    ``KANBAN_SETTLEMENT_PENDING_EXIT_CODE`` is the same kind of neutral
+    requeue (owner retained the result) and surfaces via
+    ``_last_settlement_pending``; a streak that hits its limit is condemned
+    after the txn with ``gave_up_reason="settlement_pending_streak"``.
     """
     sweep = _reclaim_dead_workers(conn, board=board)
     # Outside the main txn: account each crash and maybe trip the breaker.
     auto_blocked = _account_crashes(conn, sweep.crash_details) if sweep.crash_details else []
+    for task_id, pid, claimer, error_text in sweep.settlement_pending_gave_up:
+        if _settlement_pending_gave_up(conn, task_id, error_text, pid=pid, claimer=claimer):
+            auto_blocked.append(task_id)
     # Side-channel attributes keep the public ``list[str]`` return stable;
     # ``dispatch_once`` reads them to populate ``DispatchResult``. Rate-limited
-    # requeues did NOT count a failure and are NOT crashes.
+    # and settlement-pending requeues did NOT count a failure and are NOT crashes.
     detect_crashed_workers._last_auto_blocked = auto_blocked  # type: ignore[attr-defined]
     detect_crashed_workers._last_rate_limited = sweep.rate_limited  # type: ignore[attr-defined]
+    detect_crashed_workers._last_settlement_pending = sweep.settlement_pending  # type: ignore[attr-defined]
     # Fired only now, after the reclaim txn AND breaker accounting have
     # committed, so subscribers always observe fully durable board state.
     if sweep.exited_hook_payloads and _kb._kanban_observer_consumed("on_kanban_worker_exited"):
@@ -2029,6 +2142,7 @@ def _run_reclaim_phase(
     # went back to ``ready`` and the respawn guard defers them until quota clears.
     result.auto_blocked.extend(getattr(detect_crashed_workers, "_last_auto_blocked", []))
     result.rate_limited.extend(getattr(detect_crashed_workers, "_last_rate_limited", []))
+    result.settlement_pending.extend(getattr(detect_crashed_workers, "_last_settlement_pending", []))
     result.timed_out = enforce_max_runtime(conn)
     result.promoted = _kb.recompute_ready(conn, failure_limit=failure_limit)
 

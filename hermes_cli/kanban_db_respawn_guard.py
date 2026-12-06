@@ -108,6 +108,19 @@ def check_respawn_guard(
         # (spaced by the cooldown) until quota returns or a real run supersedes it.
         return None
 
+    # 1b. Settlement-pending cooldown — same reasoning as rate_limit_cooldown: the stale
+    #     ``last_failure_error`` stamped by the reclaim is retained-owner text, not the card's
+    #     fault, and ``blocker_auth`` would park it forever. AFTER the cooldown, respawn
+    #     immediately (``None``) for the same reason.
+    sp_cooldown = _kb._resolve_settlement_pending_cooldown_seconds()
+    if latest_run is not None and latest_run["outcome"] == "settlement_pending":
+        if sp_cooldown <= 0:
+            return None
+        ended_at = _kb._to_epoch(latest_run["ended_at"])
+        if ended_at is not None and (now - ended_at) < sp_cooldown:
+            return "settlement_pending_cooldown"
+        return None
+
     # 2. Quota / auth blocker: retrying immediately will not help.  The text
     #    judged is normally the LATEST ended run's own ``error`` (fallbacks in
     #    ``_blocker_evidence``), not the task-level ``last_failure_error``:
