@@ -33,7 +33,7 @@ SETTLEMENT_WAIT_S = 30.0
 
 def settlement_wait_budget():
     """Seconds to keep insisting on an ``unknown`` receipt before the neutral exit."""
-    # health: allow HX002 -- the worker subprocess has no config.yaml scope; the dispatcher scrubs every other HERMES_KANBAN_* and forwards only this tuning knob via the spawn env
+    # health: allow HX002 -- the worker subprocess has no config.yaml scope; the dispatcher scrubs every other HERMES_KANBAN_* and preserves only host tuning knobs (this one and the busy timeout) via its host allowlist and _submit's retention
     raw = os.environ.get('HERMES_KANBAN_SETTLEMENT_WAIT_S', '').strip()
     if raw:
         try:
@@ -199,7 +199,8 @@ def _submit():
         board_db = os.environ['HERMES_KANBAN_DB']
         # Owner startup must never inherit this worker's task/tool/goal identity.
         for key in list(os.environ):
-            # The busy timeout is a host tuning knob, not task identity: the answer budget reads it.
+            # The busy timeout and settlement wait are host tuning knobs, not task identity: the
+            # answer budget and the receipt insistence read them.
             if key.startswith('HERMES_KANBAN_') and key not in (
                 'HERMES_KANBAN_HOME', 'HERMES_KANBAN_BUSY_TIMEOUT_MS', 'HERMES_KANBAN_SETTLEMENT_WAIT_S',
             ):
