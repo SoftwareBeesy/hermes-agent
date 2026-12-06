@@ -1,0 +1,25 @@
+# Série de patches da Beesy sobre o Hermes upstream
+
+O runtime da frota **não** puxa a `main` do upstream. Ele roda a release `v0.23.5`
+(`a428f5344f777ccafe389c79d5b09384abef1437`) mais os patches desta série, reaplicados
+na branch de staging `front/v0.23.5` (hoje `9a4a514a2937ef472b04293b53bc2d34ee268667`).
+
+Regras da série:
+
+- a ordem da tabela é a ordem de aplicação;
+- **a linha entra no mesmo PR que carrega o código**, nunca depois;
+- o check `beesy-ci` roda os arquivos listados em `.github/beesy-ci-targets/*.txt`,
+  um arquivo por patch — o patch novo adiciona o seu e não edita o dos outros.
+
+## Patches
+
+| id | patch | arquivos | commit | base | como verificar |
+|---|---|---|---|---|---|
+| P-01 | `fix(kanban)`: recusa o contrato placeholder `OWNER/REPO` (no create e no `collect_acceptance`) e cria o rebind sancionado (`kanban edit --completion-contract … --contract-reason …`, evento `contract_rebound`) — porte de `cc06ae455a` (PR #6, aprovado na `main`) | `hermes_cli/kanban_pr_acceptance.py`, `hermes_cli/kanban_db.py`, `hermes_cli/kanban.py`, `hermes_cli/kanban_parser.py`, `tools/kanban_tools_schemas.py`, `tests/hermes_cli/test_kanban_cli.py`, `tests/hermes_cli/test_kanban_pr_acceptance.py` | `d25b1bc6fd7dec9316756c7a018787b70e7c902a` | `front/v0.23.5` (`9a4a514a`) | `.venv/bin/python -m pytest -q tests/hermes_cli/test_kanban_pr_acceptance.py tests/hermes_cli/test_kanban_cli.py`; e `validate_contract('owner/repo')` tem de **levantar** `ValueError` |
+
+## Já embutidos na staging `front/v0.23.5` (antes da série)
+
+| commit | o que é | como verificar |
+|---|---|---|
+| `b60081896a` | `beesy-ci` mínimo (`ubuntu-latest`, `uv sync --frozen --group dev`) e os alvos em `.github/beesy-ci-targets/*.txt` | check `beesy-ci` verde no head |
+| `9a4a514a` | porte do gate de admissão por RAM livre (RAMADMIT, PR #8) | `.venv/bin/python -m pytest -q tests/hermes_cli/test_kanban_memory_guard.py tests/gateway/test_kanban_dispatcher_live_caps.py` |
