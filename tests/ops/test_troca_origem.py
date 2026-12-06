@@ -111,7 +111,7 @@ case $cmd in
         done
         if [ "$contract" = "owner/repo" ]; then
           printf "kanban: 'OWNER/REPO' is the documentation placeholder, not a repo.\n" >&2
-          exit 1
+          exit 2
         fi
         mkdir -p "$(dirname "$store")"
         printf '%s\n' "$title" >> "$store"
