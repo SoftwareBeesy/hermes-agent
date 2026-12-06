@@ -5,7 +5,7 @@ description: >-
   e deixa a retomada explicita em --resume (nunca retoma sozinho).
   Estado sem script_sha256 (artesanal/legado) faz o --apply idempotente e o --smoke abortarem
   com exit 2 (fail-closed), em vez de seguir sem comparar.
-sha256: "575023b8d2bc52e117cb039ccea4e415ff8b0c27f1c15d4c4d2ae38e41834c7e"
+sha256: "6af90026966de7b5903b4c6ee424330298490cf30d340759f0a1e336629cfe23"
 timeout_s: 1800
 args:
   install_dir:

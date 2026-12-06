@@ -504,6 +504,35 @@ def test_idempotent_apply_rejects_state_without_script_sha256(fleet: SimpleNames
     assert _count_updates(fleet) == before
 
 
+def test_smoke_rejects_state_without_script_sha256(fleet: SimpleNamespace) -> None:
+    applied = _run(RUNBOOK, ["--apply", *_apply_args(fleet)], fleet)
+    assert applied.returncode == 0, applied.stderr
+    state_path = fleet.state / "troca-origem.lab.json"
+    state = json.loads(state_path.read_text())
+    state.pop("script_sha256", None)
+    state_path.write_text(json.dumps(state))
+    before = fleet.calls.read_text()
+
+    proc = _run(
+        RUNBOOK,
+        [
+            "--smoke",
+            "--install-dir",
+            str(fleet.install),
+            "--hermes-home",
+            str(fleet.home),
+            "--state-dir",
+            str(fleet.state),
+            "--profile",
+            "lab",
+        ],
+        fleet,
+    )
+    assert proc.returncode == 2, proc.stderr
+    assert "estado sem script_sha256" in proc.stderr
+    assert fleet.calls.read_text() == before
+
+
 def test_smoke_requires_state(fleet: SimpleNamespace) -> None:
     proc = _run(
         RUNBOOK,

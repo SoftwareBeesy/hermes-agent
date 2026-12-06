@@ -284,6 +284,8 @@ do_apply() {
   resolve_hermes_bin
   preconditions_apply
 
+  # O --apply sai antes dos gates de estado, entao imprime o plano mesmo com estado
+  # legado; o --smoke confere script_sha256 ANTES (fail-closed, escolha nao acidente).
   if [ "$DRY_RUN" -eq 1 ]; then
     print_plan
     log "DRY-RUN: nada foi mutado"
@@ -308,7 +310,7 @@ do_apply() {
       # gravou o estado. Estado sem script_sha256 (artesanal/legado) tem procedencia
       # desconhecida — falha fechado em vez de afirmar "APPLY OK" sem comparacao.
       if [ -z "$st_sha" ]; then
-        abort "estado sem script_sha256 em $sf (procedencia desconhecida); grave script_sha256=$(sha256_file "$0") no estado ou apague o arquivo para refazer o apply do zero"
+        abort "estado sem script_sha256 em $sf (procedencia desconhecida); a frota nao foi re-pausada neste abort; grave script_sha256=$(sha256_file "$0") no estado ou apague o arquivo para refazer o apply do zero"
       fi
       if [ "$st_sha" != "$self_sha" ]; then
         abort "sha do script diverge do estado (script editado apos o apply); rode --smoke ou reavalie"
@@ -529,12 +531,17 @@ do_smoke() {
   if [ -n "$expected" ] && [ "$expected" != "$self_sha" ]; then
     abort "workdir desatualizado: RUNBOOK_SHA256 != sha do script"
   fi
+  # O texto do abort difere do --apply de proposito: o --smoke nao executa pause,
+  # entao nao ha frota a re-pausar; a clausula da pausa so vale no ramo idempotente.
   if [ -z "$st_sha" ]; then
     abort "estado sem script_sha256 em $sf (procedencia desconhecida); grave script_sha256=$(sha256_file "$0") no estado ou apague o arquivo para refazer o apply do zero"
   fi
   if [ "$st_sha" != "$self_sha" ]; then
     abort "sha do script diverge do estado (script editado apos o apply)"
   fi
+  # Assimetria de --dry-run: aqui o gate de script_sha256 roda ANTES de imprimir o
+  # plano (--smoke --dry-run sobre estado legado aborta); o --apply --dry-run sai
+  # antes dos gates e imprime o plano. E escolha fail-closed, nao acidente.
   if [ "$DRY_RUN" -eq 1 ]; then
     print_smoke_plan
     log "DRY-RUN: nada foi mutado"
