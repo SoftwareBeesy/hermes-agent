@@ -10,7 +10,7 @@ description: >-
   prova describe/--version/HEAD e restaura so o registro do canal com update
   --set-channel stable; nunca roda update --yes no meio. So entao retoma
   (resume + smoke pos-resume).
-sha256: "8d98c607ce65065d4916a2014b3240abca897d8e27bcdd259d8cd9708a5427d7"
+sha256: "415289e6b6551757379a1d65e30f5e4134cd786a94d7513579ffd62652ac2d2f"
 timeout_s: 1800
 args:
   install_dir:

@@ -265,8 +265,9 @@ print_plan() {
 
 # Busca a tag no upstream e exige que ela resolva para o expect-commit. Roda antes
 # de pause/set-url/checkout: divergencia aborta com exit 2 sem tocar em HEAD, origin
-# ou worktree, e sem pause/update/pm repair. O proprio fetch --force atualiza a ref
-# local da tag e baixa objetos no clone — benigno, e e assim que a prova e feita.
+# ou worktree, e sem pause, update nem pm repair. O fetch da tag vem antes da
+# checagem, e o --force dele atualiza a ref local e baixa objetos no clone —
+# benigno, e e assim que a prova e feita.
 fetch_and_verify_tag() {
   local tag_commit
   git -C "$INSTALL_DIR" fetch --force "$UPSTREAM_URL" \

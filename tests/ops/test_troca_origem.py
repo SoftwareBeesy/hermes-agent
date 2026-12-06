@@ -724,11 +724,7 @@ def test_rollback_already_applied_with_pending_estop_resumes(
 
 def test_scripts_never_force_update_or_full_backup() -> None:
     for script in (RUNBOOK, ROLLBACK):
-        text = "\n".join(
-            line
-            for line in script.read_text(encoding="utf-8").splitlines()
-            if not line.lstrip().startswith("#")
-        )
+        text = script.read_text(encoding="utf-8")
         assert re.search(r"\bupdate\b[^\n]*--force", text) is None
         assert "--backup full" not in text
 
