@@ -1,0 +1,4 @@
+# Alvos do beesy-ci para o PR KANBMETA1 (metadata do kanban_complete declara properties).
+tests/tools/test_kanban_complete_metadata_schema.py
+tests/tools/test_kanban_tools.py
+tests/hermes_cli/test_kanban_pr_acceptance.py
