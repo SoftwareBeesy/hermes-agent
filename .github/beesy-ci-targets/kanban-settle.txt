@@ -1,0 +1,4 @@
+# Alvos do beesy-ci para o PR KANBAN-SETTLE2 (settlement-pending neutro do worker do kanban).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite os outros.
+tests/hermes_cli/test_kanban_settlement_pending.py

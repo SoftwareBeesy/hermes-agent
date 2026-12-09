@@ -1,0 +1,80 @@
+name: beesy-desktop-ci
+
+# CI de desktop da Beesy (vitest + typecheck) no fork.
+#
+# Os 47 workflows herdados do upstream pedem runner `blacksmith-*`, que esta org
+# nao tem: nenhum deles sai da fila. Sobram dois que rodam em `ubuntu-latest`:
+# o `beesy-ci` (pytest sobre `.github/beesy-ci-targets`) e este, que cobre a parte
+# TypeScript de `apps/desktop` que o pytest nao cobre.
+#
+# Dispara no push de qualquer branch nossa: o check fica preso ao commit do head
+# do PR, que e o que o merge por check verde precisa. Workflow de `pull_request`
+# nao serve para PR empilhado (base nao-default nao dispara).
+on:
+  push:
+    branches:
+      - 'front/**'
+      - 'beesy/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beesy-desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hermes-bots:
+    name: desktop-hermes-bots
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Versoes travadas em pm/lock.json: node 26.12.1 e pnpm 12.15.0. O
+      # `preinstall` da raiz recusa pnpm diferente do pin, entao o pnpm vem
+      # explicito em vez de "latest".
+      - name: Node do pm/lock.json
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+
+      - name: pnpm do pm/lock.json
+        uses: pnpm/action-setup@v4
+        with:
+          version: '12.15.0'
+          run_install: false
+
+      - name: Toolchain em uso
+        run: |
+          set -euo pipefail
+          node --version
+          pnpm --version
+
+      - name: Instalar o workspace (lockfile congelado)
+        env:
+          CI: '1'
+          # O vitest de UI nao precisa do binario do Electron nem dos browsers do
+          # Playwright: baixar os dois so engorda o job.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: pnpm install --frozen-lockfile
+
+      # Filtros por caminho (o vitest trata argumento posicional como substring do
+      # caminho, nao como glob): cobre os testes do plugin tocados pelo trabalho de
+      # roster/pin, incluindo os tres arquivos novos do PR #2. Se nenhum arquivo
+      # casar, o vitest sai 1 ("No test files found") e o job falha â€” nao ha verde
+      # silencioso.
+      - name: vitest do plugin hermes-bots
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run --project ui \
+            src/plugins/hermes-bots/roster- \
+            src/plugins/hermes-bots/user-sections
+
+      - name: typecheck do desktop
+        working-directory: apps/desktop
+        run: pnpm run typecheck
