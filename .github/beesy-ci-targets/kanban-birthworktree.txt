@@ -1,0 +1,8 @@
+# KBBIRTHP1 — porta KBBIRTH1 (worktree no nascimento) para release/v0.23.5.1.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_project_worktree.py
+tests/hermes_cli/test_kanban_board_project.py
+tests/hermes_cli/test_kanban_project_link.py
+tests/tools/test_kanban_tools.py
+tests/tools/test_approval.py
+tests/tools/test_approval_sudo_privilege_flags.py

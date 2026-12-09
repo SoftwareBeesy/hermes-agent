@@ -7,6 +7,7 @@ metadata round-trip and the create-time inheritance.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,6 +20,16 @@ if str(_WORKTREE) not in sys.path:
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import projects_db as pdb
+
+
+def _init_git_repo(repo):
+    repo.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "kanban@example.com"], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Kanban Test"], check=True, capture_output=True, text=True)
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True, text=True)
 
 
 @pytest.fixture
@@ -59,7 +70,7 @@ def test_create_board_accepts_project_id(fresh_home):
 
 def test_create_task_inherits_board_project(fresh_home, tmp_path):
     repo = tmp_path / "repo"
-    repo.mkdir()
+    _init_git_repo(repo)
     with pdb.connect_closing() as pconn:
         proj_id = pdb.create_project(pconn, name="Widget", primary_path=str(repo))
 
@@ -93,7 +104,7 @@ def test_create_task_explicit_scratch_beats_board(fresh_home, tmp_path):
     tool) funnels here; an explicit scratch on a project-scoped board must stay
     scratch, while an omitted kind still inherits the project worktree."""
     repo = tmp_path / "repo"
-    repo.mkdir()
+    _init_git_repo(repo)
     with pdb.connect_closing() as pconn:
         proj_id = pdb.create_project(pconn, name="Widget", primary_path=str(repo))
 
