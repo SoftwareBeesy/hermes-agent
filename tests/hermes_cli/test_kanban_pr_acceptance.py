@@ -347,3 +347,142 @@ def test_assigned_card_with_unresolvable_profile_is_auth_not_ambient(tmp_path, m
             "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,)).fetchone()[0])
     assert receipt["classification"] == "auth"
     assert "'ghost'" in receipt["detail"] and "cannot be resolved" in receipt["detail"]
+
+
+# --- KANBAN-CC-REBIND: the 'OWNER/REPO' placeholder contract and its sanctioned rebind ---
+
+PR_URL = "https://github.com/acme/repo/pull/7"
+
+
+@pytest.fixture
+def kanban_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    kb.init_db()
+
+
+def _seed_legacy_placeholder(conn, *, evidence=PR_URL):
+    """A row written before the placeholder guard existed: create defaults to
+    local-only and the UPDATE replays what older versions persisted — the
+    fixture reproduces the legacy row; the repair under test is the rebind."""
+    tid = kb.create_task(conn, title="legacy placeholder card")
+    conn.execute("UPDATE tasks SET completion_contract='OWNER/REPO' WHERE id = ?", (tid,))
+    if evidence is not None:
+        conn.execute(
+            "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'pr_acceptance', ?, ?)",
+            (tid, json.dumps({"pr_url": evidence}), 1700000000),
+        )
+    return tid
+
+
+@pytest.mark.platforms("linux")
+def test_placeholder_contract_is_rejected_at_creation(kanban_home):
+    with connect() as conn:
+        with pytest.raises(ValueError, match="OWNER/REPO"):
+            kb.create_task(conn, title="placeholder card", completion_contract="OWNER/REPO")
+        assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("variant", ["owner/repo", " Owner/Repo "])
+def test_placeholder_contract_rejection_is_case_and_space_insensitive(kanban_home, variant):
+    with connect() as conn:
+        with pytest.raises(ValueError, match="OWNER/REPO"):
+            kb.create_task(conn, title="placeholder card", completion_contract=variant)
+
+
+@pytest.mark.platforms("linux")
+def test_placeholder_contract_fails_fast_before_any_gh_spawn(github):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn, evidence=None)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = json.loads(conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance' "
+            "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()[0])
+        assert receipt["classification"] == "missing"
+        assert "hermes kanban edit" in receipt["detail"]
+        assert "--completion-contract" in receipt["detail"]
+        assert "--contract-reason" in receipt["detail"]
+        assert github["requests"] == []  # no gh call for a placeholder contract
+
+
+@pytest.mark.platforms("linux")
+def test_placeholder_receipt_names_the_repair():
+    # No HTTP fixture is active here: if the placeholder guard were missing, this unit
+    # call would be free to spawn gh; passing at all proves it never gets that far.
+    from hermes_cli.kanban_pr_acceptance import collect_acceptance
+
+    receipt = collect_acceptance("OWNER/REPO", PR_URL, assignee=None)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "missing"
+    assert "hermes kanban edit" in receipt["detail"]
+    assert "--completion-contract" in receipt["detail"]
+    assert "--contract-reason" in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_contract_to_the_recorded_pr_url(kanban_home):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn)
+        assert kb.edit_task(conn, tid, completion_contract=PR_URL,
+                            contract_reason="PR recorded by the gate")
+        assert kb.get_task(conn, tid).completion_contract == PR_URL
+        event = json.loads(conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+            (tid,)).fetchone()[0])
+    assert event == {"from": "OWNER/REPO", "to": PR_URL, "reason": "PR recorded by the gate",
+                     "evidence_pr_url": PR_URL}
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_contract_to_the_repo_of_recorded_evidence(kanban_home):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn)
+        assert kb.edit_task(conn, tid, completion_contract="acme/repo", contract_reason="repo only")
+        assert kb.get_task(conn, tid).completion_contract == "acme/repo"
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_refuses_a_card_that_is_already_executable(kanban_home):
+    with connect() as conn:
+        tid = kb.create_task(conn, title="real repo", completion_contract="acme/repo")
+        with pytest.raises(ValueError, match="already executable"):
+            kb.edit_task(conn, tid, completion_contract=PR_URL, contract_reason="why not")
+        assert kb.get_task(conn, tid).completion_contract == "acme/repo"
+        assert conn.execute(
+            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+            (tid,)).fetchone()[0] == 0
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_without_evidence_is_refused(kanban_home):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn, evidence=None)
+        with pytest.raises(ValueError, match="no pr_acceptance evidence"):
+            kb.edit_task(conn, tid, completion_contract=PR_URL, contract_reason="why not")
+        assert kb.get_task(conn, tid).completion_contract == "OWNER/REPO"
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("offender", ["other/repo", "https://github.com/other/repo/pull/9"])
+def test_rebind_refuses_evidence_from_a_different_repo(kanban_home, offender):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn)
+        with pytest.raises(ValueError, match="does not match the recorded evidence"):
+            kb.edit_task(conn, tid, completion_contract=offender, contract_reason="why not")
+        assert kb.get_task(conn, tid).completion_contract == "OWNER/REPO"
+
+
+@pytest.mark.platforms("linux")
+def test_placeholder_card_completes_after_rebind(github):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn)
+        assert kb.edit_task(conn, tid, completion_contract=PR_URL, contract_reason="PR recorded")
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        task = kb.get_task(conn, tid)
+        assert task.status == "done"
+        assert task.completion_contract == PR_URL
+        receipt = json.loads(conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance' "
+            "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()[0])
+    assert receipt["ok"] is True and receipt["head_sha"] == "a" * 40

@@ -151,3 +151,79 @@ async def test_unavailable_config_backend_does_not_stop_gateway(tmp_path, monkey
         # Restoring the backend leaves the same owner able to serve the next command.
         follow_up = await runner._handle_kanban_command(MessageEvent(text="/kanban list", source=source))
         assert ("survives" in follow_up) is (phase == "subscription")
+
+
+# ---------------------------------------------------------------------------
+# Tool-created tasks: "self" is the default policy, legacy booleans keep working.
+# ---------------------------------------------------------------------------
+
+def _tool_home(tmp_path, monkeypatch, setting):
+    from hermes_cli.config import atomic_config_write
+
+    home = tmp_path / "tool-home"
+    home.mkdir(parents=True, exist_ok=True)
+    if setting is not None:
+        atomic_config_write(home / "config.yaml", {"kanban": {"auto_subscribe_on_create": setting}})
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("HERMES_PROFILE", "alice")
+    monkeypatch.delenv("HERMES_KANBAN_DB", raising=False)
+    return home
+
+
+def _run_tool_auto_subscribe(monkeypatch, assignee):
+    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_notify as kbn
+    from tools import kanban_tools as kt
+
+    monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
+    monkeypatch.setenv("HERMES_SESSION_CHAT_ID", "chat1")
+    monkeypatch.setenv("HERMES_SESSION_CHAT_TYPE", "dm")
+    monkeypatch.setenv("HERMES_SESSION_PROFILE", "alice")
+    monkeypatch.delenv("HERMES_SESSION_KEY", raising=False)
+    with kbc.connect() as conn:
+        tid = kb.create_task(conn, title=f"tool-{assignee}", assignee=assignee)
+        subscribed = kt._maybe_auto_subscribe(conn, tid)
+        rows = kbn.list_notify_subs(conn, tid)
+    return subscribed, rows
+
+
+def test_default_config_auto_subscribe_is_self():
+    from hermes_cli.config_defaults import DEFAULT_CONFIG
+
+    assert DEFAULT_CONFIG["kanban"]["auto_subscribe_on_create"] == "self"
+
+
+def test_raw_profile_does_not_subscribe_to_another_assignee(tmp_path, monkeypatch):
+    _tool_home(tmp_path, monkeypatch, None)
+
+    subscribed, rows = _run_tool_auto_subscribe(monkeypatch, "bob")
+
+    assert subscribed is False
+    assert rows == []
+
+
+def test_raw_profile_subscribes_to_its_own_card(tmp_path, monkeypatch):
+    _tool_home(tmp_path, monkeypatch, None)
+
+    subscribed, rows = _run_tool_auto_subscribe(monkeypatch, "alice")
+
+    assert subscribed is True
+    assert len(rows) == 1
+
+
+@pytest.mark.parametrize("setting", ["always", True])
+def test_always_and_legacy_true_subscribe_any_assignee(tmp_path, monkeypatch, setting):
+    _tool_home(tmp_path, monkeypatch, setting)
+
+    subscribed, rows = _run_tool_auto_subscribe(monkeypatch, "bob")
+
+    assert subscribed is True
+    assert len(rows) == 1
+
+
+def test_off_never_subscribes_even_to_its_own_card(tmp_path, monkeypatch):
+    _tool_home(tmp_path, monkeypatch, "off")
+
+    subscribed, rows = _run_tool_auto_subscribe(monkeypatch, "alice")
+
+    assert subscribed is False
+    assert rows == []

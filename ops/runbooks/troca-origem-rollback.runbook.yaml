@@ -1,0 +1,60 @@
+name: troca-origem-rollback
+description: >-
+  Devolve o updater do Hermes ao upstream estavel v0.23.5 deterministicamente
+  pela tag, nao pelo canal stable. Busca a tag e confere que ela resolve para
+  --expect-commit (divergencia aborta com exit 2, sem tocar em HEAD/origin/worktree e sem
+  pause/update/pm repair; o fetch --force da tag, que precede a checagem, atualiza
+  a ref local e baixa objetos no clone — benigno), pausa a frota, troca origin
+  de volta para o upstream, faz checkout --force --detach da tag (descarta
+  modificacoes em arquivos rastreados no install-dir), roda hermes pm repair,
+  prova describe/--version/HEAD e restaura so o registro do canal com update
+  --set-channel stable; nunca roda update --yes no meio. So entao retoma
+  (resume + smoke pos-resume).
+sha256: "415289e6b6551757379a1d65e30f5e4134cd786a94d7513579ffd62652ac2d2f"
+timeout_s: 1800
+args:
+  install_dir:
+    flag: --install-dir
+    required: false
+    kind: value
+    default: /home/beesy/.hermes/hermes-agent
+  hermes_home:
+    flag: --hermes-home
+    required: false
+    kind: value
+    default: /home/beesy/.hermes
+  hermes_bin:
+    flag: --hermes-bin
+    required: false
+    kind: value
+    default: /home/beesy/.hermes/hermes-agent/.hermes/bin/hermes
+  tag:
+    flag: --tag
+    required: false
+    kind: value
+    pattern: "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+    default: v0.23.5
+  expect_commit:
+    flag: --expect-commit
+    required: false
+    kind: value
+    pattern: "^[0-9a-f]{40}$"
+    default: a428f5344f777ccafe389c79d5b09384abef1437
+  upstream_url:
+    flag: --upstream-url
+    required: false
+    kind: value
+    default: https://github.com/NousResearch/hermes-agent.git
+# 3 nao e mapeado de proposito: o default interno "failure" mantem a frota
+# pausada e sinaliza falha operacional sem mascarar o resultado.
+exit_codes:
+  0: ok
+  2: aborted
+smoke:
+  - type: cmd
+    argv:
+      - /bin/bash
+      - ops/runbooks/troca-origem-rollback.sh
+      - --smoke
+    timeout_s: 600
+    expect_stdout: "^SMOKE OK$"

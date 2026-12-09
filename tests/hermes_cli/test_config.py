@@ -1843,10 +1843,15 @@ def test_default_config_kanban_block_not_dropped_by_duplicate_key():
     """
     kanban = DEFAULT_CONFIG["kanban"]
     # From the first (dropped) block:
-    assert kanban.get("auto_subscribe_on_create") is True
+    assert kanban.get("auto_subscribe_on_create") == "self"
     # From the second block:
     assert "dispatch_in_gateway" in kanban
     assert "auto_decompose" in kanban
+
+
+def test_default_config_project_board_scope_is_on():
+    """The project-board wall is on by default; turning it off is a deliberate opt-out."""
+    assert DEFAULT_CONFIG["kanban"]["project_board_scope"] is True
 
 
 def test_default_config_has_no_duplicate_top_level_keys():

@@ -1,0 +1,11 @@
+# Alvos do beesy-ci para o PR #3 (PROJ-WALL — parede de projeto do kanban).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite os outros.
+#
+# Os dois primeiros/cinco existem no head do PR #3; na `main` o teste de
+# project_board_scope ainda não existe e o resolvedor do workflow o ignora com aviso.
+tests/tools/test_kanban_project_board_scope.py
+tests/gateway/test_kanban_auto_subscribe_policy.py
+tests/tui_gateway/test_kanban_notify_poller.py
+tests/tools/test_kanban_tools.py
+tests/hermes_cli/test_config.py

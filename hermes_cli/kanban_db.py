@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- settlement-pending neutral exit (KANBAN-SETTLE2): one float env helper, one exit-code constant, one cooldown resolver and one re-export at the existing import block; no logic moved out because the change is confined to this file and its dispatch/respawn-guard siblings
 """SQLite-backed Kanban board shared across profiles (the cross-profile coordination primitive).
 
 Lives under the shared Hermes root: ``default`` board DB at ``<root>/kanban.db`` (pre-boards
@@ -82,6 +83,19 @@ def _env_int(name: str, default: int, *, minimum: int = 0) -> int:
     if raw:
         try:
             parsed = int(raw)
+        except ValueError:
+            return default
+        if parsed >= minimum:
+            return parsed
+    return default
+
+
+def _env_float(name: str, default: float, *, minimum: float = 0.0) -> float:
+    """Float env override: absent/empty/non-numeric/below ``minimum`` falls back to ``default``."""
+    raw = os.environ.get(name, "").strip()
+    if raw:
+        try:
+            parsed = float(raw)
         except ValueError:
             return default
         if parsed >= minimum:
@@ -315,6 +329,12 @@ KANBAN_RATE_LIMIT_EXIT_CODE = 75
 # the FIRST occurrence instead of spending ``failure_limit`` identical spawns. 78 == BSD EX_CONFIG.
 KANBAN_TERMINAL_PROVIDER_EXIT_CODE = 78
 
+# Worker exit "settlement pending": the owner retained this attempt's result after a storage
+# stall (``database is locked`` / ``WriterMutexTimeout``). NEUTRAL exit — the run was retained by
+# the owner, not failed, so the card is requeued immediately WITHOUT counting a failure. 74 is
+# free (75/78 above are rate-limit/terminal-provider).
+KANBAN_SETTLEMENT_PENDING_EXIT_CODE = 74
+
 
 def _resolve_crash_grace_seconds() -> int:
     """``HERMES_KANBAN_CRASH_GRACE_SECONDS`` (0 = immediate, for tests) else default."""
@@ -324,6 +344,13 @@ def _resolve_crash_grace_seconds() -> int:
 def _resolve_rate_limit_cooldown_seconds() -> int:
     """``HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS`` (0 = next tick, for tests) else default."""
     return _env_int("HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS", DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS)
+
+
+def _resolve_settlement_pending_cooldown_seconds() -> float:
+    """``HERMES_KANBAN_SETTLEMENT_PENDING_COOLDOWN_SECONDS`` (0 = next tick, for tests) else default."""
+    return _env_float(
+        "HERMES_KANBAN_SETTLEMENT_PENDING_COOLDOWN_SECONDS", DEFAULT_SETTLEMENT_PENDING_COOLDOWN_SECONDS,
+    )
 
 
 # --- Paths ---
@@ -3004,17 +3031,66 @@ def _unique_attachment_path(directory: Path, filename: str, used: set[Path]) -> 
     return candidate
 
 
+def _rebind_contract(conn: sqlite3.Connection, task_id: str, new_contract: str) -> tuple[str, str]:
+    """Validate a sanctioned contract rebind; returns ``(previous_contract, evidence_pr_url)``.
+
+    Only an unexecutable (placeholder) contract can be rebound, and only to the PR the completion
+    gate already recorded for this task — the rebind can never retarget a card at a different repo.
+    """
+    from hermes_cli.kanban_pr_acceptance import contract_repo, is_placeholder_contract
+
+    row = conn.execute(
+        "SELECT completion_contract FROM tasks WHERE id = ?", (task_id,)
+    ).fetchone()
+    current = row[0] if row else None
+    if not is_placeholder_contract(current):
+        raise ValueError(
+            f"completion_contract of {task_id} is already executable ({current!r}); "
+            "only the documentation placeholder can be rebound"
+        )
+    evidence = None
+    for (payload,) in conn.execute(
+        "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'pr_acceptance' ORDER BY id DESC",
+        (task_id,),
+    ):
+        try:
+            data = json.loads(payload) if payload else None
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("pr_url"), str) and data["pr_url"]:
+            evidence = data["pr_url"]
+            break
+    if evidence is None:
+        raise ValueError(
+            f"no pr_acceptance evidence on {task_id}: attempt completion with "
+            "metadata.published_pr so the gate records the PR URL, then rebind"
+        )
+    if (contract_repo(new_contract) or "").lower() != (contract_repo(evidence) or "").lower():
+        raise ValueError(
+            f"completion_contract {new_contract!r} does not match the recorded evidence "
+            f"{evidence!r}; rebind to that PR (or to its owner/repo)"
+        )
+    return current, evidence
+
+
 def edit_task(
     conn: sqlite3.Connection, task_id: str, *, title: Optional[str] = None,
     body: Optional[str] = None, priority: Optional[int] = None,
     result: Optional[str] = None, summary: Optional[str] = None,
     metadata: Optional[dict] = None, board: Optional[str] = None,
+    completion_contract: Optional[str] = None, contract_reason: Optional[str] = None,
 ) -> bool:
-    """Edit task fields, optionally backfilling a completed task's result."""
+    """Edit task fields, optionally backfilling a completed task's result.
+
+    ``completion_contract`` rebinds a contract that the acceptance gate could never verify (the
+    documentation placeholder) to the PR the gate already recorded for this task; the rebind is
+    refused for executable contracts and logs a ``contract_rebound`` event.
+    """
     changed_fields = [
         field for field, value in (("title", title), ("body", body), ("priority", priority))
         if value is not None
     ]
+    rebind = None
     with write_txn(conn):
         status = _task_status(conn, task_id)
         if status is None or (result is not None and status != "done"):
@@ -3029,6 +3105,20 @@ def edit_task(
             assignments.append("result = ?")
             params.append(result)
             changed_fields.append("result")
+        if completion_contract is not None:
+            from hermes_cli.kanban_pr_acceptance import validate_contract
+
+            new_contract = validate_contract(completion_contract)
+            if new_contract == "local-only":
+                raise ValueError(
+                    "refusing to downgrade completion_contract to local-only via edit; "
+                    "local-only is only valid at creation"
+                )
+            previous_contract, evidence = _rebind_contract(conn, task_id, new_contract)
+            rebind = (previous_contract, new_contract, evidence)
+            assignments.append("completion_contract = ?")
+            params.append(new_contract)
+            changed_fields.append("completion_contract")
         if not assignments:
             return False
         conn.execute(
@@ -3077,6 +3167,14 @@ def edit_task(
                 },
                 run_id=run_id,
             )
+        if rebind is not None:
+            previous_contract, new_contract, evidence = rebind
+            _append_event(conn, task_id, "contract_rebound", {
+                "from": previous_contract,
+                "to": new_contract,
+                "reason": _first_line(contract_reason, 500) if contract_reason else None,
+                "evidence_pr_url": evidence,
+            })
     notify_task_updated(conn, task_id, changed_fields, board=board)
     return True
 
@@ -4178,6 +4276,7 @@ from hermes_cli.kanban_db_workspace import (
 from hermes_cli.kanban_db_dispatch import (
     DEFAULT_FAILURE_LIMIT,
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
+    DEFAULT_SETTLEMENT_PENDING_COOLDOWN_SECONDS,
     DispatchResult,
     _clear_failure_counter,
     _defer_reclaim_for_live_worker,

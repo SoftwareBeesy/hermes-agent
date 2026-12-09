@@ -1,0 +1,5 @@
+# Alvos do beesy-ci para o PR KANBAN-SETTLE3 (o knob de settlement wait atravessa o filtro de ambiente do dispatcher).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite os outros.
+tests/hermes_cli/test_kanban_worker_env.py
+tests/hermes_cli/test_kanban_settlement_pending.py
