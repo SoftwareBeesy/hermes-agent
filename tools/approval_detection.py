@@ -494,6 +494,66 @@ _GIT_PUSH_ARG_START = r'''\s["']?'''
 _DEV_TCP_REDIRECT_DESCRIPTION = "reverse shell via /dev/tcp or /dev/udp redirect"
 # PowerShell verbs/aliases that write a registry key when given a provider path.
 _REG_WRITE_VERB = r'(?:sp|si|ni|set-item|new-item|md|mkdir)'
+# The option region of a `sudo` invocation: every token right after `sudo` up to the first
+# non-flag, with each value-taking option's operand consumed (`-u user`, `-g grupo`, `-p prompt`,
+# `-a tipo`, `-h host`, `-C n`, ...). After that point flags belong to the command itself
+# (`sudo ls -la`), not to sudo, so they must not be attributed to the privilege chain. The
+# value-taking set is case-sensitive so `-a` (auth-type, takes a value) stays distinct from `-A`
+# (askpass, no value); treating every letter as value-taking would swallow the command word after
+# `sudo -n` and then misread the command's own `-la`.
+#
+# The operand may be separated (`-p x`) or glued to the letter in every spelling the shell can
+# write — `-px`, `-p'x'`, `-p"x"`, `-p=x` all reach sudo as one argv word `-px` (or `-p=x`, which
+# sudo's getopt also reads as `-p` + `=x`). Leaving a glued value unconsumed ends the region at the
+# quote/tail, so `sudo -p'x' -i` used to hide the login flag outside it. One shell word at a time:
+# quoted spans glue to the unquoted run and shell separators end the word, so the region never
+# swallows across `;`/`|`/`&`. When the value is unclear, consume the next word rather than end the
+# region; a value that is itself a flag (`-p -i`) belongs to `-p`, not to sudo.
+_SUDO_VALUE_SHORT = r'(?-i:-[aCDghpRrtTuUc])'
+_SUDO_VALUE_LONG = (
+    r'--(?:auth-type|close-from|chdir|chroot|group|host|prompt|role|type|user|other-user'
+    r'|login-class|command-timeout)'
+)
+# getopt_long accepts any unambiguous prefix of a long option (`--st` -> --stdin, `--as` ->
+# --askpass, `--sh` -> --shell). Only prefixes that are unique to these three dangerous options
+# are spelled out; `--log`/`--logi` stay out because they are ambiguous between --login and
+# --login-class, and the real sudo rejects an ambiguous prefix. `--login-class` is its own
+# value-taking option, not a prefix of --login. `--arg`/`--apply`/`--alvo` stay application flags.
+_SUDO_DANGEROUS_LONG_BODY = (
+    r'(?:login(?!-)|st(?:d(?:i(?:n)?)?)?|sh(?:e(?:l(?:l)?)?)?|as(?:k(?:p(?:a(?:s(?:s)?)?)?)?)?)'
+)
+_SUDO_DANGEROUS_LONG = r'--' + _SUDO_DANGEROUS_LONG_BODY
+_SUDO_OPTION_WORD = r'''(?:[^\s'";&|()<>]+|'[^']*'|"[^"]*")+'''
+# A whole shell word quoted around a flag (`sudo '--prompt=x y' -i`) is still one sudo option after
+# quote removal; consuming it keeps the later `-i` inside the region. Only tokens that OPEN with a
+# dash qualify, so a quoted command word (`sudo 'ls' -A`) is not misread as a sudo option. Quoted
+# dangerous flags are left for the guards below (and the quote-removed variant), not swallowed here.
+_SUDO_QUOTED_OPTION = (
+    r'''(?!(?:'|")--?(?:''' + _SUDO_DANGEROUS_LONG_BODY + r'''|[A-Za-z]*[sSIiA][A-Za-z]*)(?:'|"))'''
+    r'''(?:'--?[^']*'|"--?[^"]*")'''
+)
+_SUDO_OPTION_REGION = (
+    r'(?:\s+(?:' + _SUDO_VALUE_LONG + r'(?:=' + _SUDO_OPTION_WORD + r'|\s+' + _SUDO_OPTION_WORD + r')'
+    + r'|' + _SUDO_VALUE_SHORT + r'\s*' + _SUDO_OPTION_WORD
+    + r'|' + _SUDO_QUOTED_OPTION
+    + r'|-[A-Za-z]+|--[a-z][a-z-]*(?:=' + _SUDO_OPTION_WORD + r')?))*'
+)
+_SUDO_SINGLE_DESCRIPTION = "sudo with privilege flag (stdin/askpass/shell/login)"
+_SUDO_COMBINED_DESCRIPTION = "sudo with combined-flag privilege escalation"
+_SUDO_PRIVILEGE_DESCRIPTIONS = frozenset({_SUDO_SINGLE_DESCRIPTION, _SUDO_COMBINED_DESCRIPTION})
+# sudo's long options and whether they consume the next argv word. Prefixes resolve by getopt_long;
+# unknown or ambiguous names are left as generic options (sudo rejects them before running anything).
+_SUDO_LONG_KINDS = {
+    "askpass": "danger", "auth-type": "value", "background": "plain", "bell": "plain",
+    "chdir": "value", "chroot": "value", "close-from": "value", "command-timeout": "value",
+    "edit": "plain", "group": "value", "help": "plain", "host": "value", "list": "plain",
+    "login": "danger", "login-class": "value", "non-interactive": "plain", "other-user": "value",
+    "preserve-env": "plain", "prompt": "value", "remove-timestamp": "plain",
+    "reset-timestamp": "plain", "role": "value", "set-home": "plain", "shell": "danger",
+    "stdin": "danger", "type": "value", "user": "value", "validate": "plain", "version": "plain",
+}
+_SUDO_SHORT_VALUE = frozenset("aCDghpRrtTuUc")
+_SUDO_SHORT_DANGER = frozenset("sSIiA")
 
 DANGEROUS_PATTERNS = [
     # A drive letter is a root too (`rm X:/f`; `X:\f` arrives as `X:/f` via the Windows-path variant).
@@ -839,15 +899,23 @@ DANGEROUS_PATTERNS = [
     (rf'{_GIT}branch\b[^;|&\n]*?(?:-f\b|--force\b)[^;|&\n]*?(?:-d\b|--delete\b)', "git branch force delete (long flags, force-first)"),
     # chmod +x then immediate run: the script content may hold dangerous commands individual patterns miss.
     (r'\bchmod\s+\+x\b.*[;&|]+\s*\./', "chmod +x followed by immediate execution"),
-    # Sudo stdin/askpass/shell/list-privs flags. The agent has no TTY, so sudo invocations that succeed
-    # non-interactively read the password from stdin (-S) or askpass (-A); -s (shell) and -a (list) are gated as
-    # privilege chains (read SUDO_PASSWORD from .env -> sudo -S -s). Plain `sudo cmd` is TTY-bound and excluded. Input
-    # is lowercased, so S/s and A/a collapse. Lazy `[^;|&\n]*?` allows flag args without spanning separators. sudo
-    # resolves unambiguous long-flag prefixes: `--stdin` is the only long option starting with "st", `--askpass` the
-    # only one starting with "a".
-    (r'\bsudo\b[^;|&\n]*?\s+(?:-s\b|--st[a-z]*\b|-a\b|--a[a-z]*\b)', "sudo with privilege flag (stdin/askpass/shell/list)"),
-    # Combined short-flag form (-nS, -sa, -las).
-    (r'\bsudo\b[^;|&\n]*?\s+-[a-z]*[sa][a-z]*\b', "sudo with combined-flag privilege escalation"),
+    # Sudo stdin/askpass/shell/login flags (#17873 cat 4). The agent has no TTY, so the sudo
+    # invocations that succeed non-interactively read the password from stdin (-S/--stdin) or askpass
+    # (-A/--askpass); -s/--shell and -i/--login open a privileged shell. Only sudo's OWN option region
+    # is inspected (see _SUDO_OPTION_REGION), so a flag of the command being run (`sudo ls -la`) never
+    # matches. Dangerous are the one-letter short flags and the long spellings/prefixes that getopt_long
+    # resolves to stdin/askpass/shell/login (see _SUDO_DANGEROUS_LONG; `--arg`/`--apply` stay
+    # application flags). -l/--list is not gated: listing privilege is not escalation. A flag quoted
+    # as its own word (`sudo "-S" id`) or split by quotes inside the token (`sudo '-'S id`) still
+    # reaches sudo as `-S` after quote removal, so the leading quote is optional and the quote-removed
+    # variant (_shell_quote_removed) is scanned in addition to the original.
+    (r'\bsudo\b' + _SUDO_OPTION_REGION +
+     r'\s+["\']?(?:(?-i:-[sSIiA])\b|' + _SUDO_DANGEROUS_LONG + r'\b)',
+     _SUDO_SINGLE_DESCRIPTION),
+    # Combined short-flag form (-nS): s/S/i/A inside sudo's option region, so the command's own
+    # `-la`/`-A` never matches; quotes may split it (`'-n'S`). `-a`=auth-type (value, not list), `-A`=askpass.
+    (r'\bsudo\b' + _SUDO_OPTION_REGION + r'\s+["\']?-(?:["\']?[A-Za-z])*["\']?(?-i:[sSIiA])(?:["\']?[A-Za-z])*["\']?(?=\s|$|[;&|)`])',
+     _SUDO_COMBINED_DESCRIPTION),
     # Package-manager uninstall commands can remove installed software outside
     # the current project (notably `npm uninstall -g`). Treat their destructive
     # subcommands like other state-removing operations while leaving installs
@@ -916,16 +984,17 @@ for _canonical_key, _legacy_key in [
     _PATTERN_KEY_ALIASES.setdefault(_canonical_key, set()).update({_canonical_key, _legacy_key})
     _PATTERN_KEY_ALIASES.setdefault(_legacy_key, set()).update({_legacy_key, _canonical_key})
 
-# Regex edits change a pattern's regex-derived legacy key; keep each pre-change spelling resolvable so
-# approvals stored under it still match: (?-i:-D) scoping, the optional drive letter (#38964), and
-# `git reset --hard` accepting abbreviated `--h`/`--ha`/`--har`.
+# Regex/description edits change a pattern's key; keep each pre-change spelling resolvable so
+# approvals stored under it still match: (?-i:-D) scoping, the optional drive letter (#38964),
+# `git reset --hard` abbreviation, and the sudo "(.../list)" -> "(.../login)" rename.
 for _canonical_key, _old_key in [
     ("git branch force delete", r"git\s+branch\s+-D"),
     ("delete in root path", r"rm\s+(-[^\s]*\s+)*/"),
     ("git reset --hard (destroys uncommitted changes)", r"git\s+reset\s+--hard"),
+    ("sudo with privilege flag (stdin/askpass/shell/login)", "sudo with privilege flag (stdin/askpass/shell/list)"),
 ]:
     _PATTERN_KEY_ALIASES.setdefault(_canonical_key, set()).add(_old_key)
-    _PATTERN_KEY_ALIASES.setdefault(_old_key, set()).add(_canonical_key)
+    _PATTERN_KEY_ALIASES.setdefault(_old_key, set()).update({_old_key, _canonical_key})
 
 
 def _approval_key_aliases(pattern_key: str) -> set[str]:
@@ -1538,6 +1607,103 @@ def _dequoted_escape(char: str, quote: str | None) -> str:
     return char if quote is None or char in '$`"\\' else "\\" + char
 
 
+def _shell_quote_removed(command: str) -> str:
+    """Emulate POSIX quote removal across the whole command: drop the syntactic quotes and the
+    backslash of each escape, while keeping the literal quotes *inside* the other quote kind
+    (`"a 'b'"` -> `a 'b'`) and leaving command substitutions intact. This is what the shell hands
+    the process, so a flag spelled in pieces (`'-'S`, `'-n'S`) becomes the `-S`/`-nS` sudo sees."""
+    out = []
+    for kind, i, j, quote in _scan_shell(command, subst="uq", brace=True, comments=True):
+        if kind == "quote":
+            continue
+        if kind == "esc":
+            out.append(_dequoted_escape(command[i + 1], quote))
+        else:
+            out.append(command[i:j])
+    return "".join(out)
+
+
+def _has_sudo_command_word(command: str) -> bool:
+    """Whether a real command-position word is sudo (or sudo.exe); quoted prose merely mentioning
+    `sudo` in an argument must not trigger the quote-removed variant."""
+    try:
+        for _, _, word in _iter_shell_command_word_spans(command):
+            name = os.path.basename(_deobfuscate_shell_word_for_detection(word)).lower()
+            if name.removesuffix(".exe") == "sudo":
+                return True
+    except RecursionError:
+        return False
+    return False
+
+
+def _sudo_long_kind(name: str) -> str | None:
+    """Resolve a long option (or getopt_long prefix) to value/danger/plain; None if unknown/ambiguous."""
+    if name in _SUDO_LONG_KINDS:
+        return _SUDO_LONG_KINDS[name]
+    matches = [candidate for candidate in _SUDO_LONG_KINDS if candidate.startswith(name)]
+    return _SUDO_LONG_KINDS[matches[0]] if len(matches) == 1 else None
+
+
+def _sudo_short_flags(token: str) -> tuple[str | None, bool]:
+    """Classify a short option bundle: (privilege label or None, whether the next word is its value)."""
+    body = token[1:]
+    for index, char in enumerate(body):
+        if char in _SUDO_SHORT_VALUE:
+            return None, index == len(body) - 1
+        if char in _SUDO_SHORT_DANGER:
+            return (_SUDO_COMBINED_DESCRIPTION if len(body) > 1 else _SUDO_SINGLE_DESCRIPTION), False
+    return None, False
+
+
+def _sudo_tokens_privilege(tokens: list[str]) -> str | None:
+    """Walk sudo's own argv left to right the way getopt does; a value-taking option owns its
+    operand even when the operand looks like a flag (`sudo -p -S` uses "-S" as the prompt)."""
+    index = 1
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token == "--" or not token.startswith("-") or token == "-":
+            break
+        if token.startswith("--"):
+            name, equals, _ = token[2:].partition("=")
+            if not name:
+                break
+            kind = _sudo_long_kind(name)
+            if kind == "danger":
+                return _SUDO_SINGLE_DESCRIPTION
+            if kind == "value" and not equals and index < len(tokens):
+                index += 1
+            continue
+        label, consumes_next = _sudo_short_flags(token)
+        if label:
+            return label
+        if consumes_next and index < len(tokens):
+            index += 1
+    return None
+
+
+def _sudo_privilege_finding(command: str) -> tuple[bool, str | None]:
+    """Return (parsed, description): parsed=False means tokenization failed and the regex fallback
+    should decide; a parsed command without a dangerous option is (True, None)."""
+    found_sudo = False
+    try:
+        for segment in _iter_top_level_shell_segments(command):
+            for start, _, word in _iter_shell_command_word_spans(segment):
+                name = os.path.basename(_deobfuscate_shell_word_for_detection(word)).lower()
+                if name.removesuffix(".exe") != "sudo":
+                    continue
+                found_sudo = True
+                tokens = _shell_segment_tokens(_shell_command_segment(segment, start), 0)
+                if tokens is None:
+                    return False, None
+                description = _sudo_tokens_privilege(tokens)
+                if description:
+                    return True, description
+    except RecursionError:
+        return False, None
+    return (True, None) if found_sudo else (False, None)
+
+
 def _deny_command_variants(command: str):
     """Add executable projections without reparsing normalized argument data.
 
@@ -1632,6 +1798,18 @@ def _single_command_detection_variants(
         seen.add(variant)
         return True
 
+    # Quote removal as the shell performs it, but only for commands that actually invoke sudo at a
+    # command position: `sudo '-'S id` / `sudo '-n'S id` reach sudo as `-S` / `-nS`, yet the raw
+    # text splits the flag across quote boundaries and the sudo patterns cannot see it. Restricting
+    # the projection to real sudo commands keeps quoted prose in arguments (`echo 'sudo' '-s'`,
+    # `bash -c "echo 'sudo -s'"`) on its existing verdicts instead of manufacturing a new match.
+    if re.search(r'sudo', command, re.IGNORECASE) and ("'" in command or '"' in command or "\\" in command) \
+            and _has_sudo_command_word(command):
+        dequoted = _shell_quote_removed(command)
+        if dequoted != command:
+            variant = _normalize_command_for_detection(_mask_quoted_newlines(dequoted))
+            if fresh(variant):
+                yield variant
     # Windows-path variant: normalization strips backslashes as shell escapes, so `del C:\Users\me\.ssh\id_rsa`
     # reaches the patterns as `del C:Usersme.sshid_rsa`. When the RAW command has a drive-letter or UNC backslash
     # path, also yield a variant with backslashes flattened to `/` BEFORE normalization. Gated on a real path shape so
@@ -1863,7 +2041,19 @@ def _iter_dangerous_descriptions(command: str, only: frozenset[str] | None = Non
     for command_variant in _command_detection_variants(command, capped=capped):
         command_lower = _lower_preserving_flags(command_variant)
         masked_lower: str | None = None
+        sudo_parse: tuple[bool, str | None] | None = None
         for pattern_re, description in patterns:
+            if description in _SUDO_PRIVILEGE_DESCRIPTIONS:
+                if sudo_parse is None:
+                    sudo_parse = (_sudo_privilege_finding(command_variant)
+                                  if re.search(r'\bsudo\b', command_variant, re.IGNORECASE) else (True, None))
+                parsed, parsed_description = sudo_parse
+                if parsed:
+                    if parsed_description == description:
+                        yield description
+                elif pattern_re.search(command_lower):
+                    yield description
+                continue
             if description in _QUOTE_MASKED_DANGEROUS_DESCRIPTIONS or description == _PS_PIPE_ALIAS_DESCRIPTION:
                 if masked_lower is None:
                     masked_lower = _lower_preserving_flags(
