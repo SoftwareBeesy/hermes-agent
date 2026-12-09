@@ -1031,8 +1031,9 @@ def _canonical_assignee(assignee: Optional[str]) -> Optional[str]:
 def _resolve_project_link(
     conn: sqlite3.Connection, project_id: Optional[str], project_source_task_id: Optional[str],
     workspace_kind: str, workspace_path: Optional[str],
-) -> tuple[Optional[str], Any, Optional[str], str]:
-    """``(project_id, project_obj, project_repo, workspace_kind)`` for ``create_task``.
+) -> tuple[Optional[str], Any, Optional[str], str, Optional[str]]:
+    """``(project_id, project_obj, project_repo, workspace_kind, project_repo_missing)``
+    for ``create_task``.
 
     A project-linked task is anchored to the project's primary repo as a
     worktree with a deterministic branch (slug + task id). Projects live in the
@@ -1042,7 +1043,7 @@ def _resolve_project_link(
     """
     project_id = (str(project_id).strip() or None) if project_id is not None else None
     if not project_id:
-        return None, None, None, workspace_kind
+        return None, None, None, workspace_kind, None
     from hermes_cli import projects_db as _pdb
 
     project_repo: Optional[str] = None
@@ -1060,7 +1061,7 @@ def _resolve_project_link(
     if project_obj is None:
         # Unresolvable id/slug: drop the link (never a dangling reference,
         # never a crash) and create an ordinary scratch task.
-        return None, None, None, workspace_kind
+        return None, None, None, workspace_kind, None
     # Canonicalise (a slug may have been passed) and anchor the worktree
     # under the project's primary repo.
     if workspace_kind == "scratch" and project_obj.primary_path:
@@ -1069,7 +1070,12 @@ def _resolve_project_link(
         # Concrete path is deferred to the insert loop: a fresh
         # ``<repo>/.worktrees/<task-id>`` keyed on the new task id.
         project_repo = str(project_obj.primary_path)
-    return project_obj.id, project_obj, project_repo, workspace_kind
+    if workspace_kind == "worktree" and workspace_path is None and project_repo:
+        from hermes_cli import kanban_db_workspace as _kbw
+
+        if not _kbw.is_git_checkout_root(project_repo):
+            return project_obj.id, project_obj, None, "scratch", project_repo
+    return project_obj.id, project_obj, project_repo, workspace_kind, None
 
 
 def _project_from_source_task(
@@ -1216,7 +1222,7 @@ def create_task(
     if branch_name and workspace_kind != "worktree":
         raise ValueError("branch_name is only valid for worktree workspaces")
 
-    project_id, project_obj, project_repo, workspace_kind = _resolve_project_link(
+    project_id, project_obj, project_repo, workspace_kind, project_repo_missing = _resolve_project_link(
         conn, project_id, project_source_task_id, workspace_kind, workspace_path
     )
     parents = tuple(p for p in parents if p)
@@ -1245,18 +1251,20 @@ def create_task(
     # Retry once on the extremely unlikely id collision.
     for attempt in range(2):
         task_id = _new_task_id()
+        # Id, path e branch são resolvidos ANTES da txn: materializar um
+        # worktree faz chamadas git (timeout 60 s) e o lock de escrita não
+        # pode ficar preso nisso. Também mantém o retry por colisão limpo —
+        # cada tentativa deriva seu próprio ``<repo>/.worktrees/<task_id>``.
+        from hermes_cli import kanban_db_workspace as _kbw
+
+        task_workspace_path, task_branch_name, materialized_worktree = _kbw.prepare_project_worktree(
+            project_obj=project_obj, project_repo=project_repo, workspace_kind=workspace_kind,
+            workspace_path=workspace_path, branch_name=branch_name, task_id=task_id, title=title)
         try:
             # allow_nested: graph builders compose create_task under one outer
             # commit so the dispatcher never sees a half-built graph.
             with write_txn(conn, allow_nested=True):
                 task_status, tenant = initial_task_state(conn, parents, initial_status, triage, tenant)
-                # Project worktree: fresh dir under the repo + deterministic
-                # branch, instead of the random ``wt/<id>`` worker fallback.
-                if project_obj is not None and workspace_kind == "worktree":
-                    if project_repo and not workspace_path:
-                        workspace_path = os.path.join(project_repo, ".worktrees", task_id)
-                    if not branch_name:
-                        branch_name = _project_branch_name(project_obj, task_id, title)
 
                 conn.execute(
                     """
@@ -1272,8 +1280,8 @@ def create_task(
                     """,
                     (
                         task_id, title.strip(), body, assignee, task_status, priority,
-                        created_by, now, workspace_kind, workspace_path,
-                        branch_name, project_id, tenant, idempotency_key,
+                        created_by, now, workspace_kind, task_workspace_path,
+                        task_branch_name, project_id, tenant, idempotency_key,
                         _opt_int(max_runtime_seconds),
                         json.dumps(skills_list) if skills_list is not None else None,
                         _opt_int(max_retries), model_override, provider_override, reasoning_effort,
@@ -1282,26 +1290,23 @@ def create_task(
                 )
                 for pid in parents:
                     _link(conn, pid, task_id)
-                _append_event(
-                    conn,
-                    task_id,
-                    "created",
-                    {
-                        "assignee": assignee,
-                        "status": task_status,
-                        "parents": list(parents),
-                        "creator_task_id": creator_task_id,
-                        "tenant": tenant,
-                        "workspace_kind": workspace_kind,
-                        "workspace_path": workspace_path,
-                        "branch_name": branch_name,
-                        "project_id": project_id,
-                        "skills": list(skills_list) if skills_list else None,
-                        "goal_mode": bool(goal_mode) or None,
-                        "model_override": model_override,
-                        "provider_override": provider_override,
-                    },
-                )
+                created_payload = {
+                    "assignee": assignee,
+                    "status": task_status,
+                    "parents": list(parents),
+                    "creator_task_id": creator_task_id,
+                    "tenant": tenant,
+                    "workspace_kind": workspace_kind,
+                    "workspace_path": task_workspace_path,
+                    "branch_name": task_branch_name,
+                    "project_id": project_id,
+                    "skills": list(skills_list) if skills_list else None,
+                    "goal_mode": bool(goal_mode) or None,
+                    "model_override": model_override,
+                    "provider_override": provider_override,
+                    **({"project_repo_missing": project_repo_missing} if project_repo_missing else {}),
+                }
+                _append_event(conn, task_id, "created", created_payload)
                 if task_status == "blocked":
                     _append_event(
                         conn,
@@ -1325,6 +1330,10 @@ def create_task(
                 _inherit_notify_subs(conn, task_id, parents, created_at=now)
             return task_id
         except sqlite3.IntegrityError:
+            # Id colidiu depois de materializarmos: remova só o worktree que
+            # esta tentativa criou e que nenhum card referencia — nunca um
+            # worktree pré-existente (reuso) nem o de outro card.
+            _kbw.cleanup_materialized_worktree(conn, materialized_worktree)
             if attempt == 1:
                 raise
     raise RuntimeError("unreachable")
@@ -1332,15 +1341,6 @@ def create_task(
 
 def _board_meta_for(board: Optional[str]) -> dict:
     return read_board_metadata(board if board else get_current_board())
-
-
-def _project_branch_name(project_obj: Any, task_id: str, title: Optional[str]) -> Optional[str]:
-    from hermes_cli import projects_db as _pdb
-
-    try:
-        return _pdb.branch_name_for(project_obj, task_id, title=title or "")
-    except Exception:
-        return None
 
 
 def _link(conn: sqlite3.Connection, parent_id: str, child_id: str) -> None:
