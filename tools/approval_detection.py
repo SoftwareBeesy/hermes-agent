@@ -501,8 +501,24 @@ _REG_WRITE_VERB = r'(?:sp|si|ni|set-item|new-item|md|mkdir)'
 # value-taking set is case-sensitive so `-a` (auth-type, takes a value) stays distinct from `-A`
 # (askpass, no value); treating every letter as value-taking would swallow the command word after
 # `sudo -n` and then misread the command's own `-la`.
+#
+# The operand may be separated (`-p x`) or glued to the letter in every spelling the shell can
+# write — `-px`, `-p'x'`, `-p"x"`, `-p=x` all reach sudo as one argv word `-px` (or `-p=x`, which
+# sudo's getopt also reads as `-p` + `=x`). Leaving a glued value unconsumed ends the region at the
+# quote/tail, so `sudo -p'x' -i` used to hide the login flag outside it. One shell word at a time:
+# quoted spans glue to the unquoted run and shell separators end the word, so the region never
+# swallows across `;`/`|`/`&`. When the value is unclear, consume the next word rather than end the
+# region; a value that is itself a flag (`-p -i`) belongs to `-p`, not to sudo.
+_SUDO_VALUE_SHORT = r'(?-i:-[aCDghpRrtTuUc])'
+_SUDO_VALUE_LONG = (
+    r'--(?:close-from|chdir|chroot|group|host|prompt|role|type|user|other-user'
+    r'|login-class|command-timeout)'
+)
+_SUDO_OPTION_WORD = r'''(?:[^\s'";&|()<>]+|'[^']*'|"[^"]*")+'''
 _SUDO_OPTION_REGION = (
-    r'(?:\s+(?:(?-i:-[aCDghpRrtTuUc])\s+\S+|-[A-Za-z]+|--[a-z][a-z-]*(?:=\S+)?))*'
+    r'(?:\s+(?:' + _SUDO_VALUE_LONG + r'(?:=' + _SUDO_OPTION_WORD + r'|\s+' + _SUDO_OPTION_WORD + r')'
+    + r'|' + _SUDO_VALUE_SHORT + r'\s*' + _SUDO_OPTION_WORD
+    + r'|-[A-Za-z]+|--[a-z][a-z-]*(?:=' + _SUDO_OPTION_WORD + r')?))*'
 )
 
 DANGEROUS_PATTERNS = [
@@ -855,14 +871,15 @@ DANGEROUS_PATTERNS = [
     # is inspected (see _SUDO_OPTION_REGION), so a flag of the command being run (`sudo ls -la`) never
     # matches. Dangerous are the one-letter short flags and the exact long spellings; a long-flag
     # prefix does NOT match (`--arg`/`--apply` are application flags). -l/--list is not gated: listing
-    # privilege is not escalation.
+    # privilege is not escalation. A flag quoted as its own word (`sudo "-S" id`) still reaches sudo
+    # as `-S` after quote removal, so the leading quote is optional.
     (r'\bsudo\b' + _SUDO_OPTION_REGION +
-     r'\s+(?:(?-i:-[sSIiA])\b|--(?:stdin|askpass|shell|login)\b)',
+     r'\s+["\']?(?:(?-i:-[sSIiA])\b|--(?:stdin|askpass|shell|login)\b)',
      "sudo with privilege flag (stdin/askpass/shell/login)"),
     # Combined short-flag form (-nS, -sa): a bundle containing s/S/i/A, again only inside sudo's option
     # region so the command's own `-la`/`-A` never matches. Case-sensitive in the flag letters so
     # `-a` (auth-type) is not mistaken for `-A` (askpass).
-    (r'\bsudo\b' + _SUDO_OPTION_REGION + r'\s+-[A-Za-z]*(?-i:[sSIiA])[A-Za-z]*\b',
+    (r'\bsudo\b' + _SUDO_OPTION_REGION + r'\s+["\']?-[A-Za-z]*(?-i:[sSIiA])[A-Za-z]*\b',
      "sudo with combined-flag privilege escalation"),
     # Package-manager uninstall commands can remove installed software outside
     # the current project (notably `npm uninstall -g`). Treat their destructive

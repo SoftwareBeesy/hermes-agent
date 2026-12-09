@@ -24,6 +24,13 @@ from tools.approval import detect_dangerous_command
     "sudo -n -u mecloud360 docker info --format '{{.ServerVersion}}'",
     "sudo -n -u mecloud360 /usr/local/bin/runbook-exec replay --preflight "
     "--manifest=ops/runbooks/x.yaml",
+    # A quoted/glued value option operand no longer hides the command's own flags.
+    "sudo -p'x' ls -la /etc/runbook-exec",
+    'sudo -u"root" ls -A /etc/sudoers.d',
+    "sudo -h'h' runbook-exec run x --alvo lab",
+    "sudo --user root ls -la /etc/runbook-exec",
+    "sudo --prompt x true",
+    "sudo -g'docker' docker info --format '{{.ServerVersion}}'",
 ])
 def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(command):
     is_dangerous, _, _ = detect_dangerous_command(command)
@@ -41,6 +48,25 @@ def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(c
     "sudo -u root -s",
     "echo pw | sudo -S id",
     "sudo -n -A true",
+    # A value-taking option consumes its operand in every spelling, so a quoted/glued/`=`
+    # operand cannot push the privilege flag out of the option region.
+    "sudo -p'x' -i",
+    "sudo -p'x' -S id",
+    "sudo -p'x' -nS id",
+    "sudo -p'x' -A id",
+    "sudo -p'x' -s id",
+    "sudo -p'x' --stdin id",
+    "sudo -u'root' -S id",
+    "sudo -h'x' -S id",
+    "sudo -px -i",
+    'sudo -p"x" --askpass id',
+    "sudo --user root -s",
+    "sudo --prompt='x y' -i",
+    # Values that start with `-`/`#` are still the option's operand.
+    "sudo -g'docker' -i",
+    "sudo -u#-1 -i",
+    # The flag survives shell quote removal and still reaches sudo as `-S`.
+    'sudo "-S" id',
 ])
 def test_sudo_privilege_flags_in_option_region_are_blocked(command):
     is_dangerous, _, _ = detect_dangerous_command(command)
