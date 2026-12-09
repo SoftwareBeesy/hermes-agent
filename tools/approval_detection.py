@@ -494,6 +494,16 @@ _GIT_PUSH_ARG_START = r'''\s["']?'''
 _DEV_TCP_REDIRECT_DESCRIPTION = "reverse shell via /dev/tcp or /dev/udp redirect"
 # PowerShell verbs/aliases that write a registry key when given a provider path.
 _REG_WRITE_VERB = r'(?:sp|si|ni|set-item|new-item|md|mkdir)'
+# The option region of a `sudo` invocation: every token right after `sudo` up to the first
+# non-flag, with each value-taking option's operand consumed (`-u user`, `-g grupo`, `-p prompt`,
+# `-a tipo`, `-h host`, `-C n`, ...). After that point flags belong to the command itself
+# (`sudo ls -la`), not to sudo, so they must not be attributed to the privilege chain. The
+# value-taking set is case-sensitive so `-a` (auth-type, takes a value) stays distinct from `-A`
+# (askpass, no value); treating every letter as value-taking would swallow the command word after
+# `sudo -n` and then misread the command's own `-la`.
+_SUDO_OPTION_REGION = (
+    r'(?:\s+(?:(?-i:-[aCDghpRrtTuUc])\s+\S+|-[A-Za-z]+|--[a-z][a-z-]*(?:=\S+)?))*'
+)
 
 DANGEROUS_PATTERNS = [
     # A drive letter is a root too (`rm X:/f`; `X:\f` arrives as `X:/f` via the Windows-path variant).
@@ -839,15 +849,21 @@ DANGEROUS_PATTERNS = [
     (rf'{_GIT}branch\b[^;|&\n]*?(?:-f\b|--force\b)[^;|&\n]*?(?:-d\b|--delete\b)', "git branch force delete (long flags, force-first)"),
     # chmod +x then immediate run: the script content may hold dangerous commands individual patterns miss.
     (r'\bchmod\s+\+x\b.*[;&|]+\s*\./', "chmod +x followed by immediate execution"),
-    # Sudo stdin/askpass/shell/list-privs flags. The agent has no TTY, so sudo invocations that succeed
-    # non-interactively read the password from stdin (-S) or askpass (-A); -s (shell) and -a (list) are gated as
-    # privilege chains (read SUDO_PASSWORD from .env -> sudo -S -s). Plain `sudo cmd` is TTY-bound and excluded. Input
-    # is lowercased, so S/s and A/a collapse. Lazy `[^;|&\n]*?` allows flag args without spanning separators. sudo
-    # resolves unambiguous long-flag prefixes: `--stdin` is the only long option starting with "st", `--askpass` the
-    # only one starting with "a".
-    (r'\bsudo\b[^;|&\n]*?\s+(?:-s\b|--st[a-z]*\b|-a\b|--a[a-z]*\b)', "sudo with privilege flag (stdin/askpass/shell/list)"),
-    # Combined short-flag form (-nS, -sa, -las).
-    (r'\bsudo\b[^;|&\n]*?\s+-[a-z]*[sa][a-z]*\b', "sudo with combined-flag privilege escalation"),
+    # Sudo stdin/askpass/shell/login flags (#17873 cat 4). The agent has no TTY, so the sudo
+    # invocations that succeed non-interactively read the password from stdin (-S/--stdin) or askpass
+    # (-A/--askpass); -s/--shell and -i/--login open a privileged shell. Only sudo's OWN option region
+    # is inspected (see _SUDO_OPTION_REGION), so a flag of the command being run (`sudo ls -la`) never
+    # matches. Dangerous are the one-letter short flags and the exact long spellings; a long-flag
+    # prefix does NOT match (`--arg`/`--apply` are application flags). -l/--list is not gated: listing
+    # privilege is not escalation.
+    (r'\bsudo\b' + _SUDO_OPTION_REGION +
+     r'\s+(?:(?-i:-[sSIiA])\b|--(?:stdin|askpass|shell|login)\b)',
+     "sudo with privilege flag (stdin/askpass/shell/login)"),
+    # Combined short-flag form (-nS, -sa): a bundle containing s/S/i/A, again only inside sudo's option
+    # region so the command's own `-la`/`-A` never matches. Case-sensitive in the flag letters so
+    # `-a` (auth-type) is not mistaken for `-A` (askpass).
+    (r'\bsudo\b' + _SUDO_OPTION_REGION + r'\s+-[A-Za-z]*(?-i:[sSIiA])[A-Za-z]*\b',
+     "sudo with combined-flag privilege escalation"),
     # Package-manager uninstall commands can remove installed software outside
     # the current project (notably `npm uninstall -g`). Treat their destructive
     # subcommands like other state-removing operations while leaving installs

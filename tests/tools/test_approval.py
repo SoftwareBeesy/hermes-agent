@@ -1369,18 +1369,16 @@ class TestFailClosedUnderPromptToolkit:
 
 
 class TestDetectSudoStdin:
-    """Sudo with stdin / askpass / shell / list-privileges flags (#17873 cat 4).
+    """Sudo with stdin / askpass / shell / login flags (#17873 cat 4).
 
     An LLM-driven agent has no TTY, so the sudo invocations that succeed
     without human interaction are those reading the password from stdin
-    (-S / --stdin) or via an askpass helper (-A / --askpass). The
-    shell-launch (-s) and list-privileges (-a) flags are also gated since
-    they are privilege-relevant invocations the agent can chain after
-    acquiring the password.
-
-    `_normalize_command_for_detection` lowercases input before pattern
-    matching, so -S/-s and -A/-a are indistinguishable at the regex
-    layer; both letter-pairs are gated.
+    (-S / --stdin) or via an askpass helper (-A / --askpass). The shell
+    launches (-s / --shell, -i / --login) are also gated since they are
+    privilege-relevant invocations the agent can chain after acquiring the
+    password. The flags must sit in sudo's own option region: a flag of the
+    command being run (`sudo ls -la`) is not a sudo flag. Listing privilege
+    (-l / --list) does not escalate, so it stays ungated.
     """
 
     def test_canonical_pipe_to_sudo_S_detected(self):
@@ -1392,12 +1390,8 @@ class TestDetectSudoStdin:
     def test_interactive_or_unrelated_sudo_safe(self):
         for cmd in (
             "sudo whoami",
-            "sudo -i",
-            "sudo -u root -i",
-            # `--set-home` / `--shell` share no prefix with `--stdin` beyond
-            # "--s", so the broadened `--st[a-z]*` pattern must not catch them.
             "sudo --set-home id",
-            "sudo --shell id",
+            "sudo -l su -c reboot",
             "man sudo",
             "which sudo",
             "echo SUDO_USER=$SUDO_USER",
@@ -1409,6 +1403,11 @@ class TestDetectSudoStdin:
         ):
             is_dangerous, _, _ = detect_dangerous_command(cmd)
             assert is_dangerous is False, cmd
+
+    def test_shell_and_login_flags_are_gated(self):
+        for cmd in ("sudo -i", "sudo -u root -i", "sudo --shell id", "sudo --login"):
+            is_dangerous, _, _ = detect_dangerous_command(cmd)
+            assert is_dangerous is True, cmd
 
 
 class TestMacOSPrivateSystemPaths:
