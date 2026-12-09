@@ -31,6 +31,14 @@ from tools.approval import detect_dangerous_command
     "sudo --user root ls -la /etc/runbook-exec",
     "sudo --prompt x true",
     "sudo -g'docker' docker info --format '{{.ServerVersion}}'",
+    # Quoted prose merely mentioning sudo stays data; the quote-removed variant fires only on a
+    # command-position sudo, so this benign echo is not promoted to a privilege escalation.
+    "echo 'sudo' '-s'",
+    "docker exec -it app sh -c \"psql -c 'select 1'\"",
+    # A quoted command word is not a sudo option; the command's own -A is not escalation.
+    "sudo 'ls' -A /etc/sudoers.d",
+    # A quoted option with a spaced value is sudo's option, not a privilege flag.
+    "sudo '--prompt=x y' true",
 ])
 def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(command):
     is_dangerous, _, _ = detect_dangerous_command(command)
@@ -67,6 +75,25 @@ def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(c
     "sudo -u#-1 -i",
     # The flag survives shell quote removal and still reaches sudo as `-S`.
     'sudo "-S" id',
+    # Quotes interleaved in the flag token: the shell removes them and sudo sees the real flag.
+    "sudo '-'S id",
+    'sudo "-"S id',
+    "sudo '-'i id",
+    "sudo '-n'S id",
+    "sudo -p'x' '-'S id",
+    "sudo -p'x' '-n'S id",
+    # A whole option quoted as one shell word keeps the later -i inside sudo's option region.
+    "sudo '--prompt=x y' -i",
+    'sudo "--prompt=x y" -i',
+    # A quoted dangerous long option is still blocked after quote removal.
+    "sudo '--stdin' id",
+    'sudo "--login" id',
+    # getopt_long resolves these unambiguous prefixes to --stdin/--askpass/--shell.
+    "sudo --st id",
+    "sudo --as id",
+    "sudo --sh id",
+    # --auth-type consumes its operand, so the later -S is still sudo's own flag.
+    "sudo --auth-type pam -S id",
 ])
 def test_sudo_privilege_flags_in_option_region_are_blocked(command):
     is_dangerous, _, _ = detect_dangerous_command(command)

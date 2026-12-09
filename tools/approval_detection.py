@@ -511,13 +511,31 @@ _REG_WRITE_VERB = r'(?:sp|si|ni|set-item|new-item|md|mkdir)'
 # region; a value that is itself a flag (`-p -i`) belongs to `-p`, not to sudo.
 _SUDO_VALUE_SHORT = r'(?-i:-[aCDghpRrtTuUc])'
 _SUDO_VALUE_LONG = (
-    r'--(?:close-from|chdir|chroot|group|host|prompt|role|type|user|other-user'
+    r'--(?:auth-type|close-from|chdir|chroot|group|host|prompt|role|type|user|other-user'
     r'|login-class|command-timeout)'
 )
+# getopt_long accepts any unambiguous prefix of a long option (`--st` -> --stdin, `--as` ->
+# --askpass, `--sh` -> --shell). Only prefixes that are unique to these three dangerous options
+# are spelled out; `--log`/`--logi` stay out because they are ambiguous between --login and
+# --login-class, and the real sudo rejects an ambiguous prefix. `--arg`/`--apply`/`--alvo` stay
+# application flags.
+_SUDO_DANGEROUS_LONG_BODY = (
+    r'(?:login|st(?:d(?:i(?:n)?)?)?|sh(?:e(?:l(?:l)?)?)?|as(?:k(?:p(?:a(?:s(?:s)?)?)?)?)?)'
+)
+_SUDO_DANGEROUS_LONG = r'--' + _SUDO_DANGEROUS_LONG_BODY
 _SUDO_OPTION_WORD = r'''(?:[^\s'";&|()<>]+|'[^']*'|"[^"]*")+'''
+# A whole shell word quoted around a flag (`sudo '--prompt=x y' -i`) is still one sudo option after
+# quote removal; consuming it keeps the later `-i` inside the region. Only tokens that OPEN with a
+# dash qualify, so a quoted command word (`sudo 'ls' -A`) is not misread as a sudo option. Quoted
+# dangerous flags are left for the guards below (and the quote-removed variant), not swallowed here.
+_SUDO_QUOTED_OPTION = (
+    r'''(?!(?:'|")--?(?:''' + _SUDO_DANGEROUS_LONG_BODY + r'''|[A-Za-z]*[sSIiA][A-Za-z]*)(?:'|"))'''
+    r'''(?:'--?[^']*'|"--?[^"]*")'''
+)
 _SUDO_OPTION_REGION = (
     r'(?:\s+(?:' + _SUDO_VALUE_LONG + r'(?:=' + _SUDO_OPTION_WORD + r'|\s+' + _SUDO_OPTION_WORD + r')'
     + r'|' + _SUDO_VALUE_SHORT + r'\s*' + _SUDO_OPTION_WORD
+    + r'|' + _SUDO_QUOTED_OPTION
     + r'|-[A-Za-z]+|--[a-z][a-z-]*(?:=' + _SUDO_OPTION_WORD + r')?))*'
 )
 
@@ -869,12 +887,14 @@ DANGEROUS_PATTERNS = [
     # invocations that succeed non-interactively read the password from stdin (-S/--stdin) or askpass
     # (-A/--askpass); -s/--shell and -i/--login open a privileged shell. Only sudo's OWN option region
     # is inspected (see _SUDO_OPTION_REGION), so a flag of the command being run (`sudo ls -la`) never
-    # matches. Dangerous are the one-letter short flags and the exact long spellings; a long-flag
-    # prefix does NOT match (`--arg`/`--apply` are application flags). -l/--list is not gated: listing
-    # privilege is not escalation. A flag quoted as its own word (`sudo "-S" id`) still reaches sudo
-    # as `-S` after quote removal, so the leading quote is optional.
+    # matches. Dangerous are the one-letter short flags and the long spellings/prefixes that getopt_long
+    # resolves to stdin/askpass/shell/login (see _SUDO_DANGEROUS_LONG; `--arg`/`--apply` stay
+    # application flags). -l/--list is not gated: listing privilege is not escalation. A flag quoted
+    # as its own word (`sudo "-S" id`) or split by quotes inside the token (`sudo '-'S id`) still
+    # reaches sudo as `-S` after quote removal, so the leading quote is optional and the quote-removed
+    # variant (_shell_quote_removed) is scanned in addition to the original.
     (r'\bsudo\b' + _SUDO_OPTION_REGION +
-     r'\s+["\']?(?:(?-i:-[sSIiA])\b|--(?:stdin|askpass|shell|login)\b)',
+     r'\s+["\']?(?:(?-i:-[sSIiA])\b|' + _SUDO_DANGEROUS_LONG + r'\b)',
      "sudo with privilege flag (stdin/askpass/shell/login)"),
     # Combined short-flag form (-nS, -sa): a bundle containing s/S/i/A, again only inside sudo's option
     # region so the command's own `-la`/`-A` never matches. Case-sensitive in the flag letters so
@@ -1571,6 +1591,35 @@ def _dequoted_escape(char: str, quote: str | None) -> str:
     return char if quote is None or char in '$`"\\' else "\\" + char
 
 
+def _shell_quote_removed(command: str) -> str:
+    """Emulate POSIX quote removal across the whole command: drop the syntactic quotes and the
+    backslash of each escape, while keeping the literal quotes *inside* the other quote kind
+    (`"a 'b'"` -> `a 'b'`) and leaving command substitutions intact. This is what the shell hands
+    the process, so a flag spelled in pieces (`'-'S`, `'-n'S`) becomes the `-S`/`-nS` sudo sees."""
+    out = []
+    for kind, i, j, quote in _scan_shell(command, subst="uq", brace=True, comments=True):
+        if kind == "quote":
+            continue
+        if kind == "esc":
+            out.append(_dequoted_escape(command[i + 1], quote))
+        else:
+            out.append(command[i:j])
+    return "".join(out)
+
+
+def _has_sudo_command_word(command: str) -> bool:
+    """Whether a real command-position word is sudo (or sudo.exe); quoted prose merely mentioning
+    `sudo` in an argument must not trigger the quote-removed variant."""
+    try:
+        for _, _, word in _iter_shell_command_word_spans(command):
+            name = os.path.basename(_deobfuscate_shell_word_for_detection(word)).lower()
+            if name.removesuffix(".exe") == "sudo":
+                return True
+    except RecursionError:
+        return False
+    return False
+
+
 def _deny_command_variants(command: str):
     """Add executable projections without reparsing normalized argument data.
 
@@ -1665,6 +1714,18 @@ def _single_command_detection_variants(
         seen.add(variant)
         return True
 
+    # Quote removal as the shell performs it, but only for commands that actually invoke sudo at a
+    # command position: `sudo '-'S id` / `sudo '-n'S id` reach sudo as `-S` / `-nS`, yet the raw
+    # text splits the flag across quote boundaries and the sudo patterns cannot see it. Restricting
+    # the projection to real sudo commands keeps quoted prose in arguments (`echo 'sudo' '-s'`,
+    # `bash -c "echo 'sudo -s'"`) on its existing verdicts instead of manufacturing a new match.
+    if re.search(r'sudo', command, re.IGNORECASE) and ("'" in command or '"' in command or "\\" in command) \
+            and _has_sudo_command_word(command):
+        dequoted = _shell_quote_removed(command)
+        if dequoted != command:
+            variant = _normalize_command_for_detection(_mask_quoted_newlines(dequoted))
+            if fresh(variant):
+                yield variant
     # Windows-path variant: normalization strips backslashes as shell escapes, so `del C:\Users\me\.ssh\id_rsa`
     # reaches the patterns as `del C:Usersme.sshid_rsa`. When the RAW command has a drive-letter or UNC backslash
     # path, also yield a variant with backslashes flattened to `/` BEFORE normalization. Gated on a real path shape so
