@@ -538,6 +538,22 @@ _SUDO_OPTION_REGION = (
     + r'|' + _SUDO_QUOTED_OPTION
     + r'|-[A-Za-z]+|--[a-z][a-z-]*(?:=' + _SUDO_OPTION_WORD + r')?))*'
 )
+_SUDO_SINGLE_DESCRIPTION = "sudo with privilege flag (stdin/askpass/shell/login)"
+_SUDO_COMBINED_DESCRIPTION = "sudo with combined-flag privilege escalation"
+_SUDO_PRIVILEGE_DESCRIPTIONS = frozenset({_SUDO_SINGLE_DESCRIPTION, _SUDO_COMBINED_DESCRIPTION})
+# sudo's long options and whether they consume the next argv word. Prefixes resolve by getopt_long;
+# unknown or ambiguous names are left as generic options (sudo rejects them before running anything).
+_SUDO_LONG_KINDS = {
+    "askpass": "danger", "auth-type": "value", "background": "plain", "bell": "plain",
+    "chdir": "value", "chroot": "value", "close-from": "value", "command-timeout": "value",
+    "edit": "plain", "group": "value", "help": "plain", "host": "value", "list": "plain",
+    "login": "danger", "login-class": "value", "non-interactive": "plain", "other-user": "value",
+    "preserve-env": "plain", "prompt": "value", "remove-timestamp": "plain",
+    "reset-timestamp": "plain", "role": "value", "set-home": "plain", "shell": "danger",
+    "stdin": "danger", "type": "value", "user": "value", "validate": "plain", "version": "plain",
+}
+_SUDO_SHORT_VALUE = frozenset("aCDghpRrtTuUc")
+_SUDO_SHORT_DANGER = frozenset("sSIiA")
 
 DANGEROUS_PATTERNS = [
     # A drive letter is a root too (`rm X:/f`; `X:\f` arrives as `X:/f` via the Windows-path variant).
@@ -895,12 +911,12 @@ DANGEROUS_PATTERNS = [
     # variant (_shell_quote_removed) is scanned in addition to the original.
     (r'\bsudo\b' + _SUDO_OPTION_REGION +
      r'\s+["\']?(?:(?-i:-[sSIiA])\b|' + _SUDO_DANGEROUS_LONG + r'\b)',
-     "sudo with privilege flag (stdin/askpass/shell/login)"),
+     _SUDO_SINGLE_DESCRIPTION),
     # Combined short-flag form (-nS, -sa): a bundle containing s/S/i/A, again only inside sudo's option
     # region so the command's own `-la`/`-A` never matches. Case-sensitive in the flag letters so
     # `-a` (auth-type) is not mistaken for `-A` (askpass).
     (r'\bsudo\b' + _SUDO_OPTION_REGION + r'\s+["\']?-[A-Za-z]*(?-i:[sSIiA])[A-Za-z]*\b',
-     "sudo with combined-flag privilege escalation"),
+     _SUDO_COMBINED_DESCRIPTION),
     # Package-manager uninstall commands can remove installed software outside
     # the current project (notably `npm uninstall -g`). Treat their destructive
     # subcommands like other state-removing operations while leaving installs
@@ -1620,6 +1636,74 @@ def _has_sudo_command_word(command: str) -> bool:
     return False
 
 
+def _sudo_long_kind(name: str) -> str | None:
+    """Resolve a long option (or getopt_long prefix) to value/danger/plain; None if unknown/ambiguous."""
+    if name in _SUDO_LONG_KINDS:
+        return _SUDO_LONG_KINDS[name]
+    matches = [candidate for candidate in _SUDO_LONG_KINDS if candidate.startswith(name)]
+    return _SUDO_LONG_KINDS[matches[0]] if len(matches) == 1 else None
+
+
+def _sudo_short_flags(token: str) -> tuple[str | None, bool]:
+    """Classify a short option bundle: (privilege label or None, whether the next word is its value)."""
+    body = token[1:]
+    for index, char in enumerate(body):
+        if char in _SUDO_SHORT_VALUE:
+            return None, index == len(body) - 1
+        if char in _SUDO_SHORT_DANGER:
+            return (_SUDO_COMBINED_DESCRIPTION if len(body) > 1 else _SUDO_SINGLE_DESCRIPTION), False
+    return None, False
+
+
+def _sudo_tokens_privilege(tokens: list[str]) -> str | None:
+    """Walk sudo's own argv left to right the way getopt does; a value-taking option owns its
+    operand even when the operand looks like a flag (`sudo -p -S` uses "-S" as the prompt)."""
+    index = 1
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token == "--" or not token.startswith("-") or token == "-":
+            break
+        if token.startswith("--"):
+            name, equals, _ = token[2:].partition("=")
+            if not name:
+                break
+            kind = _sudo_long_kind(name)
+            if kind == "danger":
+                return _SUDO_SINGLE_DESCRIPTION
+            if kind == "value" and not equals and index < len(tokens):
+                index += 1
+            continue
+        label, consumes_next = _sudo_short_flags(token)
+        if label:
+            return label
+        if consumes_next and index < len(tokens):
+            index += 1
+    return None
+
+
+def _sudo_privilege_finding(command: str) -> tuple[bool, str | None]:
+    """Return (parsed, description): parsed=False means tokenization failed and the regex fallback
+    should decide; a parsed command without a dangerous option is (True, None)."""
+    found_sudo = False
+    try:
+        for segment in _iter_top_level_shell_segments(command):
+            for start, _, word in _iter_shell_command_word_spans(segment):
+                name = os.path.basename(_deobfuscate_shell_word_for_detection(word)).lower()
+                if name.removesuffix(".exe") != "sudo":
+                    continue
+                found_sudo = True
+                tokens = _shell_segment_tokens(_shell_command_segment(segment, start), 0)
+                if tokens is None:
+                    return False, None
+                description = _sudo_tokens_privilege(tokens)
+                if description:
+                    return True, description
+    except RecursionError:
+        return False, None
+    return (True, None) if found_sudo else (False, None)
+
+
 def _deny_command_variants(command: str):
     """Add executable projections without reparsing normalized argument data.
 
@@ -1957,7 +2041,19 @@ def _iter_dangerous_descriptions(command: str, only: frozenset[str] | None = Non
     for command_variant in _command_detection_variants(command, capped=capped):
         command_lower = _lower_preserving_flags(command_variant)
         masked_lower: str | None = None
+        sudo_parse: tuple[bool, str | None] | None = None
         for pattern_re, description in patterns:
+            if description in _SUDO_PRIVILEGE_DESCRIPTIONS:
+                if sudo_parse is None:
+                    sudo_parse = (_sudo_privilege_finding(command_variant)
+                                  if re.search(r'\bsudo\b', command_variant, re.IGNORECASE) else (True, None))
+                parsed, parsed_description = sudo_parse
+                if parsed:
+                    if parsed_description == description:
+                        yield description
+                elif pattern_re.search(command_lower):
+                    yield description
+                continue
             if description in _QUOTE_MASKED_DANGEROUS_DESCRIPTIONS or description == _PS_PIPE_ALIAS_DESCRIPTION:
                 if masked_lower is None:
                     masked_lower = _lower_preserving_flags(

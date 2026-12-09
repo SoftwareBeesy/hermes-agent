@@ -42,6 +42,14 @@ from tools.approval import detect_dangerous_command
     "sudo 'ls' -A /etc/sudoers.d",
     # A quoted option with a spaced value is sudo's option, not a privilege flag.
     "sudo '--prompt=x y' true",
+    # A value option owns a flag-looking operand even when the option name is quoted.
+    "sudo -p '-S' id",
+    'sudo -p "-S" id',
+    "sudo '-p' '-S' id",
+    "sudo '-u' '-i' id",
+    "sudo '--prompt' '-i' id",
+    "sudo '-pS' id",
+    "sudo '-np' '-S' id",
 ])
 def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(command):
     is_dangerous, _, _ = detect_dangerous_command(command)
@@ -99,6 +107,9 @@ def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(c
     "sudo --auth-type pam -S id",
     # --login-class consumes its operand, so the later -i is still sudo's own flag.
     "sudo --login-class staff -i id",
+    "sudo '-p' '-S' -i id",
+    "sudo '--prompt' 'x' -i id",
+    "sudo -np x -S id",
 ])
 def test_sudo_privilege_flags_in_option_region_are_blocked(command):
     is_dangerous, _, _ = detect_dangerous_command(command)
