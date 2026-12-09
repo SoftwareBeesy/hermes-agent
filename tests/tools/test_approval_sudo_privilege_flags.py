@@ -30,6 +30,9 @@ from tools.approval import detect_dangerous_command
     "sudo -h'h' runbook-exec run x --alvo lab",
     "sudo --user root ls -la /etc/runbook-exec",
     "sudo --prompt x true",
+    # --login-class is a value-taking option, not a prefix of --login.
+    "sudo --login-class staff id",
+    "sudo --login-class=staff id",
     "sudo -g'docker' docker info --format '{{.ServerVersion}}'",
     # Quoted prose merely mentioning sudo stays data; the quote-removed variant fires only on a
     # command-position sudo, so this benign echo is not promoted to a privilege escalation.
@@ -94,6 +97,8 @@ def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(c
     "sudo --sh id",
     # --auth-type consumes its operand, so the later -S is still sudo's own flag.
     "sudo --auth-type pam -S id",
+    # --login-class consumes its operand, so the later -i is still sudo's own flag.
+    "sudo --login-class staff -i id",
 ])
 def test_sudo_privilege_flags_in_option_region_are_blocked(command):
     is_dangerous, _, _ = detect_dangerous_command(command)

@@ -517,10 +517,10 @@ _SUDO_VALUE_LONG = (
 # getopt_long accepts any unambiguous prefix of a long option (`--st` -> --stdin, `--as` ->
 # --askpass, `--sh` -> --shell). Only prefixes that are unique to these three dangerous options
 # are spelled out; `--log`/`--logi` stay out because they are ambiguous between --login and
-# --login-class, and the real sudo rejects an ambiguous prefix. `--arg`/`--apply`/`--alvo` stay
-# application flags.
+# --login-class, and the real sudo rejects an ambiguous prefix. `--login-class` is its own
+# value-taking option, not a prefix of --login. `--arg`/`--apply`/`--alvo` stay application flags.
 _SUDO_DANGEROUS_LONG_BODY = (
-    r'(?:login|st(?:d(?:i(?:n)?)?)?|sh(?:e(?:l(?:l)?)?)?|as(?:k(?:p(?:a(?:s(?:s)?)?)?)?)?)'
+    r'(?:login(?!-)|st(?:d(?:i(?:n)?)?)?|sh(?:e(?:l(?:l)?)?)?|as(?:k(?:p(?:a(?:s(?:s)?)?)?)?)?)'
 )
 _SUDO_DANGEROUS_LONG = r'--' + _SUDO_DANGEROUS_LONG_BODY
 _SUDO_OPTION_WORD = r'''(?:[^\s'";&|()<>]+|'[^']*'|"[^"]*")+'''
