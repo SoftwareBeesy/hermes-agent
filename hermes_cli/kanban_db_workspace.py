@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import time
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 from typing import TYPE_CHECKING
@@ -668,6 +669,15 @@ def _is_linked_worktree_checkout(path: Path) -> bool:
     )
 
 
+def is_git_checkout_root(path: str) -> bool:
+    """True quando ``path`` é a raiz de um checkout git, não uma subpasta."""
+    repo = Path(path).expanduser()
+    if not repo.is_absolute() or not repo.exists():
+        return False
+    top = _git_toplevel(repo)
+    return top is not None and _path_key(top) == _path_key(repo.resolve(strict=False))
+
+
 def _nearest_existing_path(path: Path) -> Path:
     current = path
     while not current.exists() and current != current.parent:
@@ -686,12 +696,27 @@ def _repo_root_for_worktree_target(path: Path) -> Optional[Path]:
         current = current.parent
 
 
-def _ensure_git_worktree(repo_root: Path, target: Path, branch_name: str) -> None:
-    """Materialize ``target`` as a linked git worktree under ``repo_root``."""
+def _ensure_git_worktree(repo_root: Path, target: Path, branch_name: str) -> bool:
+    """Materialize ``target`` as a linked git worktree under ``repo_root``.
+
+    Devolve ``True`` apenas quando criou o worktree; um checkout já pronto no
+    repo certo e na branch pedida é reusado (``False``), para o chamador saber
+    se pode limpar um worktree que ele mesmo criou.
+    """
     target = target.expanduser()
     repo_common = _git_common_dir(repo_root)
-    if target.exists() and repo_common is not None and _path_key(_git_common_dir(target)) == _path_key(repo_common):
-        return
+    if target.exists() and repo_common is not None:
+        target_top = _git_toplevel(target)
+        # Early-return só quando ``target`` é a RAIZ de um checkout do mesmo
+        # repo, na branch pedida. Uma pasta vazia (ou subpasta) do repo
+        # também resolve o common dir do pai via git, mas não é worktree.
+        if (
+            target_top is not None
+            and _path_key(_git_common_dir(target)) == _path_key(repo_common)
+            and _path_key(target_top) == _path_key(target.resolve(strict=False))
+            and _git_current_branch(target) == branch_name
+        ):
+            return False
     target.parent.mkdir(parents=True, exist_ok=True)
     if _git_branch_exists(repo_root, branch_name):
         args = ["worktree", "add", str(target), branch_name]
@@ -703,6 +728,71 @@ def _ensure_git_worktree(repo_root: Path, target: Path, branch_name: str) -> Non
         raise RuntimeError(
             f"git worktree add failed for {target} on branch {branch_name}: {stderr}"
         )
+    return True
+
+
+@dataclass(frozen=True)
+class MaterializedWorktree:
+    repo_root: Path
+    target: Path
+    branch_name: str
+    created: bool
+    branch_preexisting: bool
+
+
+def prepare_project_worktree(
+    *, project_obj, project_repo, workspace_kind, workspace_path, branch_name, task_id: str, title,
+) -> tuple[Optional[str], Optional[str], Optional[MaterializedWorktree]]:
+    """Resolve e materializa o worktree derivado do projeto antes do INSERT."""
+    if project_obj is None or workspace_kind != "worktree":
+        return workspace_path, branch_name, None
+    derived = bool(project_repo) and not workspace_path
+    if derived:
+        workspace_path = os.path.join(project_repo, ".worktrees", task_id)
+    if not branch_name:
+        branch_name = _project_branch_name(project_obj, task_id, title)
+    if not derived:
+        return workspace_path, branch_name, None
+    branch_name = branch_name or f"wt/{task_id}"
+    repo_root = Path(str(project_repo))
+    target = Path(workspace_path)
+    branch_preexisting = _git_branch_exists(repo_root, branch_name)
+    created = _ensure_git_worktree(repo_root, target, branch_name)
+    return workspace_path, branch_name, MaterializedWorktree(
+        repo_root, target, branch_name, created, branch_preexisting,
+    )
+
+
+def _project_branch_name(project_obj, task_id: str, title) -> Optional[str]:
+    from hermes_cli import projects_db as _pdb
+
+    try:
+        return _pdb.branch_name_for(project_obj, task_id, title=title or "")
+    except Exception:
+        return None
+
+
+def workspace_path_in_use(conn: sqlite3.Connection, path: Path) -> bool:
+    """True quando algum card já persiste exatamente este workspace_path."""
+    row = conn.execute(
+        "SELECT 1 FROM tasks WHERE workspace_path = ? LIMIT 1", (str(path),),
+    ).fetchone()
+    return row is not None
+
+
+def cleanup_materialized_worktree(
+    conn: sqlite3.Connection, materialized: Optional[MaterializedWorktree],
+) -> None:
+    """Remove só o worktree/branch que esta tentativa criou, nunca um reusado."""
+    if (
+        materialized is None
+        or not materialized.created
+        or workspace_path_in_use(conn, materialized.target)
+    ):
+        return
+    _git(materialized.repo_root, "worktree", "remove", "--force", str(materialized.target), timeout=60)
+    if not materialized.branch_preexisting and materialized.branch_name:
+        _git(materialized.repo_root, "branch", "-D", materialized.branch_name, timeout=30)
 
 
 def _anchored_worktree(repo_root: Path, task_id: str, branch_name: str) -> tuple[Path, str]:

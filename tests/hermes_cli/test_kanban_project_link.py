@@ -4,6 +4,7 @@ worktree path + branch instead of the random ``wt/<task-id>`` fallback."""
 from __future__ import annotations
 
 import os
+import subprocess
 
 import pytest
 
@@ -21,14 +22,26 @@ def kanban_conn(tmp_path):
         c.close()
 
 
-def _make_project(name="Web App", repo="/tmp/webapp"):
+def _init_git_repo(repo):
+    repo.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "kanban@example.com"], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Kanban Test"], check=True, capture_output=True, text=True)
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True, text=True)
+
+
+def _make_project(repo, name="Web App"):
     with pdb.connect_closing() as pc:
-        pid = pdb.create_project(pc, name=name, folders=[repo])
+        pid = pdb.create_project(pc, name=name, folders=[str(repo)])
         return pdb.get_project(pc, pid)
 
 
-def test_project_linked_task_gets_deterministic_worktree_and_branch(kanban_conn):
-    proj = _make_project()
+def test_project_linked_task_gets_deterministic_worktree_and_branch(kanban_conn, tmp_path):
+    repo = tmp_path / "webapp"
+    _init_git_repo(repo)
+    proj = _make_project(repo)
     tid = kb.create_task(kanban_conn, title="Add login", project_id=proj.slug)
     task = kb.get_task(kanban_conn, tid)
 
@@ -41,8 +54,10 @@ def test_project_linked_task_gets_deterministic_worktree_and_branch(kanban_conn)
     assert not task.branch_name.startswith("wt/")
 
 
-def test_explicit_branch_overrides_project_default(kanban_conn):
-    proj = _make_project()
+def test_explicit_branch_overrides_project_default(kanban_conn, tmp_path):
+    repo = tmp_path / "webapp"
+    _init_git_repo(repo)
+    proj = _make_project(repo)
     tid = kb.create_task(
         kanban_conn,
         title="x",
@@ -63,5 +78,3 @@ def test_unlinked_task_unchanged(kanban_conn):
     # No branch is persisted — the worker still owns the wt/<id> fallback for
     # genuinely ad-hoc worktree tasks, but unlinked scratch tasks have none.
     assert task.branch_name is None
-
-
