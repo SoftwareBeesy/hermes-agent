@@ -912,10 +912,9 @@ DANGEROUS_PATTERNS = [
     (r'\bsudo\b' + _SUDO_OPTION_REGION +
      r'\s+["\']?(?:(?-i:-[sSIiA])\b|' + _SUDO_DANGEROUS_LONG + r'\b)',
      _SUDO_SINGLE_DESCRIPTION),
-    # Combined short-flag form (-nS, -sa): a bundle containing s/S/i/A, again only inside sudo's option
-    # region so the command's own `-la`/`-A` never matches. Case-sensitive in the flag letters so
-    # `-a` (auth-type) is not mistaken for `-A` (askpass).
-    (r'\bsudo\b' + _SUDO_OPTION_REGION + r'\s+["\']?-[A-Za-z]*(?-i:[sSIiA])[A-Za-z]*\b',
+    # Combined short-flag form (-nS): s/S/i/A inside sudo's option region, so the command's own
+    # `-la`/`-A` never matches; quotes may split it (`'-n'S`). `-a`=auth-type (value, not list), `-A`=askpass.
+    (r'\bsudo\b' + _SUDO_OPTION_REGION + r'\s+["\']?-(?:["\']?[A-Za-z])*["\']?(?-i:[sSIiA])(?:["\']?[A-Za-z])*["\']?(?=\s|$|[;&|)`])',
      _SUDO_COMBINED_DESCRIPTION),
     # Package-manager uninstall commands can remove installed software outside
     # the current project (notably `npm uninstall -g`). Treat their destructive
@@ -985,16 +984,17 @@ for _canonical_key, _legacy_key in [
     _PATTERN_KEY_ALIASES.setdefault(_canonical_key, set()).update({_canonical_key, _legacy_key})
     _PATTERN_KEY_ALIASES.setdefault(_legacy_key, set()).update({_legacy_key, _canonical_key})
 
-# Regex edits change a pattern's regex-derived legacy key; keep each pre-change spelling resolvable so
-# approvals stored under it still match: (?-i:-D) scoping, the optional drive letter (#38964), and
-# `git reset --hard` accepting abbreviated `--h`/`--ha`/`--har`.
+# Regex/description edits change a pattern's key; keep each pre-change spelling resolvable so
+# approvals stored under it still match: (?-i:-D) scoping, the optional drive letter (#38964),
+# `git reset --hard` abbreviation, and the sudo "(.../list)" -> "(.../login)" rename.
 for _canonical_key, _old_key in [
     ("git branch force delete", r"git\s+branch\s+-D"),
     ("delete in root path", r"rm\s+(-[^\s]*\s+)*/"),
     ("git reset --hard (destroys uncommitted changes)", r"git\s+reset\s+--hard"),
+    ("sudo with privilege flag (stdin/askpass/shell/login)", "sudo with privilege flag (stdin/askpass/shell/list)"),
 ]:
     _PATTERN_KEY_ALIASES.setdefault(_canonical_key, set()).add(_old_key)
-    _PATTERN_KEY_ALIASES.setdefault(_old_key, set()).add(_canonical_key)
+    _PATTERN_KEY_ALIASES.setdefault(_old_key, set()).update({_old_key, _canonical_key})
 
 
 def _approval_key_aliases(pattern_key: str) -> set[str]:

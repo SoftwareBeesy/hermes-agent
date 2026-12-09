@@ -50,6 +50,12 @@ from tools.approval import detect_dangerous_command
     "sudo '--prompt' '-i' id",
     "sudo '-pS' id",
     "sudo '-np' '-S' id",
+    # A benign remote sudo command (no privilege flag) stays allowed through the ssh carrier.
+    "ssh host 'sudo -n ls -la /etc/runbook-exec'",
+    # Lowercase -a is auth-type and takes the next word as its value; it is not a privilege flag
+    # (never read it as "list"; -l is list).
+    "sudo -a",
+    "sudo -a pam true",
 ])
 def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(command):
     is_dangerous, _, _ = detect_dangerous_command(command)
@@ -110,6 +116,26 @@ def test_sudo_application_flags_and_command_flags_are_not_privilege_escalation(c
     "sudo '-p' '-S' -i id",
     "sudo '--prompt' 'x' -i id",
     "sudo -np x -S id",
+    # ssh hands its trailing argv to the remote login shell, so a flag its LOCAL shell split with
+    # quotes is still one `-S`/`-nS` word there — all four interleavings.
+    "ssh host 'sudo \"-\"S id'",
+    'ssh host "sudo \'-\'S id"',
+    'ssh host "sudo \'-n\'S id"',
+    "ssh host 'sudo -\"S\" id'",
+    # ssh options that take a value do not change which word is the destination / payload.
+    "ssh -p 22 host 'sudo \"-\"S id'",
+    "ssh -o StrictHostKeyChecking=no host 'sudo \"-\"S id'",
+    "ssh -- host 'sudo \"-\"S id'",
+    # The same payload spelling is caught through other carriers that echo the command text.
+    "su -c 'sudo \"-\"S id'",
+    'docker exec app sh -c "sudo \'-n\'S id"',
+    # -A (askpass) is gated alone and inside a bundle; lowercase -a (auth-type) is not.
+    "sudo -A true",
+    "sudo -nA true",
+    "sudo -An true",
+    "sudo -nAS true",
+    "sudo -a pam -S id",
+    "sudo -a pam --stdin id",
 ])
 def test_sudo_privilege_flags_in_option_region_are_blocked(command):
     is_dangerous, _, _ = detect_dangerous_command(command)
@@ -121,3 +147,21 @@ def test_single_flag_and_combined_flag_keep_their_distinct_labels():
     assert single == "sudo with privilege flag (stdin/askpass/shell/login)"
     _, _, combined = detect_dangerous_command("sudo -nS true")
     assert combined == "sudo with combined-flag privilege escalation"
+
+
+def test_old_sudo_privilege_key_still_approves_the_renamed_key():
+    """The key said `list` before the ungated -l was replaced by the gated -i/--login; session and
+    permanent approvals saved under the old spelling must keep resolving to the current one."""
+    from unittest import mock
+
+    import tools.approval as approval_module
+    from tools.approval import is_approved, load_permanent
+
+    old = "sudo with privilege flag (stdin/askpass/shell/list)"
+    new = "sudo with privilege flag (stdin/askpass/shell/login)"
+    with mock.patch.object(approval_module, "_permanent_approved", set()):
+        load_permanent({old})
+        assert is_approved("legacy-sudo", new) is True
+    with mock.patch.object(approval_module, "_permanent_approved", set()):
+        load_permanent({new})
+        assert is_approved("legacy-sudo", old) is True
