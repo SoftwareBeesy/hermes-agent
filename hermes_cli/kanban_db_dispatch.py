@@ -124,18 +124,20 @@ def _pr_state_for_guard(url: str, assignee: Optional[str]) -> Optional[str]:
     Fail closed: dúvida (rede, cota, login do perfil, URL estranha, resposta incompleta) devolve
     ``None`` e o guard segue segurando o card — exatamente o comportamento anterior a esta mudança.
     A função NUNCA levanta: qualquer exceção de ``pr_state`` (``_GateAuthError``,
-    ``subprocess.CalledProcessError``/``HTTPError``, ``KeyError``, ``ValueError``, timeout) vira ``None``.
+    ``subprocess.CalledProcessError``/``HTTPError``, ``KeyError``, ``ValueError``, timeout)
+    e qualquer falha do import tardio do módulo de aceite (``ImportError``,
+    ``ModuleNotFoundError`` — nome renomeado/removido ou erro no import do módulo) viram ``None``.
     """
     key = (url, assignee)
     now = time.monotonic()
     cached = _PR_STATE_CACHE.get(key)
     if cached is not None and cached[0] > now:
         return cached[1]
-    # Late import: keeps the dispatcher's import light and avoids an import cycle;
-    # ``_assignee_profile_home`` is the same resolver the acceptance gate uses, so
-    # ``gh`` runs as the card owner's profile, never the dispatcher's ambient login.
-    from hermes_cli.kanban_pr_acceptance import _assignee_profile_home, pr_state
     try:
+        # Late import: keeps the dispatcher's import light and avoids an import cycle;
+        # ``_assignee_profile_home`` is the same resolver the acceptance gate uses, so
+        # ``gh`` runs as the card owner's profile, never the dispatcher's ambient login.
+        from hermes_cli.kanban_pr_acceptance import _assignee_profile_home, pr_state
         measured = pr_state(url, profile_home=_assignee_profile_home(assignee))
         state = measured.get("state") if isinstance(measured, dict) else None
         repo = measured.get("repo") if isinstance(measured, dict) else None
