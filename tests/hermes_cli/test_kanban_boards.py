@@ -293,6 +293,10 @@ class TestWorkerSpawnEnv:
             return FakeProc()
 
         monkeypatch.setattr(subprocess, "Popen", fake_popen)
+        # O probe de topologia (tools/process_registry.py) usa INVOCATION_ID para decidir se está
+        # sob systemd. O runner do CI é uma unit systemd, então a variável existe lá; este teste
+        # mede o env do worker, não o modo de escopo. Sem o delenv ele falha só no CI.
+        monkeypatch.delenv("INVOCATION_ID", raising=False)
         kb.create_board("spawntest")
 
         task = kb.Task(
