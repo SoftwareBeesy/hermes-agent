@@ -1,0 +1,3 @@
+# KANPRSTATE1 — o guard active_pr mede o estado do PR (OPEN segura; MERGED/CLOSED libera).
+tests/hermes_cli/test_kanban_respawn_guard_pr_state.py
+tests/hermes_cli/test_kanban_review_lifecycle_complete.py
