@@ -26,6 +26,46 @@ def _prop(type_: str, description: str) -> dict[str, str]:
     return {"type": type_, "description": description}
 
 
+_DESC_PUBLISHED_PR = (
+    "Exact GitHub PR URL of the delivered PR "
+    "(https://github.com/OWNER/REPO/pull/N). REQUIRED when this card's "
+    "completion contract names a PR (OWNER/REPO or an exact PR URL): the "
+    "completion gate rejects the card with classification 'missing' until it "
+    "can match this URL against the contract."
+)
+
+# Declaring these keys is what makes the model emit them: an object schema with
+# no ``properties`` lets guided decoding finish with ``{}``, which is how cards
+# whose completion contract names a PR ended up unreachable by the worker. The
+# object stays open (``additionalProperties``) so free-form facts keep working.
+def _metadata_schema(description: str) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "description": description,
+        "properties": {
+            "published_pr": _prop("string", _DESC_PUBLISHED_PR),
+            "changed_files": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Paths changed by this attempt.",
+            },
+            "tests_run": _prop("integer", "How many tests were executed."),
+            "commit": _prop("string", "Commit or head SHA of the delivered work."),
+            "findings": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Findings worth passing to downstream workers.",
+            },
+            "decisions": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Decisions taken in this attempt and why.",
+            },
+        },
+        "additionalProperties": True,
+    }
+
+
 def _board_schema_prop() -> dict[str, str]:
     """Schema fragment for the optional ``board`` parameter (one place to tweak)."""
     return _prop("string", _DESC_BOARD)
@@ -111,12 +151,15 @@ KANBAN_COMPLETE_SCHEMA = _schema(
                 "Run History on the dashboard and in downstream "
                 "workers' context."
         )),
-        "metadata": _prop("object", (
+        "metadata": _metadata_schema(
                 "Free-form dict of structured facts about this "
                 "attempt — {\"changed_files\": [...], \"tests_run\": 12, "
                 "\"findings\": [...]}. Surfaced to downstream "
-                "workers alongside ``summary``."
-        )),
+                "workers alongside ``summary``. A card whose completion "
+                "contract names a PR must pass "
+                "{\"published_pr\": \"https://github.com/OWNER/REPO/pull/N\"}, "
+                "or the completion is rejected."
+        ),
         "result": _prop("string", (
                 "Short result log line (legacy field, maps to "
                 "task.result). Use ``summary`` instead when "
@@ -239,14 +282,10 @@ KANBAN_REQUEST_REVIEW_SCHEMA = _schema(
                 "Optional reviewer profile. When provided, the task is "
                 "reassigned to that profile before review dispatch."
         )),
-        "metadata": {
-            "type": "object",
-            "description": (
-                "Optional structured handoff facts for the reviewer, such "
-                "as changed_files, tests_run, commit, or decisions."
-            ),
-            "additionalProperties": True,
-        },
+        "metadata": _metadata_schema(
+            "Optional structured handoff facts for the reviewer, such "
+            "as changed_files, tests_run, commit, or decisions."
+        ),
         "artifacts": {
             "type": "array",
             "items": {"type": "string"},
