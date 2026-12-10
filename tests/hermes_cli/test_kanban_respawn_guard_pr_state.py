@@ -9,6 +9,7 @@ GitHub: the ``pr_state`` source is stubbed at the acceptance module.
 from __future__ import annotations
 
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -166,3 +167,18 @@ def test_probe_cap_fails_closed(conn, monkeypatch) -> None:
     calls = _patch_states(monkeypatch, "OPEN")
     assert kbd.check_respawn_guard(conn, task_id) == "active_pr"
     assert len(calls) <= kbd._RESPAWN_GUARD_PR_PROBE_LIMIT
+
+
+@pytest.mark.parametrize("missing", ["pr_state", "_assignee_profile_home"])
+def test_unimportable_acceptance_name_fails_closed(conn, monkeypatch, missing) -> None:
+    """O import tardio está DENTRO do try: nome ausente no módulo de aceite vira ``"active_pr"``."""
+    task_id = _card(conn, f"import-broken-{missing}", urls=(PR1,))
+    monkeypatch.delattr(kpa, missing)
+    assert kbd.check_respawn_guard(conn, task_id) == "active_pr"
+
+
+def test_unimportable_acceptance_module_fails_closed(conn, monkeypatch) -> None:
+    """Erro no import do módulo inteiro (``None`` em ``sys.modules``) também é fail closed."""
+    task_id = _card(conn, "import-broken-module", urls=(PR1,))
+    monkeypatch.setitem(sys.modules, "hermes_cli.kanban_pr_acceptance", None)
+    assert kbd.check_respawn_guard(conn, task_id) == "active_pr"
