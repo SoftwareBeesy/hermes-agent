@@ -12,6 +12,7 @@ import re
 import secrets
 import sqlite3
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, List, Optional
@@ -70,7 +71,10 @@ CREATE TABLE IF NOT EXISTS discovered_repos (
 # stop traversal/path separators, loose enough for kebab-case. Display formatting lives in ``name``.
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9\-_]{0,63}$")
 # Deterministic branch slug: lowercase, separators collapsed, capped.
-_BRANCH_SAFE_RE = re.compile(r"[^a-z0-9._-]+")
+_BRANCH_REF_MAX = 100
+_BRANCH_INVALID_RE = re.compile(r"[^A-Za-z0-9/._-]+")
+_BRANCH_INVALID_LOWER_RE = re.compile(r"[^a-z0-9/._-]+")
+_BRANCH_FORBIDDEN_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\]\\]")
 _INITIALIZED_PATHS: set[str] = set()
 # TEXT columns added to `projects` after v1; re-applied idempotently on every open so a legacy DB
 # upgrades in place.
@@ -477,9 +481,103 @@ def project_for_path(conn: sqlite3.Connection, path: str, *, include_archived: b
     return get_project(conn, max(owners, key=lambda r: len(r["folder"]))["pid"]) if owners else None
 
 
+def _branch_ascii(ref: str) -> str:
+    """NFKD sem acentos: ``customersFilters`` não vira slug vazio com título acentuado."""
+    text = unicodedata.normalize("NFKD", str(ref or ""))
+    return "".join(ch for ch in text if not unicodedata.combining(ch))
+
+
+def _strip_branch_component(part: str) -> str:
+    """Remove bordas que o git recusa (``.``/``-``) e sufixos ``.lock``."""
+    previous = None
+    while part != previous:
+        previous = part
+        part = part.strip(".-").removesuffix(".lock")
+    return part
+
+
+def _fit_branch_ref(parts: list[str]) -> list[str]:
+    """Encolhe só o último componente para caber no limite de 100 chars."""
+    while parts:
+        if len("/".join(parts)) <= _BRANCH_REF_MAX:
+            return parts
+        if len(parts) == 1:
+            parts[-1] = _strip_branch_component(parts[-1][:_BRANCH_REF_MAX])
+            if not parts[-1]:
+                return []
+            continue
+        prefix = "/".join(parts[:-1])
+        budget = _BRANCH_REF_MAX - len(prefix) - 1
+        if budget <= 0:
+            parts = parts[:-1]
+            continue
+        trimmed = _strip_branch_component(parts[-1][:budget])
+        if trimmed:
+            parts[-1] = trimmed
+            return parts
+        parts = parts[:-1]
+    return []
+
+
+def sanitize_branch_name(ref: str, *, lowercase: bool = False) -> str:
+    """Devolve ``ref`` como um nome de branch aceito por ``git check-ref-format --branch``.
+
+    Remove acentos, caracteres proibidos, ``..``, ``@{``, componentes vazios ou
+    iniciados por ``.``, sufixos ``.lock`` e excesso de 100 chars. Nunca levanta;
+    um título só de símbolos pode voltar vazio e o chamador decide o fallback.
+    """
+    text = _branch_ascii(ref)
+    if lowercase:
+        text = text.lower()
+    text = (_BRANCH_INVALID_LOWER_RE if lowercase else _BRANCH_INVALID_RE).sub("-", text)
+    text = re.sub(r"/{2,}", "/", text)
+    text = re.sub(r"\.{2,}", ".", text)
+    parts = [_strip_branch_component(part) for part in text.split("/")]
+    parts = [part for part in parts if part]
+    if not parts:
+        return ""
+    return "/".join(_fit_branch_ref(parts))
+
+
+def branch_ref_error(ref: str) -> Optional[str]:
+    """Motivo pelo qual ``ref`` não é branch válido, ou ``None`` se for válido."""
+    if not ref:
+        return "vazio"
+    if len(ref) > _BRANCH_REF_MAX:
+        return f"mais de {_BRANCH_REF_MAX} caracteres"
+    if ref.startswith("-"):
+        return "começa com '-'"
+    if ref.startswith("/") or ref.endswith("/"):
+        return "barra nas pontas"
+    if "//" in ref:
+        return "barra dupla"
+    if ".." in ref:
+        return "contém '..'"
+    if "@{" in ref:
+        return "contém '@{'"
+    if _BRANCH_FORBIDDEN_RE.search(ref):
+        return "contém caractere proibido"
+    for part in ref.split("/"):
+        if not part:
+            return "componente vazio"
+        if part.startswith("."):
+            return "componente começa com '.'"
+        if part.endswith(".lock"):
+            return "componente termina com '.lock'"
+    if ref.endswith("."):
+        return "termina com '.'"
+    return None
+
+
 def branch_name_for(project: Project, task_id: str, *, title: str = "") -> str:
     """Deterministic ``<project-slug>/<task-id>[-<title-slug>]`` branch name for a project-linked kanban
     task (stable and human-meaningful, replacing the random ``wt/<task-id>`` fallback)."""
     base = f"{project.slug or _slugify(project.name)}/{task_id}"
-    tslug = _BRANCH_SAFE_RE.sub("-", str(title).strip().lower()).strip("-")[:40].strip("-") if title else ""
-    return f"{base}-{tslug}" if tslug else base
+    title_slug = ""
+    if title:
+        title_slug = sanitize_branch_name(
+            _branch_ascii(title).lower().replace("/", "-"), lowercase=True,
+        )[:40]
+        title_slug = _strip_branch_component(title_slug)
+    ref = f"{base}-{title_slug}" if title_slug else base
+    return sanitize_branch_name(ref, lowercase=True)

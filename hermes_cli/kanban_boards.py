@@ -6,11 +6,14 @@ Filesystem-only, so every action works before ``kanban init`` and must ignore th
 from __future__ import annotations
 
 import argparse
+import logging
 from typing import Optional
 
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli.kanban_output import _err, _fmt_counts, _json_out
+
+_log = logging.getLogger(__name__)
 
 
 def _dispatch_boards(args: argparse.Namespace) -> int:
@@ -22,16 +25,27 @@ def _dispatch_boards(args: argparse.Namespace) -> int:
     return handler(args)
 
 
-def _board_task_counts(slug: str) -> dict[str, int]:
-    """``{status: count}`` for a board. Safe to call on an empty DB."""
+def _board_task_counts(slug: str) -> tuple[dict[str, int], Optional[str]]:
+    """``({status: count}, None)`` para um quadro; ``({}, motivo)`` se a leitura falhar.
+
+    Banco ausente é um quadro sem cards (``({}, None)``), não erro. Um banco
+    existente que não abre não pode ser reportado como vazio: esconderia cards
+    vivos atrás de um ``(empty)`` e o quadro arquivado sumiria da lista.
+    """
     try:
         if not kb.kanban_db_path(board=slug).exists():
-            return {}
+            return {}, None
         with kbc.connect_closing(board=slug) as conn:
             rows = conn.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
-        return {r["status"]: int(r["n"]) for r in rows}
-    except Exception:
-        return {}
+        return {r["status"]: int(r["n"]) for r in rows}, None
+    except Exception as exc:  # health: allow BLE001 -- listagem não pode cair; o erro vira "(contagem indisponível)"
+        _log.exception("kanban boards: contagem de %s indisponível", slug)
+        return {}, f"{type(exc).__name__}: {exc}"
+
+
+def _is_live_status(status: str) -> bool:
+    """Card vivo para a lista: fora dos estados terminais ``done``/``archived``."""
+    return status not in ("done", "archived")
 
 
 def _board_slug_arg(args: argparse.Namespace, cmd: str, *, must_exist: bool) -> tuple[Optional[str], int]:
@@ -49,24 +63,42 @@ def _board_slug_arg(args: argparse.Namespace, cmd: str, *, must_exist: bool) -> 
 
 
 def _cmd_boards_list(args: argparse.Namespace) -> int:
-    boards = kb.list_boards(include_archived=bool(getattr(args, "all", False)))
+    show_all = bool(getattr(args, "all", False))
+    boards = kb.list_boards(include_archived=True)
     current = kb.get_current_board()
+    visible = []
     for b in boards:
+        counts, counts_error = _board_task_counts(b["slug"])
         b["is_current"] = (b["slug"] == current)
-        b["counts"] = _board_task_counts(b["slug"])
-        b["total"] = sum(b["counts"].values())
-    if _json_out(args, boards):
+        b["counts"] = counts
+        b["counts_error"] = counts_error
+        b["total"] = sum(counts.values()) if counts_error is None else None
+        b["live"] = (
+            sum(n for status, n in counts.items() if _is_live_status(status))
+            if counts_error is None else None
+        )
+        # Arquivado sem card vivo some por padrão; erro de contagem não prova
+        # que está vazio, então aparece para não esconder fila viva.
+        if b.get("archived") and not show_all and counts_error is None and not b["live"]:
+            continue
+        visible.append(b)
+    if _json_out(args, visible):
         return 0
-    if not boards:
+    if not visible:
         print("(no boards — create one with `hermes kanban boards create <slug>`)")
         return 0
     print(f"{'':2s}  {'SLUG':24s}  {'NAME':28s}  COUNTS")
-    for b in boards:
+    for b in visible:
         marker = "●" if b["is_current"] else " "
         name = (b.get("name") or "") + (" [archived]" if b.get("archived") else "")
-        print(f"{marker:2s}  {b['slug']:24s}  {name:28s}  {_fmt_counts(b['counts'] or {}, '(empty)')}")
+        counts_text = (
+            "(contagem indisponível)"
+            if b["counts_error"] is not None
+            else _fmt_counts(b["counts"] or {}, "(empty)")
+        )
+        print(f"{marker:2s}  {b['slug']:24s}  {name:28s}  {counts_text}")
     print(f"\nCurrent board: {current}")
-    if len(boards) > 1:
+    if len(visible) > 1:
         print("Switch boards with `hermes kanban boards switch <slug>`.")
     return 0
 
@@ -130,12 +162,16 @@ def _cmd_boards_switch(args: argparse.Namespace) -> int:
 def _cmd_boards_show(args: argparse.Namespace) -> int:
     current = kb.get_current_board()
     meta = kb.read_board_metadata(current)
-    counts = _board_task_counts(current)
+    counts, counts_error = _board_task_counts(current)
     print(f"Current board: {current}\n  Display name: {meta.get('name', '')}")
     if meta.get("description"):
         print(f"  Description:  {meta['description']}")
-    print(f"  DB path:      {meta['db_path']}\n"
-          f"  Tasks:        {sum(counts.values())} total" + (f" ({_fmt_counts(counts)})" if counts else ""))
+    if counts_error is not None:
+        tasks_line = f"  Tasks:        contagem indisponível ({counts_error})"
+    else:
+        tasks_line = (f"  Tasks:        {sum(counts.values())} total"
+                      + (f" ({_fmt_counts(counts)})" if counts else ""))
+    print(f"  DB path:      {meta['db_path']}\n{tasks_line}")
     return 0
 
 

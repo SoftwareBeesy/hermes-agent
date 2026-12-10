@@ -217,6 +217,9 @@ _SPECS = [
              help="Initial card status. Use 'blocked' for cards "
                   "that require immediate human ops (R3 gate) "
                   "to skip the brief running-to-blocked transition."),
+        _arg("--allow-archived", action="store_true",
+             help="Cria mesmo quando o quadro está arquivado (o card não entra "
+                  "na fila do dispatcher; um aviso é impresso)."),
         _json_flag(help="Emit JSON output"),
     ], help="Create a new task"),
     _cmd("swarm", [

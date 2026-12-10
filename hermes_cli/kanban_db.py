@@ -30,7 +30,6 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from hermes_cli.kanban_workflow import DEFAULT_STATUSES as VALID_STATUSES
-from toolsets import get_toolset_names
 from utils import unlink_files_older_than
 
 _log = logging.getLogger(__name__)
@@ -131,7 +130,6 @@ def normalize_reasoning_effort(effort: Optional[str]) -> Optional[str]:
     raise ValueError(f"reasoning_effort must be one of {allowed}, got {effort!r}")
 
 
-KNOWN_TOOLSET_NAMES = frozenset(name.casefold() for name in get_toolset_names())
 _IS_WINDOWS = sys.platform == "win32"
 KANBAN_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024  # one cap for dashboard, tools and CLI
 
@@ -1120,46 +1118,6 @@ def _project_from_source_task(
     return project_obj, project_repo
 
 
-def _normalize_task_skills(skills: Optional[Iterable[str]]) -> Optional[list[str]]:
-    """Strip/dedupe a skills list. Commas are refused (a comma-joined string must
-    not land in one argv slot); toolset names are rejected all at once because
-    agents that confuse the two usually pass several."""
-    if skills is None:
-        return None
-    cleaned: list[str] = []
-    seen: set[str] = set()
-    toolset_typos: list[str] = []
-    for s in skills:
-        if not s:
-            continue
-        name = str(s).strip()
-        if not name:
-            continue
-        if "," in name:
-            raise ValueError(
-                f"skill name cannot contain comma: {name!r} "
-                f"(pass a list of separate names instead of a comma-joined string)"
-            )
-        if name.casefold() in KNOWN_TOOLSET_NAMES:
-            toolset_typos.append(name)
-            continue
-        if name in seen:
-            continue
-        seen.add(name)
-        cleaned.append(name)
-    if toolset_typos:
-        quoted = ", ".join(repr(n) for n in toolset_typos)
-        noun = "is a toolset name" if len(toolset_typos) == 1 else "are toolset names"
-        raise ValueError(
-            f"{quoted} {noun}, not skill name(s). "
-            "Put toolsets in the assignee profile's `toolsets:` config "
-            "instead of per-task skills. Skills are named skill bundles "
-            "(e.g. `blogwatcher`, `github-code-review`); toolsets are runtime "
-            "capabilities (e.g. `web`, `browser`, `terminal`)."
-        )
-    return cleaned
-
-
 def create_task(
     conn: sqlite3.Connection, *, title: str, body: Optional[str] = None,
     assignee: Optional[str] = None, created_by: Optional[str] = None,
@@ -1174,6 +1132,7 @@ def create_task(
     project_source_task_id: Optional[str] = None,
     creator_task_id: Optional[str] = None,
     completion_contract: Optional[str] = None,
+    allow_archived: bool = False,
 ) -> str:
     """Create a task (optionally under ``parents``); returns its id.
 
@@ -1189,8 +1148,13 @@ def create_task(
     in the active profile's projects.db — see ``_resolve_project_link``.
     ``workspace_kind=None`` (omitted) inherits a project-scoped board's project;
     an explicit ``"scratch"`` or ``project_id=""`` is a request for no project.
+    ``allow_archived``: cria mesmo em quadro arquivado (o CLI avisa; a fila não
+    despacha esses cards). Sem ele, tombstone arquivado é recusado.
     """
-    from hermes_cli.kanban_db_graph import initial_task_state, inherit_creator_origin
+    from hermes_cli.kanban_db_graph import (
+        initial_task_state, inherit_creator_origin, normalize_task_skills,
+        reuse_duplicate_worktree_task,
+    )
     from hermes_cli.kanban_pr_acceptance import validate_contract
 
     completion_contract = validate_contract(completion_contract)
@@ -1201,15 +1165,14 @@ def create_task(
         raise ValueError("title is required")
     if initial_status not in VALID_INITIAL_STATUSES:
         raise ValueError(f"initial_status must be one of {sorted(VALID_INITIAL_STATUSES)}")
+    board_meta = _board_meta_for(board)
+    _refuse_archived_board(board_meta, board, allow_archived=allow_archived)
     # A project-scoped board anchors every new task to its project's repo
     # (deterministic worktree + branch) without each surface repeating it.
     # An explicit ``scratch`` (or ``project_id=""``) is a request for no project:
     # it must not be upgraded to a worktree in the board's repo (#106342).
     if project_id is None and workspace_kind != "scratch":
-        try:
-            project_id = (_board_meta_for(board).get("project_id") or "").strip() or None
-        except Exception:
-            pass
+        project_id = (board_meta.get("project_id") or "").strip() or None
     if workspace_kind is None:
         workspace_kind = "scratch"
     if workspace_kind not in VALID_WORKSPACE_KINDS:
@@ -1226,7 +1189,7 @@ def create_task(
         conn, project_id, project_source_task_id, workspace_kind, workspace_path
     )
     parents = tuple(p for p in parents if p)
-    skills_list = _normalize_task_skills(skills)
+    skills_list = normalize_task_skills(skills)
 
     # Idempotency check BEFORE the write txn (no lock held); a concurrent-create
     # race may insert twice, the next lookup stabilises on the newest.
@@ -1241,10 +1204,19 @@ def create_task(
 
     now = int(time.time())
 
+    # B3: um título equivalente no mesmo projeto/worktree, ainda vivo e dentro da
+    # janela, é o mesmo pedido reenviado — reusa em vez de materializar outro ref.
+    reused = reuse_duplicate_worktree_task(
+        conn, idempotency_key=idempotency_key, title=title,
+        project_id=project_id, workspace_kind=workspace_kind, now=now,
+    )
+    if reused:
+        return reused
+
     # Only persistent kinds inherit the board ``default_workdir``: a scratch
     # task inheriting it would point cleanup at the user's source tree.
     if workspace_path is None and project_repo is None and workspace_kind in {"dir", "worktree"}:
-        board_default = _board_meta_for(board).get("default_workdir")
+        board_default = board_meta.get("default_workdir")
         if board_default:
             workspace_path = str(board_default)
 
@@ -1339,8 +1311,32 @@ def create_task(
     raise RuntimeError("unreachable")
 
 
+def _refuse_archived_board(board_meta: dict, board: Optional[str], *, allow_archived: bool) -> None:
+    """Recusa card novo em tombstone arquivado, salvo escape explícito."""
+    if not board_meta.get("archived") or allow_archived:
+        return
+    slug = board_meta.get("slug") or board
+    raise ValueError(
+        f"O quadro {slug!r} está arquivado e não aceita novos cards: eles não entram "
+        "na fila do dispatcher e ficam invisíveis. Use "
+        f"`hermes kanban boards create <slug>` para um quadro novo, crie em um "
+        "quadro de projeto ativo, ou repita com --allow-archived."
+    )
+
+
 def _board_meta_for(board: Optional[str]) -> dict:
-    return read_board_metadata(board if board else get_current_board())
+    """Metadata do quadro que o chamador realmente expressou.
+
+    O contexto ``--board`` conta como intenção explícita: ``get_current_board()``
+    recusa arquivados e devolveria ``default``, escondendo o tombstone bem no
+    caminho que precisa detectá-lo."""
+    slug = _explicit_board_slug(board)
+    return read_board_metadata(slug if slug else get_current_board())
+
+
+def board_is_archived(board: Optional[str] = None) -> bool:
+    """``True`` quando o quadro expresso (arg/contexto) é um tombstone arquivado."""
+    return bool(_board_meta_for(board).get("archived"))
 
 
 def _link(conn: sqlite3.Connection, parent_id: str, child_id: str) -> None:

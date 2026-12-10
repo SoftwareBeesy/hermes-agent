@@ -703,6 +703,13 @@ def _ensure_git_worktree(repo_root: Path, target: Path, branch_name: str) -> boo
     repo certo e na branch pedida é reusado (``False``), para o chamador saber
     se pode limpar um worktree que ele mesmo criou.
     """
+    from hermes_cli import projects_db as _pdb
+
+    reason = _pdb.branch_ref_error(branch_name)
+    if reason is not None:
+        raise RuntimeError(
+            f"branch_name inválido para worktree: {branch_name!r} ({reason})"
+        )
     target = target.expanduser()
     repo_common = _git_common_dir(repo_root)
     if target.exists() and repo_common is not None:
@@ -740,6 +747,21 @@ class MaterializedWorktree:
     branch_preexisting: bool
 
 
+def _sanitize_worktree_branch(branch_name: str) -> str:
+    """Normaliza ref herdada/explícita antes de qualquer chamada git."""
+    from hermes_cli import projects_db as _pdb
+
+    sanitized = _pdb.sanitize_branch_name(branch_name)
+    reason = _pdb.branch_ref_error(sanitized)
+    if reason is not None:
+        raise RuntimeError(
+            f"branch_name inválido para worktree: {branch_name!r} ({reason})"
+        )
+    if sanitized != branch_name:
+        _kb._log.warning("branch ref inválida normalizada: %r -> %r", branch_name, sanitized)
+    return sanitized
+
+
 def prepare_project_worktree(
     *, project_obj, project_repo, workspace_kind, workspace_path, branch_name, task_id: str, title,
 ) -> tuple[Optional[str], Optional[str], Optional[MaterializedWorktree]]:
@@ -751,6 +773,8 @@ def prepare_project_worktree(
         workspace_path = os.path.join(project_repo, ".worktrees", task_id)
     if not branch_name:
         branch_name = _project_branch_name(project_obj, task_id, title)
+    if branch_name:
+        branch_name = _sanitize_worktree_branch(branch_name)
     if not derived:
         return workspace_path, branch_name, None
     branch_name = branch_name or f"wt/{task_id}"
