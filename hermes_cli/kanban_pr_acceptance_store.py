@@ -49,9 +49,16 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
     ``record_acceptance`` reads, so the failure is recorded as ``missing`` and never
     as a GitHub-infrastructure error.
 
+    The ``published_pr`` is-not-a-PR guard serves the direct caller: the public path
+    (``prepare_acceptance``) already filters a non-PR match, so only a direct call
+    reaches it. It is proven by
+    ``test_rebind_guard_refuses_non_pr_published_pr_before_any_read``.
+
     A failed acceptance read (``gh`` refused or unavailable) becomes a classified
     receipt — auth vs infra — instead of escaping ``prepare_acceptance``; the card is
-    still left untouched because the only write is the rebind below.
+    still left untouched because the only write is the rebind below. The ``try``
+    covers only those ``gh`` reads; a local SQLite failure in the rebind is not a
+    receipt — ``write_txn`` rolls the rebind back and the error propagates.
     """
     contract_match = _PR.fullmatch(contract)
     try:
@@ -84,36 +91,39 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
                 f"{candidate.get('classification')!r}); the gate rebinds only to a successor it "
                 "measures green.",
             )
-        prior = conn.execute(
-            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
-            (task_id,),
-        ).fetchone()[0]
-        if prior >= 1:
-            return snapshot, _refusal(
-                published_pr,
-                "This card already has a contract_rebound event; at most one sanctioned rebind per card.",
-            )
-        from hermes_cli.kanban_db import _append_event
-
-        run_id, status, _ = snapshot
-        with write_txn(conn):
-            if _snapshot(conn, task_id) != snapshot:
-                return False
-            conn.execute("UPDATE tasks SET completion_contract=? WHERE id=?", (published_pr, task_id))
-            _append_event(conn, task_id, "contract_rebound", {
-                "from": contract,
-                "to": published_pr,
-                "reason": "The contract PR was closed without merge; metadata.published_pr is the "
-                          "same-repository PR the gate measured green.",
-                "evidence_pr_url": published_pr,
-                "source": "prepare_acceptance",
-            }, run_id=run_id)
-        return (run_id, status, published_pr), candidate
     except _GateAuthError as exc:
         return snapshot, fault_receipt(_record_receipt(published_pr), exc, assignee)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError):
         # Nunca persiste o stderr do gh (credenciais/host); o recibo infra é acionável.
         return snapshot, fault_receipt(_record_receipt(published_pr), None, assignee)
+    # Daqui para baixo o único subsistema é o SQLite local: falha de escrita não é
+    # recibo do GitHub. O write_txn desfaz o rebind e o erro propaga, então o card
+    # fica com o contrato intacto e sem evento — nunca um `infra` que culpa o `gh`.
+    prior = conn.execute(
+        "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+        (task_id,),
+    ).fetchone()[0]
+    if prior >= 1:
+        return snapshot, _refusal(
+            published_pr,
+            "This card already has a contract_rebound event; at most one sanctioned rebind per card.",
+        )
+    from hermes_cli.kanban_db import _append_event
+
+    run_id, status, _ = snapshot
+    with write_txn(conn):
+        if _snapshot(conn, task_id) != snapshot:
+            return False
+        conn.execute("UPDATE tasks SET completion_contract=? WHERE id=?", (published_pr, task_id))
+        _append_event(conn, task_id, "contract_rebound", {
+            "from": contract,
+            "to": published_pr,
+            "reason": "The contract PR was closed without merge; metadata.published_pr is the "
+                      "same-repository PR the gate measured green.",
+            "evidence_pr_url": published_pr,
+            "source": "prepare_acceptance",
+        }, run_id=run_id)
+    return (run_id, status, published_pr), candidate
 
 
 def prepare_acceptance(conn, task_id, expected_run_id, metadata):
