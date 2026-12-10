@@ -1,0 +1,3 @@
+# KANIDENT1 — o recibo de aceitação carimba qual login `gh` respondeu (identidade por perfil).
+tests/hermes_cli/test_kanban_pr_acceptance_identity.py
+tests/hermes_cli/test_kanban_pr_acceptance.py
