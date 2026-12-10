@@ -93,7 +93,8 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
             )
     except _GateAuthError as exc:
         return snapshot, fault_receipt(_record_receipt(published_pr), exc, assignee)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError):
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError,
+            RuntimeError, ImportError):
         # Nunca persiste o stderr do gh (credenciais/host); o recibo infra é acionável.
         return snapshot, fault_receipt(_record_receipt(published_pr), None, assignee)
     # Daqui para baixo o único subsistema é o SQLite local: falha de escrita não é
