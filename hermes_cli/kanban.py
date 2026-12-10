@@ -360,6 +360,8 @@ def _cmd_create(args: argparse.Namespace) -> int:
     if max_retries is not None and max_retries < 1:
         return _err(f"kanban: --max-retries must be >= 1 (got {max_retries}); "
                     "use 1 to trip on the first failure.", 2)
+    if getattr(args, "allow_archived", False) and kb.board_is_archived():
+        print("aviso: criando card em quadro arquivado; ele não será despachado.", file=sys.stderr)
     with kbc.connect_closing() as conn:
         try:
             task_id = kb.create_task(
@@ -376,6 +378,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
                 goal_max_turns=getattr(args, "goal_max_turns", None),
                 completion_contract=getattr(args, "completion_contract", None),
                 initial_status=getattr(args, "initial_status", "running"),
+                allow_archived=bool(getattr(args, "allow_archived", False)),
                 creator_task_id=(os.environ.get("HERMES_KANBAN_TASK")
                                  if is_dispatcher_owned_worker_context() else None),
             )

@@ -1,9 +1,17 @@
 """Task graph initialization and atomic decomposition persistence."""
 from __future__ import annotations
 
+import os
+import re
 import sqlite3
 import time
-from typing import Any, Optional
+import unicodedata
+from typing import Any, Iterable, Optional
+
+from toolsets import get_toolset_names
+
+_KNOWN_TOOLSET_NAMES = frozenset(name.casefold() for name in get_toolset_names())
+
 
 def inherit_creator_origin(
     conn: sqlite3.Connection, task_id: str, creator_task_id: Optional[str], *,
@@ -49,6 +57,123 @@ def initial_task_state(
     if any(row["status"] != "done" for row in rows.values()):
         return "todo", tenant
     return "ready", tenant
+
+
+def normalize_task_skills(skills: Optional[Iterable[str]]) -> Optional[list[str]]:
+    """Strip/dedupe a skills list. Commas are refused (a comma-joined string must
+    not land in one argv slot); toolset names are rejected all at once because
+    agents that confuse the two usually pass several."""
+    if skills is None:
+        return None
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    toolset_typos: list[str] = []
+    for s in skills:
+        if not s:
+            continue
+        name = str(s).strip()
+        if not name:
+            continue
+        if "," in name:
+            raise ValueError(
+                f"skill name cannot contain comma: {name!r} "
+                f"(pass a list of separate names instead of a comma-joined string)"
+            )
+        if name.casefold() in _KNOWN_TOOLSET_NAMES:
+            toolset_typos.append(name)
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        cleaned.append(name)
+    if toolset_typos:
+        quoted = ", ".join(repr(n) for n in toolset_typos)
+        noun = "is a toolset name" if len(toolset_typos) == 1 else "are toolset names"
+        raise ValueError(
+            f"{quoted} {noun}, not skill name(s). "
+            "Put toolsets in the assignee profile's `toolsets:` config "
+            "instead of per-task skills. Skills are named skill bundles "
+            "(e.g. `blogwatcher`, `github-code-review`); toolsets are runtime "
+            "capabilities (e.g. `web`, `browser`, `terminal`)."
+        )
+    return cleaned
+
+
+def _dedupe_title_key(title: str) -> str:
+    """Título comparável: minúsculo, sem acentos e só ``[a-z0-9]``."""
+    text = unicodedata.normalize("NFKD", str(title or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _dedupe_hours() -> float:
+    """Janela em horas; ``0`` desliga."""
+    if os.environ.get("HERMES_KANBAN_DEDUPE", "").strip() == "0":  # health: allow HX002 -- override operacional/teste; config_defaults.py está fora do escopo da tarefa
+        return 0.0
+    raw = os.environ.get("HERMES_KANBAN_DEDUPE_HOURS", "").strip()  # health: allow HX002 -- override operacional/teste; config_defaults.py está fora do escopo da tarefa
+    try:
+        return float(raw) if raw else 12.0
+    except ValueError:
+        return 12.0
+
+
+def _find_dedupe_candidate(
+    conn: sqlite3.Connection, *, project_id: str, title: str, now: int,
+) -> Optional[str]:
+    hours = _dedupe_hours()
+    needle = _dedupe_title_key(title)
+    if hours <= 0 or not needle:
+        return None
+    cutoff = now - int(hours * 3600)
+    rows = conn.execute(
+        "SELECT id, title FROM tasks "
+        "WHERE project_id = ? AND status NOT IN ('done', 'archived') AND created_at >= ? "
+        "ORDER BY created_at DESC", (project_id, cutoff),
+    ).fetchall()
+    for row in rows:
+        if _dedupe_title_key(row["title"]) == needle:
+            return str(row["id"])
+    return None
+
+
+def _reuse_deduped_task(conn: sqlite3.Connection, task_id: str, title: str) -> str:
+    """Devolve o card existente; se bloqueado por falha de workspace, rearma."""
+    from hermes_cli import kanban_db as _kb
+
+    row = conn.execute(
+        "SELECT status, last_failure_error FROM tasks WHERE id = ?", (task_id,),
+    ).fetchone()
+    status = str(_kb._row_get(row, "status") or "")
+    last_error = str(_kb._row_get(row, "last_failure_error") or "")
+    with _kb.write_txn(conn):
+        if status == "blocked" and last_error.startswith("workspace:"):
+            _kb._append_event(conn, task_id, "blocked", {
+                "reason": "dedupe_rearm", "status": "blocked", "error": last_error,
+            })
+            new_status = _kb._landing_status_after_parents(conn, task_id)
+            conn.execute(
+                "UPDATE tasks SET status = ?, current_run_id = NULL, "
+                "consecutive_failures = 0, last_failure_error = NULL "
+                "WHERE id = ? AND status = 'blocked'", (new_status, task_id),
+            )
+            _kb._append_event(conn, task_id, "unblocked", {
+                "status": new_status, "resume_status": "dedupe",
+            })
+        _kb._append_event(conn, task_id, "dedupe", {
+            "reused_task_id": task_id, "title": title,
+        })
+    return task_id
+
+
+def reuse_duplicate_worktree_task(
+    conn: sqlite3.Connection, *, idempotency_key: Optional[str], title: str,
+    project_id: Optional[str], workspace_kind: str, now: int,
+) -> Optional[str]:
+    """B3: título equivalente no mesmo projeto/worktree dentro da janela reusa o card."""
+    if idempotency_key or not project_id or workspace_kind != "worktree":
+        return None
+    reused = _find_dedupe_candidate(conn, project_id=project_id, title=title, now=now)
+    return _reuse_deduped_task(conn, reused, title) if reused else None
 
 
 def _validate_children_graph(children: list) -> None:
