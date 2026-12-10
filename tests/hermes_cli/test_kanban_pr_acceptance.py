@@ -1,8 +1,10 @@
 """Two lifecycle invariants, using real SQLite and a local GitHub HTTP contract."""
 import json
 import os
+import re
 import sys
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -18,18 +20,49 @@ def github(tmp_path, monkeypatch):
              "required": [{"context": "required", "app": {"databaseId": 1}}],
              "merge_commit": "c" * 40}
 
+    def graphql_state(entry):
+        raw = str(entry.get("state", "open")).lower()
+        if entry.get("merged") or raw == "merged":
+            return "MERGED"
+        return "OPEN" if raw == "open" else "CLOSED"
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             state["requests"].append(self.path)
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query).get("query", [""])[0]
+            prs = state.get("prs") or {}
             sha = state["head"]
-            if self.path == "/graphql":
-                value = {"data": {"repository": {"pullRequest": {
-                    "headRefOid": sha, "baseRefName": "main", "state": state["state"],
-                    "baseRef": {"branchProtectionRule": {"requiredStatusChecks": state["required"]}}}}}}
-            elif "/rules/branches/" in self.path:
+            if path == "/graphql":
+                number_match = re.search(r"pullRequest\(number:(\d+)\)", query)
+                entry = prs.get(int(number_match[1])) if prs and number_match else None
+                if entry is not None:
+                    value = {"data": {"repository": {"pullRequest": {
+                        "headRefOid": entry["head"], "baseRefName": "main",
+                        "state": graphql_state(entry),
+                        "baseRef": {"branchProtectionRule": {
+                            "requiredStatusChecks": state["required"]}}}}}}
+                else:
+                    value = {"data": {"repository": {"pullRequest": {
+                        "headRefOid": sha, "baseRefName": "main", "state": state["state"],
+                        "baseRef": {"branchProtectionRule": {"requiredStatusChecks": state["required"]}}}}}}
+            elif "/rules/branches/" in path:
                 value = [[]]
-            elif "/check-runs" in self.path:
-                if "pages" in state:
+            elif "/check-runs" in path:
+                head_match = re.search(r"/commits/([0-9a-f]{40})/check-runs", path)
+                run_sha = head_match[1] if head_match else sha
+                entry = next((e for e in prs.values() if e.get("head") == run_sha), None)
+                if entry is not None:
+                    conclusion = entry.get("conclusion", "success")
+                    run = {"id": 42, "name": "required", "head_sha": run_sha,
+                           "app": {"id": 1},
+                           "status": "in_progress" if conclusion == "pending" else "completed",
+                           "conclusion": conclusion,
+                           "html_url": "https://github.com/acme/repo/actions/runs/42"}
+                    runs = [run]
+                    value = [{"total_count": len(runs), "check_runs": runs}]
+                elif "pages" in state:
                     value = [dict(page) for page in state["pages"]]
                 else:
                     if "runs" in state:
@@ -48,13 +81,22 @@ def github(tmp_path, monkeypatch):
                     state["race"]()
                 if state.get("head_change"):
                     state["head"] = "b" * 40
-            elif "/statuses" in self.path:
+            elif "/statuses" in path:
                 value = [[]]
-            elif "/pulls/" in self.path:
-                merged = state["state"] == "MERGED"
-                value = {"head": {"sha": sha}, "base": {"ref": "main"},
-                         "state": "closed" if merged else "open", "merged": merged,
-                         "merge_commit_sha": state.get("merge_commit") if merged else None}
+            elif "/pulls/" in path:
+                number_match = re.search(r"/pulls/(\d+)", path)
+                entry = prs.get(int(number_match[1])) if prs and number_match else None
+                if entry is not None:
+                    merged = bool(entry.get("merged")) or str(entry.get("state", "")).lower() == "merged"
+                    closed = merged or str(entry.get("state", "")).lower() == "closed"
+                    value = {"head": {"sha": entry["head"]}, "base": {"ref": "main"},
+                             "state": "closed" if closed else "open", "merged": merged,
+                             "merge_commit_sha": state.get("merge_commit") if merged else None}
+                else:
+                    merged = state["state"] == "MERGED"
+                    value = {"head": {"sha": sha}, "base": {"ref": "main"},
+                             "state": "closed" if merged else "open", "merged": merged,
+                             "merge_commit_sha": state.get("merge_commit") if merged else None}
             else:
                 self.send_error(404)
                 return
@@ -71,9 +113,14 @@ def github(tmp_path, monkeypatch):
     shim = tmp_path / "bin"
     shim.mkdir()
     gh = shim / "gh"
-    gh.write_text(f"#!{sys.executable}\nimport sys,urllib.request\n"
-                  f"u='http://127.0.0.1:{server.server_port}/'+sys.argv[2]\n"
-                  "print(urllib.request.urlopen(u).read().decode())\n")
+    gh.write_text(f"#!{sys.executable}\n"
+                  "import sys,urllib.parse,urllib.request\n"
+                  "endpoint=sys.argv[2]\n"
+                  f"url='http://127.0.0.1:{server.server_port}/'+endpoint\n"
+                  "query=[a[6:] for a in sys.argv if a.startswith('query=')]\n"
+                  "if query:\n"
+                  "    url += '?' + urllib.parse.urlencode({'query': query[0]})\n"
+                  "print(urllib.request.urlopen(url).read().decode())\n")
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", str(shim) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
@@ -646,3 +693,130 @@ def test_incomplete_check_run_pagination_is_infra(github):
         receipt = _last_receipt(conn, tid)
     assert receipt["classification"] == "infra"
     assert receipt["ok"] is False
+
+
+# --- KANDEADPR1 P-04: a contract stuck on a closed-without-merge PR is rebound once ---
+
+CLOSED_PR_URL = "https://github.com/acme/repo/pull/861"
+GREEN_PR_URL = "https://github.com/acme/repo/pull/850"
+
+
+def _multi_pr_state(green_conclusion="success"):
+    return {
+        861: {"state": "closed", "merged": False, "head": "f" * 40, "conclusion": "success"},
+        850: {"state": "merged", "merged": True, "head": "a" * 40, "conclusion": green_conclusion},
+    }
+
+
+def _rebound_events(conn, tid):
+    return [json.loads(r[0]) for r in conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+        (tid,))]
+
+
+@pytest.mark.platforms("linux")
+def test_closed_contract_rebinds_once_to_green_successor(github):
+    from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance
+
+    github["prs"] = _multi_pr_state()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="dead contract", completion_contract=CLOSED_PR_URL)
+        acceptance = prepare_acceptance(conn, tid, None, {"published_pr": GREEN_PR_URL})
+        assert acceptance is not False
+        assert acceptance[1]["ok"] is True
+        assert kb.get_task(conn, tid).completion_contract == GREEN_PR_URL
+        events = _rebound_events(conn, tid)
+        assert len(events) == 1
+        assert events[0]["from"] == CLOSED_PR_URL and events[0]["to"] == GREEN_PR_URL
+        assert events[0]["reason"]
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": GREEN_PR_URL})
+        task = kb.get_task(conn, tid)
+        assert task.status == "done"
+        assert task.completion_contract == GREEN_PR_URL
+        assert len(_rebound_events(conn, tid)) == 1
+
+
+@pytest.mark.platforms("linux")
+def test_closed_contract_rebind_refuses_a_successor_that_is_not_green(github):
+    with connect() as conn:
+        for conclusion in ("pending", "failure"):
+            github["prs"] = _multi_pr_state(green_conclusion=conclusion)
+            tid = kb.create_task(conn, title=f"dead {conclusion}",
+                                 completion_contract=CLOSED_PR_URL)
+            assert not kb.complete_task(conn, tid, result="done",
+                                        metadata={"published_pr": GREEN_PR_URL})
+            task = kb.get_task(conn, tid)
+            assert task.status != "done"
+            assert task.completion_contract == CLOSED_PR_URL
+            assert conclusion in (task.last_failure_error or "")
+            assert _rebound_events(conn, tid) == []
+
+
+@pytest.mark.platforms("linux")
+def test_closed_contract_rebind_refuses_a_different_repository(github):
+    from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance
+
+    other_pr = "https://github.com/other/repo/pull/9"
+    github["prs"] = {861: {"state": "closed", "merged": False, "head": "f" * 40,
+                           "conclusion": "success"}}
+    with connect() as conn:
+        tid = kb.create_task(conn, title="cross repo", completion_contract=CLOSED_PR_URL)
+        acceptance = prepare_acceptance(conn, tid, None, {"published_pr": other_pr})
+        assert acceptance is not False
+        assert acceptance[1]["ok"] is False
+        assert "different repository" in acceptance[1]["detail"]
+        assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
+        assert _rebound_events(conn, tid) == []
+    assert not any("other/repo" in path for path in github["requests"])
+
+
+@pytest.mark.platforms("linux")
+def test_closed_contract_rebind_happens_only_once(github):
+    from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance
+
+    github["prs"] = _multi_pr_state()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="already rebound", completion_contract=CLOSED_PR_URL)
+        conn.execute(
+            "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'contract_rebound', ?, ?)",
+            (tid, json.dumps({"from": "OWNER/REPO", "to": CLOSED_PR_URL, "reason": "earlier"}), 1700000000))
+        acceptance = prepare_acceptance(conn, tid, None, {"published_pr": GREEN_PR_URL})
+        assert acceptance is not False
+        assert acceptance[1]["ok"] is False
+        assert "contract_rebound" in acceptance[1]["detail"]
+        assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
+        assert len(_rebound_events(conn, tid)) == 1
+
+
+@pytest.mark.platforms("linux")
+def test_executable_contract_is_not_freely_repointed(github):
+    from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance
+
+    with connect() as conn:
+        for contract_state in ("open", "merged"):
+            github["prs"] = _multi_pr_state()
+            github["prs"][861] = {"state": contract_state,
+                                  "merged": contract_state == "merged",
+                                  "head": "f" * 40, "conclusion": "success"}
+            tid = kb.create_task(conn, title=f"{contract_state} contract",
+                                 completion_contract=CLOSED_PR_URL)
+            acceptance = prepare_acceptance(conn, tid, None, {"published_pr": GREEN_PR_URL})
+            assert acceptance is not False
+            assert acceptance[1]["ok"] is False
+            assert "not closed without merge" in acceptance[1]["detail"]
+            assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
+            assert _rebound_events(conn, tid) == []
+
+
+@pytest.mark.platforms("linux")
+def test_closed_pr_receipt_names_the_dead_contract_not_infra(github):
+    from hermes_cli.kanban_pr_acceptance import collect_acceptance
+
+    github["prs"] = _multi_pr_state()
+    receipt = collect_acceptance(CLOSED_PR_URL, CLOSED_PR_URL, assignee=None)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "closed"
+    assert receipt["classification"] != "infra"
+    assert "closed without merge" in receipt["detail"]
+    assert "published_pr" in receipt["detail"]
+    assert "rebind" in receipt["recovery"]
