@@ -820,3 +820,68 @@ def test_closed_pr_receipt_names_the_dead_contract_not_infra(github):
     assert "closed without merge" in receipt["detail"]
     assert "published_pr" in receipt["detail"]
     assert "rebind" in receipt["recovery"]
+
+
+# --- KANREBINDFAULT1: uma leitura de rebind que falha vira recibo classificado, nunca exceção ---
+
+def _faulted_gh(monkeypatch, fault):
+    """Injeta uma falha de leitura em ``gh`` só para o PR do contrato (861); o sucessor
+    (850) continua medido pelo shim real do fixture."""
+    import hermes_cli.kanban_pr_acceptance as acc
+
+    real = acc.subprocess.run
+
+    def fake(cmd, **kwargs):
+        endpoint = cmd[2]
+        if endpoint.startswith("repos/acme/repo/pulls/861"):
+            if fault == "auth":
+                raise acc.subprocess.CalledProcessError(1, cmd, output="",
+                                                        stderr="gh: HTTP 403: Forbidden")
+            if fault == "api":
+                raise acc.subprocess.CalledProcessError(1, cmd, output="",
+                                                        stderr="gh: HTTP 502: Bad Gateway")
+            if fault == "empty":
+                return acc.subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(acc.subprocess, "run", fake)
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("fault,classification", [
+    ("auth", "auth"),
+    ("api", "infra"),
+    ("empty", "infra"),
+])
+def test_rebind_fault_records_a_classified_receipt_without_raising(github, monkeypatch,
+                                                                   fault, classification):
+    github["prs"] = _multi_pr_state()
+    _faulted_gh(monkeypatch, fault)
+    with connect() as conn:
+        tid = kb.create_task(conn, title=f"rebind {fault}", completion_contract=CLOSED_PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": GREEN_PR_URL})
+        task = kb.get_task(conn, tid)
+        receipt = _last_receipt(conn, tid)
+        assert task.status != "done"
+        assert task.completion_contract == CLOSED_PR_URL
+        assert (task.last_failure_error or "").startswith(f"PR acceptance {classification}:")
+        assert _rebound_events(conn, tid) == []
+    assert receipt["classification"] == classification
+    assert receipt["ok"] is False
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_with_non_pr_published_pr_is_missing_not_typeerror(github):
+    github["prs"] = _multi_pr_state()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="rebind non-pr", completion_contract=CLOSED_PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": "acme/repo"})
+        task = kb.get_task(conn, tid)
+        receipt = _last_receipt(conn, tid)
+        assert task.status != "done"
+        assert task.completion_contract == CLOSED_PR_URL
+        assert _rebound_events(conn, tid) == []
+    assert receipt["classification"] == "missing"
+    assert "published_pr" in receipt["detail"]
