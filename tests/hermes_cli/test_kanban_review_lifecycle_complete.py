@@ -421,11 +421,13 @@ def test_dispatcher_sweeps_survive_iso_text_timestamps(conn, monkeypatch) -> Non
     assert kbd.detect_crashed_workers(conn) == [garbled]
 
 
-def test_respawn_guards_compare_mixed_int_and_iso_times_by_value(conn) -> None:
+def test_respawn_guards_compare_mixed_int_and_iso_times_by_value(conn, monkeypatch) -> None:
     """SQLite sorts TEXT above every INTEGER, so ISO stamps (#97455) must not pass
     the guards' SQL windows by type: an old ISO success does not hold a card, an
     old ISO PR comment does not either, and an ISO handoff OLDER than an int PR
     comment does not lift ``active_pr``."""
+    kbd._reset_pr_state_cache()
+    monkeypatch.setattr(kbd, "_pr_state_for_guard", lambda url, assignee: "OPEN")  # prove timing, not state
     now, iso = int(time.time()), _iso
 
     def card(title):

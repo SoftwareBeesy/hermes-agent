@@ -92,10 +92,65 @@ DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS = 300  # 5 minutes
 # Within this window a GitHub PR URL in a comment blocks re-spawn.
 _RESPAWN_GUARD_PR_WINDOW = 86400  # 24 hours
 
+# The guard asks GitHub for the cited PR's state so a terminal delivery
+# (MERGED, or CLOSED without merge) frees the card instead of holding it for a
+# full day. States are cached per (url, assignee) to keep the probe off the
+# dispatcher's critical path: a live PR is re-measured every few minutes, a
+# terminal state never changes back so it lives longer, and a failed probe gets
+# a short TTL so a broken login/network is retried soon without hammering the
+# API every tick.
+_RESPAWN_GUARD_PR_STATE_TTL = 300              # OPEN / desconhecido: re-mede em 5 min
+_RESPAWN_GUARD_PR_STATE_TERMINAL_TTL = 86400   # MERGED/CLOSED não voltam atrás
+_RESPAWN_GUARD_PR_STATE_FAILURE_TTL = 60       # falha de rede/identidade: não martela a API
+_RESPAWN_GUARD_PR_PROBE_LIMIT = 8              # teto de URLs medidas por card/ciclo
+
 _RESPAWN_GUARD_PR_URL_RE = re.compile(
     r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+",
     re.IGNORECASE,
 )
+
+# (url, assignee) -> (expira_em_monotonic, estado). Single-threaded daemon: no lock.
+_PR_STATE_CACHE: dict[tuple[str, Optional[str]], tuple[float, Optional[str]]] = {}
+
+
+def _reset_pr_state_cache() -> None:
+    """Limpa o cache do guard (usado pelos testes)."""
+    _PR_STATE_CACHE.clear()
+
+
+def _pr_state_for_guard(url: str, assignee: Optional[str]) -> Optional[str]:
+    """ESTADO do PR citado no comentário: ``"OPEN"``, ``"MERGED"``, ``"CLOSED"`` ou ``None`` (não medido).
+
+    Fail closed: dúvida (rede, cota, login do perfil, URL estranha, resposta incompleta) devolve
+    ``None`` e o guard segue segurando o card — exatamente o comportamento anterior a esta mudança.
+    A função NUNCA levanta: qualquer exceção de ``pr_state`` (``_GateAuthError``,
+    ``subprocess.CalledProcessError``/``HTTPError``, ``KeyError``, ``ValueError``, timeout) vira ``None``.
+    """
+    key = (url, assignee)
+    now = time.monotonic()
+    cached = _PR_STATE_CACHE.get(key)
+    if cached is not None and cached[0] > now:
+        return cached[1]
+    # Late import: keeps the dispatcher's import light and avoids an import cycle;
+    # ``_assignee_profile_home`` is the same resolver the acceptance gate uses, so
+    # ``gh`` runs as the card owner's profile, never the dispatcher's ambient login.
+    from hermes_cli.kanban_pr_acceptance import _assignee_profile_home, pr_state
+    try:
+        measured = pr_state(url, profile_home=_assignee_profile_home(assignee))
+        state = measured.get("state") if isinstance(measured, dict) else None
+        repo = measured.get("repo") if isinstance(measured, dict) else None
+        if state not in ("OPEN", "MERGED", "CLOSED") or not repo:
+            state = None
+    except Exception:
+        state = None
+    if state in ("MERGED", "CLOSED"):
+        ttl = _RESPAWN_GUARD_PR_STATE_TERMINAL_TTL
+    elif state == "OPEN":
+        ttl = _RESPAWN_GUARD_PR_STATE_TTL
+    else:
+        ttl = _RESPAWN_GUARD_PR_STATE_FAILURE_TTL
+    _PR_STATE_CACHE[key] = (now + ttl, state)
+    return state
 
 
 @dataclass
@@ -150,7 +205,8 @@ class DispatchResult:
     respawn_guarded: list[tuple[str, str]] = field(default_factory=list)
     """``(task_id, reason)`` skipped by the respawn guard: ``"blocker_auth"``
     (quota/auth error — also auto-blocked), ``"recent_success"`` (completed run
-    within guard window), ``"active_pr"`` (GitHub PR URL in a recent comment)."""
+    within guard window), ``"active_pr"`` (a *live* GitHub PR URL in a recent
+    comment; a MERGED/CLOSED PR is terminal and does not guard)."""
     rate_limited: list[str] = field(default_factory=list)
     """Task ids whose workers bailed on a provider rate-limit / quota wall
     (EX_TEMPFAIL sentinel exit) and were released to ``ready`` WITHOUT counting
@@ -1594,12 +1650,17 @@ def check_respawn_guard(
     a re-queue event arrived after it — a deliberate re-run) and ``"active_pr"``
     (PR URL in a recent comment; re-spawning risks a duplicate PR — unless a
     handoff event followed the comment: the named profile must work on that
-    PR). The review lane skips the last two: they are the *inputs* to a review
-    handoff. Stale / dead claim locks are NOT a guard reason — the reclaim
-    passes own those.
+    PR). The ``active_pr`` step *measures* each cited PR's state on GitHub: a
+    live ``OPEN`` PR holds the card (a duplicate implementation must not run),
+    while a terminal ``MERGED``/``CLOSED`` PR frees it — the delivery already
+    exists, so there is nothing left to duplicate. The probe fails closed: an
+    unmeasured PR (network, quota, profile login, odd URL, incomplete answer)
+    holds the card, exactly the pre-measurement behaviour. The review lane
+    skips the last two: they are the *inputs* to a review handoff. Stale / dead
+    claim locks are NOT a guard reason — the reclaim passes own those.
     """
     row = conn.execute(
-        "SELECT last_failure_error FROM tasks WHERE id = ?",
+        "SELECT assignee, last_failure_error FROM tasks WHERE id = ?",
         (task_id,),
     ).fetchone()
     if row is None:
@@ -1667,14 +1728,31 @@ def check_respawn_guard(
     #    now work on THAT PR — a closer or the implementer finishing it, not a
     #    duplicate implementation (#111910). A crash/reclaim is not a handoff,
     #    so the worker that opened the PR is still not re-spawned against it.
-    pr_times = [t for t, c in _rows_since(conn, "task_comments", task_id, now - _RESPAWN_GUARD_PR_WINDOW,
-                                          cols=", body", unreadable=now)  # duplicate-PR risk: fail closed
-                if _RESPAWN_GUARD_PR_URL_RE.search(_kb._lossy_text(c["body"]) or "")]
+    #    The handoff check runs on the comment times BEFORE any network probe:
+    #    it must keep priority and cost nothing.
+    pr_rows = [(t, c["body"]) for t, c in _rows_since(conn, "task_comments", task_id, now - _RESPAWN_GUARD_PR_WINDOW,
+                                                      cols=", body", unreadable=now)  # duplicate-PR risk: fail closed
+               if _RESPAWN_GUARD_PR_URL_RE.search(_kb._lossy_text(c["body"]) or "")]
+    pr_times = [t for t, _ in pr_rows]
     if pr_times:
         # Strictly after: a same-second tie stays guarded (fail closed).
         if any(_is_handoff_event(e["kind"], e["payload"]) for _, e in _rows_since(
                 conn, "task_events", task_id, max(pr_times),
                 "AND kind IN ('assigned', 'changes_requested', 'review_reopened')", cols=", kind, payload", strict=True)):
+            return None
+        # Distinct URLs, newest comment first. Above the probe cap, fail closed
+        # rather than fan out one ``gh`` call per URL.
+        pr_urls: list[str] = []
+        seen: set[str] = set()
+        for _, body in sorted(pr_rows, key=lambda row: row[0], reverse=True):
+            for url in _RESPAWN_GUARD_PR_URL_RE.findall(_kb._lossy_text(body) or ""):
+                if url not in seen:
+                    seen.add(url)
+                    pr_urls.append(url)
+        if len(pr_urls) > _RESPAWN_GUARD_PR_PROBE_LIMIT:
+            return "active_pr"
+        states = [_pr_state_for_guard(url, row["assignee"]) for url in pr_urls]
+        if all(state in ("MERGED", "CLOSED") for state in states):  # nothing left to duplicate
             return None
         return "active_pr"
 
