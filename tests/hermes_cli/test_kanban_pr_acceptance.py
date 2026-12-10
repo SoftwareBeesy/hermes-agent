@@ -13,7 +13,10 @@ from hermes_cli.kanban_db_connect import connect
 
 @pytest.fixture
 def github(tmp_path, monkeypatch):
-    state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": []}
+    state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": [],
+             "state": "OPEN",
+             "required": [{"context": "required", "app": {"databaseId": 1}}],
+             "merge_commit": "c" * 40}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -21,21 +24,26 @@ def github(tmp_path, monkeypatch):
             sha = state["head"]
             if self.path == "/graphql":
                 value = {"data": {"repository": {"pullRequest": {
-                    "headRefOid": sha, "baseRefName": "main", "state": "OPEN",
-                    "baseRef": {"branchProtectionRule": {"requiredStatusChecks": [
-                        {"context": "required", "app": {"databaseId": 1}}]}}}}}}
+                    "headRefOid": sha, "baseRefName": "main", "state": state["state"],
+                    "baseRef": {"branchProtectionRule": {"requiredStatusChecks": state["required"]}}}}}}
             elif "/rules/branches/" in self.path:
                 value = [[]]
             elif "/check-runs" in self.path:
-                run = {"id": 42, "name": "required", "head_sha": sha,
-                       "app": {"id": 1}, "status": "in_progress" if state["conclusion"] == "pending" else "completed", "conclusion": state["conclusion"],
-                       "html_url": "https://github.com/acme/repo/actions/runs/42"}
-                if state.get("stale"):
-                    run["head_sha"] = "b" * 40
-                runs = [] if state.get("missing") else [run]
-                value = [{"total_count": 100 + len(runs), "check_runs": [
-                    {**run, "id": 1000 + i, "name": "optional", "conclusion": "skipped"}
-                    for i in range(100)]}, {"total_count": 100 + len(runs), "check_runs": runs}]
+                if "pages" in state:
+                    value = [dict(page) for page in state["pages"]]
+                else:
+                    if "runs" in state:
+                        runs = [dict(run) for run in state["runs"]]
+                    else:
+                        run = {"id": 42, "name": "required", "head_sha": sha,
+                               "app": {"id": 1}, "status": "in_progress" if state["conclusion"] == "pending" else "completed", "conclusion": state["conclusion"],
+                               "html_url": "https://github.com/acme/repo/actions/runs/42"}
+                        if state.get("stale"):
+                            run["head_sha"] = "b" * 40
+                        body = [] if state.get("missing") else [run]
+                        runs = [{**run, "id": 1000 + i, "name": "optional", "conclusion": "skipped"}
+                                for i in range(100)] + body
+                    value = [{"total_count": len(runs), "check_runs": runs}]
                 if state.get("race"):
                     state["race"]()
                 if state.get("head_change"):
@@ -43,7 +51,10 @@ def github(tmp_path, monkeypatch):
             elif "/statuses" in self.path:
                 value = [[]]
             elif "/pulls/" in self.path:
-                value = {"head": {"sha": sha}, "base": {"ref": "main"}, "state": "open"}
+                merged = state["state"] == "MERGED"
+                value = {"head": {"sha": sha}, "base": {"ref": "main"},
+                         "state": "closed" if merged else "open", "merged": merged,
+                         "merge_commit_sha": state.get("merge_commit") if merged else None}
             else:
                 self.send_error(404)
                 return
@@ -486,3 +497,152 @@ def test_placeholder_card_completes_after_rebind(github):
             "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance' "
             "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()[0])
     assert receipt["ok"] is True and receipt["head_sha"] == "a" * 40
+
+
+# --- KANMERGED1: a merged PR in a repo without required checks is accepted on its own CI ---
+
+def _check_run(name, run_id, *, conclusion="success", status="completed",
+               head="a" * 40, app_id=1):
+    return {"id": run_id, "name": name, "head_sha": head, "app": {"id": app_id},
+            "status": status, "conclusion": conclusion,
+            "html_url": f"https://github.com/acme/repo/actions/runs/{run_id}"}
+
+
+def _last_receipt(conn, tid):
+    return json.loads(conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance' "
+        "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()[0])
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_without_required_checks_accepts_green_head(github):
+    github.update(state="MERGED", required=[], merge_commit="d" * 40, runs=[
+        _check_run("build", 1), _check_run("test", 2), _check_run("lint", 3)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="merged", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    assert receipt["required"] == []
+    assert receipt["required_source"] == "none"
+    assert receipt["acceptance_mode"] == "merged_no_required_checks"
+    assert receipt["merge_commit"] == "d" * 40
+    assert {c["name"] for c in receipt["checks"]} == {"build", "test", "lint"}
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_without_required_checks_refuses_any_non_success(github):
+    conclusions = ["failure", "error", "cancelled", "timed_out", "action_required", "pending", None]
+    runs = []
+    for i, conclusion in enumerate(conclusions, start=1):
+        status = "in_progress" if conclusion == "pending" else "completed"
+        runs.append(_check_run(f"ctx-{i}", i, conclusion=conclusion, status=status))
+    github.update(state="MERGED", required=[], runs=runs)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="merged failing", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] != "success"
+    assert {c["name"] for c in receipt["checks"]} == {
+        f"ctx-{i}" for i in range(1, len(conclusions) + 1)}
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_without_checks_has_no_proof(github):
+    github.update(state="MERGED", required=[], runs=[])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="merged no checks", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["classification"] == "missing"
+    assert "local-only" in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_with_only_neutral_or_skipped_checks_has_no_proof(github):
+    github.update(state="MERGED", required=[], runs=[
+        _check_run("neutral", 1, conclusion="neutral"),
+        _check_run("skipped", 2, conclusion="skipped")])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="merged neutral", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["classification"] == "missing"
+    assert {c["classification"] for c in receipt["checks"]} == {"neutral", "skipped"}
+
+
+@pytest.mark.platforms("linux")
+def test_open_pr_without_required_checks_is_still_refused(github):
+    github.update(state="OPEN", required=[], runs=[_check_run("build", 1)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="open", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["classification"] == "missing"
+    assert "local-only" in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_merged_route_still_rechecks_head_and_merge_state(github):
+    cases = {
+        "head_change": ("stale", [_check_run("build", 1)], True),
+        "missing": ("missing", [], False),
+        "stale": ("stale", [_check_run("build", 1, head="b" * 40)], False),
+    }
+    with connect() as conn:
+        for fault, (expected, runs, head_change) in cases.items():
+            github.update(state="MERGED", required=[], head="a" * 40, runs=runs)
+            github.pop("head_change", None)
+            if head_change:
+                github["head_change"] = True
+            tid = kb.create_task(conn, title=fault, completion_contract=PR_URL)
+            assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+            assert kb.get_task(conn, tid).status != "done"
+            assert _last_receipt(conn, tid)["classification"] == expected
+        github.pop("head_change", None)
+
+
+@pytest.mark.platforms("linux")
+def test_gate_merges_check_run_pages(github):
+    head = "a" * 40
+    optional = [_check_run("optional", 1000 + i, conclusion="skipped") for i in range(100)]
+    required = _check_run("required", 42, head=head, app_id=1)
+    total = len(optional) + 1
+    github["pages"] = [
+        {"total_count": total, "check_runs": optional},
+        {"total_count": total, "check_runs": [required]},
+    ]
+    with connect() as conn:
+        tid = kb.create_task(conn, title="paged", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["classification"] == "success"
+    assert receipt["ok"] is True
+    assert any(c["name"] == "required" and c["id"] == 42 for c in receipt["checks"])
+
+
+@pytest.mark.platforms("linux")
+def test_incomplete_check_run_pagination_is_infra(github):
+    head = "a" * 40
+    optional = [_check_run("optional", 1000 + i, conclusion="skipped") for i in range(100)]
+    required = _check_run("required", 42, head=head, app_id=1)
+    declared = len(optional) + 2  # one more than the pages actually deliver
+    github["pages"] = [
+        {"total_count": declared, "check_runs": optional},
+        {"total_count": declared, "check_runs": [required]},
+    ]
+    with connect() as conn:
+        tid = kb.create_task(conn, title="incomplete pagination", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["classification"] == "infra"
+    assert receipt["ok"] is False

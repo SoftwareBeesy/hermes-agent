@@ -1,0 +1,3 @@
+# KANMERGED1 — rota de aceite para entrega já mergeada em repo sem required_status_checks.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_pr_acceptance.py

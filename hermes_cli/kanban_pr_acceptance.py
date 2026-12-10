@@ -206,43 +206,86 @@ def collect_acceptance(contract: str, published_pr: str | None,
                                     for r in rule["parameters"]["required_status_checks"])
         receipt["required"] = [{"context": c, "app_id": a} for c, a in sorted(required, key=str)]
         if not required:
-            receipt["detail"] = "No repository-required checks are configured; explicitly use a local-only contract for non-CI tasks."
-            return receipt
-        pages = _api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest",
-                     paginate=True, profile_home=profile_home)
-        runs = [run for page in pages for run in page["check_runs"]]
-        if len({r["id"] for r in runs}) != pages[0]["total_count"]:
-            raise ValueError("Incomplete check-run pagination")
-        statuses = [{**s, "sha": sha} for page in _api(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
-                                                       paginate=True, profile_home=profile_home) for s in page]
-        outcomes = []
-        for context, app_id in sorted(required, key=str):
-            matching = [r for r in runs if r["name"] == context and
-                        (app_id in (None, -1) or r["app"]["id"] == app_id)]
-            # Status APIs expose an actor, not the originating integration ID.
-            observed = [s for s in statuses if s["context"] == context]
-            latest = max(observed, key=lambda s: s["id"]) if observed else None
-            selected = matching + ([latest] if latest and app_id in (None, -1) else [])
-            if not selected:
-                if latest and app_id is not None and app_id != -1:
-                    outcomes.append(_record_unverifiable_status(receipt, latest, sha, app_id))
-                else:
-                    outcomes.append("missing")
-                    receipt["checks"].append({"name": context, "classification": "missing", "head_sha": sha})
-            for check in selected:
-                is_run = "conclusion" in check
-                outcome = check.get("conclusion") if is_run else check["state"]
-                classification = _classify(check, sha, outcome, is_run)
-                outcomes.append(classification)
-                receipt["checks"].append({"name": context, "id": check["id"],
-                    "url": check.get("html_url") or check.get("target_url"),
-                    "head_sha": check.get("head_sha", check.get("sha")),
-                    "classification": classification, "conclusion": outcome})
+            if pr["state"] != "MERGED":
+                receipt["detail"] = (
+                    "No repository-required checks are configured, and the PR is not merged. "
+                    "Either merge the PR so its CI evidence can be accepted, or create the card "
+                    "with a local-only contract when the task has no CI."
+                )
+                return receipt
+            # A merged head with no repository-required checks: its own CI evidence is
+            # the acceptance proof, but only if that evidence actually ran and passed.
+            pages = _api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest",
+                         paginate=True, profile_home=profile_home)
+            runs = [run for page in pages for run in page["check_runs"]]
+            if len({r["id"] for r in runs}) != pages[0]["total_count"]:
+                raise ValueError("Incomplete check-run pagination")
+            receipt["required_source"] = "none"
+            receipt["acceptance_mode"] = "merged_no_required_checks"
+            outcomes = []
+            if pages[0]["total_count"] == 0:
+                receipt["detail"] = (
+                    "The repository declares no required checks and the merged head has no check "
+                    "runs, so there is no CI evidence to accept (absence of proof is not proof). "
+                    "A task without CI must be created with a local-only contract."
+                )
+            else:
+                for run in runs:
+                    outcome = run.get("conclusion")
+                    if outcome in {"neutral", "skipped"}:
+                        # GitHub does not let a neutral/skipped required check block a merge,
+                        # so it cannot prove anything here either: record it, don't count it.
+                        receipt["checks"].append({
+                            "name": run["name"], "id": run["id"],
+                            "url": run.get("html_url"), "head_sha": run.get("head_sha"),
+                            "classification": outcome, "conclusion": outcome,
+                        })
+                        continue
+                    classification = _classify(run, sha, outcome, is_run=True)
+                    outcomes.append(classification)
+                    receipt["checks"].append({
+                        "name": run["name"], "id": run["id"],
+                        "url": run.get("html_url"), "head_sha": run.get("head_sha"),
+                        "classification": classification, "conclusion": outcome,
+                    })
+        else:
+            pages = _api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest",
+                         paginate=True, profile_home=profile_home)
+            runs = [run for page in pages for run in page["check_runs"]]
+            if len({r["id"] for r in runs}) != pages[0]["total_count"]:
+                raise ValueError("Incomplete check-run pagination")
+            statuses = [{**s, "sha": sha} for page in _api(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
+                                                           paginate=True, profile_home=profile_home) for s in page]
+            outcomes = []
+            for context, app_id in sorted(required, key=str):
+                matching = [r for r in runs if r["name"] == context and
+                            (app_id in (None, -1) or r["app"]["id"] == app_id)]
+                # Status APIs expose an actor, not the originating integration ID.
+                observed = [s for s in statuses if s["context"] == context]
+                latest = max(observed, key=lambda s: s["id"]) if observed else None
+                selected = matching + ([latest] if latest and app_id in (None, -1) else [])
+                if not selected:
+                    if latest and app_id is not None and app_id != -1:
+                        outcomes.append(_record_unverifiable_status(receipt, latest, sha, app_id))
+                    else:
+                        outcomes.append("missing")
+                        receipt["checks"].append({"name": context, "classification": "missing", "head_sha": sha})
+                for check in selected:
+                    is_run = "conclusion" in check
+                    outcome = check.get("conclusion") if is_run else check["state"]
+                    classification = _classify(check, sha, outcome, is_run)
+                    outcomes.append(classification)
+                    receipt["checks"].append({"name": context, "id": check["id"],
+                        "url": check.get("html_url") or check.get("target_url"),
+                        "head_sha": check.get("head_sha", check.get("sha")),
+                        "classification": classification, "conclusion": outcome})
         # Re-read after all pages: old-head successes are never transferable.
         current = _api(f"repos/{repo}/pulls/{number}", profile_home=profile_home)
         if current["head"]["sha"] != sha or current["base"]["ref"] != branch or (current["state"] == "closed" and not current.get("merged")):
             receipt.update(classification="stale", detail="PR head/base changed while collecting evidence; retry.")
             return receipt
+        if not required:
+            receipt["merge_commit"] = current.get("merge_commit_sha")
         receipt["classification"] = next((x for x in outcomes if x != "success"), "missing" if not outcomes else "success")
         receipt["ok"] = receipt["classification"] == "success"
         return receipt
