@@ -39,6 +39,22 @@ def contract_repo(value: str | None) -> str | None:
     return value if _REPO.fullmatch(value) else None
 
 
+def pr_state(url: str, *, profile_home: str | None = None) -> dict:
+    """REST read of one PR: state OPEN|CLOSED|MERGED, the merged flag and the head sha."""
+    match = _PR.fullmatch(url) if isinstance(url, str) else None
+    if not match:
+        raise ValueError("not a GitHub PR URL")
+    repo, number = match.group(1), int(match.group(2))
+    data = _api(f"repos/{repo}/pulls/{number}", profile_home=profile_home)
+    return {
+        "repo": repo,
+        "number": number,
+        "state": "MERGED" if data.get("merged") else str(data["state"]).upper(),
+        "merged": bool(data.get("merged")),
+        "head_sha": (data.get("head") or {}).get("sha"),
+    }
+
+
 def validate_contract(value: str | None) -> str:
     if value is None or value == "local-only":
         return "local-only"
@@ -193,8 +209,22 @@ def collect_acceptance(contract: str, published_pr: str | None,
         pr = repository["pullRequest"]
         sha, branch = pr["headRefOid"], pr["baseRefName"]
         receipt["head_sha"] = sha
-        if not re.fullmatch(r"[0-9a-f]{40}", sha) or pr["state"] not in {"OPEN", "MERGED"}:
-            raise ValueError("PR is closed or current head is unavailable")
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("current head is unavailable")
+        if pr["state"] not in {"OPEN", "MERGED"}:
+            receipt["classification"] = "closed"
+            receipt["detail"] = (
+                f"The completion contract points at {url}, which is closed without merge; "
+                "its head will never satisfy acceptance. Close the card by declaring "
+                "metadata.published_pr = the PR that actually carries the deliverable in the "
+                "same repository: the gate replaces the dead contract once, and only with a PR "
+                "it measures green. Do not reopen the dead PR."
+            )
+            receipt["recovery"] = (
+                "Declare metadata.published_pr = the PR that carries the deliverable "
+                "(same repository) and retry completion; the gate rebinds the dead contract once."
+            )
+            return receipt
         protection = (pr.get("baseRef") or {}).get("branchProtectionRule") or {}
         required = {(r["context"], (r.get("app") or {}).get("databaseId")) for r in protection.get("requiredStatusChecks", [])}
         rules = _api(f"repos/{repo}/rules/branches/{quote(branch, safe='')}?per_page=100",
