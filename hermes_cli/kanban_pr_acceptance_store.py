@@ -111,7 +111,8 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
         return (run_id, status, published_pr), candidate
     except _GateAuthError as exc:
         return snapshot, fault_receipt(_record_receipt(published_pr), exc, assignee)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError):
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError,
+            RuntimeError, ImportError):
         # Nunca persiste o stderr do gh (credenciais/host); o recibo infra é acionável.
         return snapshot, fault_receipt(_record_receipt(published_pr), None, assignee)
 
