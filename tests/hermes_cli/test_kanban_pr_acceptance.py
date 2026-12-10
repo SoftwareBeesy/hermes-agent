@@ -885,3 +885,65 @@ def test_rebind_with_non_pr_published_pr_is_missing_not_typeerror(github):
         assert _rebound_events(conn, tid) == []
     assert receipt["classification"] == "missing"
     assert "published_pr" in receipt["detail"]
+
+
+# --- KANREBINDGUARD1: o guard não-PR e o try do rebind, provados por mutação ---
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_guard_refuses_non_pr_published_pr_before_any_read(github):
+    """O guard só é alcançável por chamada direta: o caminho público filtra antes.
+
+    Prova que ``published_pr`` não-PR vira recusa ``missing`` sem nenhuma leitura no
+    ``gh``. Apagar o guard torna este teste vermelho: o ``TypeError`` do comparison
+    seguinte cai no ``except`` e a classificação vira ``infra``.
+    """
+    from hermes_cli.kanban_pr_acceptance_store import _rebind_dead_contract, _snapshot
+
+    github["prs"] = _multi_pr_state()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="guard non-pr", completion_contract=CLOSED_PR_URL)
+        snapshot = _snapshot(conn, tid)
+        assert snapshot[2] == CLOSED_PR_URL
+        kept, receipt = _rebind_dead_contract(
+            conn, tid, snapshot, CLOSED_PR_URL, "acme/repo", None)
+        assert kept == snapshot
+        assert receipt["ok"] is False
+        assert receipt["classification"] == "missing"
+        assert "not a GitHub PR URL" in receipt["detail"]
+        assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
+        assert _rebound_events(conn, tid) == []
+    assert github["requests"] == []
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_write_failure_propagates_instead_of_becoming_a_github_receipt(github, monkeypatch):
+    """Falha local na escrita do rebind não é recibo do GitHub: rola para trás e sobe.
+
+    No código anterior o ``OSError`` do ``_append_event`` era engolido pelo ``try`` e
+    virava recibo ``infra`` com ``complete_task`` devolvendo False — este teste é o que
+    falha lá e passa aqui. O defeito mira só o evento ``contract_rebound``: ``create_task``
+    e ``record_acceptance`` também anexam eventos e precisam continuar funcionando.
+    """
+    real_append = kb._append_event
+
+    def broken_append(conn, task_id, kind, payload, *args, **kwargs):
+        if kind == "contract_rebound":
+            raise OSError("disk I/O error while appending the rebind event")
+        return real_append(conn, task_id, kind, payload, *args, **kwargs)
+
+    github["prs"] = _multi_pr_state()
+    monkeypatch.setattr(kb, "_append_event", broken_append)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="rebind write fault", completion_contract=CLOSED_PR_URL)
+        with pytest.raises(OSError):
+            kb.complete_task(conn, tid, result="done", metadata={"published_pr": GREEN_PR_URL})
+        task = kb.get_task(conn, tid)
+        assert task.status != "done"
+        assert task.completion_contract == CLOSED_PR_URL
+        assert task.last_failure_error is None
+        assert _rebound_events(conn, tid) == []
+        assert conn.execute(
+            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='pr_acceptance'",
+            (tid,),
+        ).fetchone()[0] == 0
