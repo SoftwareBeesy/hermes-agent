@@ -1,17 +1,26 @@
 """Persist acceptance with the same ownership snapshot as the terminal write."""
 from __future__ import annotations
 
+import subprocess
+
 from hermes_cli.kanban_db_connect import write_txn
 from hermes_cli.kanban_pr_acceptance import (
     _PR,
+    _GateAuthError,
     _assignee_profile_home,
     collect_acceptance,
+    fault_receipt,
     pr_state,
 )
 
 _REBIND_RECOVERY = (
     "Point metadata.published_pr at the same-repository PR that carries the deliverable "
     "and passes the gate, then retry completion."
+)
+
+_DEFAULT_RECOVERY = (
+    "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
+    "Use kanban_block if human input is needed; receipts remain on the task event log."
 )
 
 
@@ -25,6 +34,12 @@ def _refusal(published_pr, detail):
             "detail": detail, "checks": [], "recovery": _REBIND_RECOVERY}
 
 
+def _record_receipt(published_pr):
+    """Esqueleto do recibo de leitura falha, idêntico ao de ``collect_acceptance``."""
+    return {"ok": False, "classification": "missing", "head_sha": None,
+            "pr_url": published_pr, "checks": [], "recovery": _DEFAULT_RECOVERY}
+
+
 def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assignee):
     """Rebind a contract stuck on a closed-without-merge PR once, to a green PR in the
     same repository that ``metadata.published_pr`` declares.
@@ -33,56 +48,72 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
     (contract intact, no event). The refusal receipt still carries the keys
     ``record_acceptance`` reads, so the failure is recorded as ``missing`` and never
     as a GitHub-infrastructure error.
+
+    A failed acceptance read (``gh`` refused or unavailable) becomes a classified
+    receipt — auth vs infra — instead of escaping ``prepare_acceptance``; the card is
+    still left untouched because the only write is the rebind below.
     """
     contract_match = _PR.fullmatch(contract)
-    candidate_match = _PR.fullmatch(published_pr)
-    if contract_match[1] != candidate_match[1]:
-        return snapshot, _refusal(
-            published_pr,
-            f"metadata.published_pr is in {candidate_match[1]}, a different repository than the "
-            f"completion contract ({contract_match[1]}); a contract is never rebound across "
-            "repositories.",
-        )
-    state = pr_state(contract, profile_home=_assignee_profile_home(assignee))
-    if not (state["state"] == "CLOSED" and state["merged"] is False):
-        return snapshot, _refusal(
-            published_pr,
-            f"The completion contract PR is {state['state']}, not closed without merge; a live "
-            "or merged contract is never rebound.",
-        )
-    candidate = collect_acceptance(published_pr, published_pr, assignee=assignee)
-    if candidate.get("ok") is not True:
-        return snapshot, _refusal(
-            published_pr,
-            f"metadata.published_pr is not green (acceptance classification "
-            f"{candidate.get('classification')!r}); the gate rebinds only to a successor it "
-            "measures green.",
-        )
-    prior = conn.execute(
-        "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
-        (task_id,),
-    ).fetchone()[0]
-    if prior >= 1:
-        return snapshot, _refusal(
-            published_pr,
-            "This card already has a contract_rebound event; at most one sanctioned rebind per card.",
-        )
-    from hermes_cli.kanban_db import _append_event
+    try:
+        candidate_match = _PR.fullmatch(published_pr)
+        if not candidate_match:
+            return snapshot, _refusal(
+                published_pr,
+                f"metadata.published_pr is not a GitHub PR URL: {published_pr!r}; it must be "
+                "the exact same-repository PR URL that carries the deliverable.",
+            )
+        if contract_match[1] != candidate_match[1]:
+            return snapshot, _refusal(
+                published_pr,
+                f"metadata.published_pr is in {candidate_match[1]}, a different repository than the "
+                f"completion contract ({contract_match[1]}); a contract is never rebound across "
+                "repositories.",
+            )
+        state = pr_state(contract, profile_home=_assignee_profile_home(assignee))
+        if not (state["state"] == "CLOSED" and state["merged"] is False):
+            return snapshot, _refusal(
+                published_pr,
+                f"The completion contract PR is {state['state']}, not closed without merge; a live "
+                "or merged contract is never rebound.",
+            )
+        candidate = collect_acceptance(published_pr, published_pr, assignee=assignee)
+        if candidate.get("ok") is not True:
+            return snapshot, _refusal(
+                published_pr,
+                f"metadata.published_pr is not green (acceptance classification "
+                f"{candidate.get('classification')!r}); the gate rebinds only to a successor it "
+                "measures green.",
+            )
+        prior = conn.execute(
+            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+            (task_id,),
+        ).fetchone()[0]
+        if prior >= 1:
+            return snapshot, _refusal(
+                published_pr,
+                "This card already has a contract_rebound event; at most one sanctioned rebind per card.",
+            )
+        from hermes_cli.kanban_db import _append_event
 
-    run_id, status, _ = snapshot
-    with write_txn(conn):
-        if _snapshot(conn, task_id) != snapshot:
-            return False
-        conn.execute("UPDATE tasks SET completion_contract=? WHERE id=?", (published_pr, task_id))
-        _append_event(conn, task_id, "contract_rebound", {
-            "from": contract,
-            "to": published_pr,
-            "reason": "The contract PR was closed without merge; metadata.published_pr is the "
-                      "same-repository PR the gate measured green.",
-            "evidence_pr_url": published_pr,
-            "source": "prepare_acceptance",
-        }, run_id=run_id)
-    return (run_id, status, published_pr), candidate
+        run_id, status, _ = snapshot
+        with write_txn(conn):
+            if _snapshot(conn, task_id) != snapshot:
+                return False
+            conn.execute("UPDATE tasks SET completion_contract=? WHERE id=?", (published_pr, task_id))
+            _append_event(conn, task_id, "contract_rebound", {
+                "from": contract,
+                "to": published_pr,
+                "reason": "The contract PR was closed without merge; metadata.published_pr is the "
+                          "same-repository PR the gate measured green.",
+                "evidence_pr_url": published_pr,
+                "source": "prepare_acceptance",
+            }, run_id=run_id)
+        return (run_id, status, published_pr), candidate
+    except _GateAuthError as exc:
+        return snapshot, fault_receipt(_record_receipt(published_pr), exc, assignee)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError):
+        # Nunca persiste o stderr do gh (credenciais/host); o recibo infra é acionável.
+        return snapshot, fault_receipt(_record_receipt(published_pr), None, assignee)
 
 
 def prepare_acceptance(conn, task_id, expected_run_id, metadata):
