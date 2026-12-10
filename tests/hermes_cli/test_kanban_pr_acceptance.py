@@ -29,18 +29,21 @@ def github(tmp_path, monkeypatch):
             elif "/rules/branches/" in self.path:
                 value = [[]]
             elif "/check-runs" in self.path:
-                if "runs" in state:
-                    runs = [dict(run) for run in state["runs"]]
+                if "pages" in state:
+                    value = [dict(page) for page in state["pages"]]
                 else:
-                    run = {"id": 42, "name": "required", "head_sha": sha,
-                           "app": {"id": 1}, "status": "in_progress" if state["conclusion"] == "pending" else "completed", "conclusion": state["conclusion"],
-                           "html_url": "https://github.com/acme/repo/actions/runs/42"}
-                    if state.get("stale"):
-                        run["head_sha"] = "b" * 40
-                    body = [] if state.get("missing") else [run]
-                    runs = [{**run, "id": 1000 + i, "name": "optional", "conclusion": "skipped"}
-                            for i in range(100)] + body
-                value = [{"total_count": len(runs), "check_runs": runs}]
+                    if "runs" in state:
+                        runs = [dict(run) for run in state["runs"]]
+                    else:
+                        run = {"id": 42, "name": "required", "head_sha": sha,
+                               "app": {"id": 1}, "status": "in_progress" if state["conclusion"] == "pending" else "completed", "conclusion": state["conclusion"],
+                               "html_url": "https://github.com/acme/repo/actions/runs/42"}
+                        if state.get("stale"):
+                            run["head_sha"] = "b" * 40
+                        body = [] if state.get("missing") else [run]
+                        runs = [{**run, "id": 1000 + i, "name": "optional", "conclusion": "skipped"}
+                                for i in range(100)] + body
+                    value = [{"total_count": len(runs), "check_runs": runs}]
                 if state.get("race"):
                     state["race"]()
                 if state.get("head_change"):
@@ -604,3 +607,42 @@ def test_merged_route_still_rechecks_head_and_merge_state(github):
             assert kb.get_task(conn, tid).status != "done"
             assert _last_receipt(conn, tid)["classification"] == expected
         github.pop("head_change", None)
+
+
+@pytest.mark.platforms("linux")
+def test_gate_merges_check_run_pages(github):
+    head = "a" * 40
+    optional = [_check_run("optional", 1000 + i, conclusion="skipped") for i in range(100)]
+    required = _check_run("required", 42, head=head, app_id=1)
+    total = len(optional) + 1
+    github["pages"] = [
+        {"total_count": total, "check_runs": optional},
+        {"total_count": total, "check_runs": [required]},
+    ]
+    with connect() as conn:
+        tid = kb.create_task(conn, title="paged", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["classification"] == "success"
+    assert receipt["ok"] is True
+    assert any(c["name"] == "required" and c["id"] == 42 for c in receipt["checks"])
+
+
+@pytest.mark.platforms("linux")
+def test_incomplete_check_run_pagination_is_infra(github):
+    head = "a" * 40
+    optional = [_check_run("optional", 1000 + i, conclusion="skipped") for i in range(100)]
+    required = _check_run("required", 42, head=head, app_id=1)
+    declared = len(optional) + 2  # one more than the pages actually deliver
+    github["pages"] = [
+        {"total_count": declared, "check_runs": optional},
+        {"total_count": declared, "check_runs": [required]},
+    ]
+    with connect() as conn:
+        tid = kb.create_task(conn, title="incomplete pagination", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["classification"] == "infra"
+    assert receipt["ok"] is False
