@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  BRAND_NAV_ADVANCED_PATHS,
+  BRAND_NAV_ADMIN_TOP_PATHS,
+  BRAND_NAV_AGENDA_PATHS,
+  BRAND_NAV_DEV_TOP_PATHS,
+  BRAND_NAV_GEAR_PATHS,
   BRAND_NAV_LABELS,
-  BRAND_NAV_PRIMARY_PATHS,
   brandLocaleDefault,
   partitionBrandNav,
   profilesHeading,
@@ -43,7 +45,7 @@ const LAB: TestItem[] = [
   item("/sessions", "Sessions"),
 ];
 
-const ADVANCED_PATHS = [
+const DEV_CONFIG_PATHS = [
   "/models",
   "/logs",
   "/plugins",
@@ -53,8 +55,6 @@ const ADVANCED_PATHS = [
   "/pairing",
   "/env",
   "/system",
-  "/docs",
-  "/sessions",
   "/files",
   "/skills",
   "/config",
@@ -62,77 +62,92 @@ const ADVANCED_PATHS = [
 ];
 
 describe("BRAND_NAV path tables", () => {
-  it("exposes the documented primary and advanced order", () => {
-    expect(BRAND_NAV_PRIMARY_PATHS).toEqual([
+  it("exposes the admin, dev, agenda and gear order", () => {
+    expect(BRAND_NAV_ADMIN_TOP_PATHS).toEqual([
+      "/profiles",
+      "/na-mesa",
+      "/kanban",
+      "/ondas",
+      "/suites",
+    ]);
+    expect(BRAND_NAV_DEV_TOP_PATHS).toEqual([
       "/chat",
       "/profiles",
-      "/suites",
       "/kanban",
-      "/cron",
+      "/ondas",
+      "/na-mesa",
     ]);
-    expect(BRAND_NAV_ADVANCED_PATHS).toEqual(ADVANCED_PATHS);
+    expect(BRAND_NAV_AGENDA_PATHS).toEqual(["/cron", "/modo-foco"]);
+    expect(BRAND_NAV_GEAR_PATHS).toContain("/chat");
+    expect(BRAND_NAV_GEAR_PATHS).toContain("/config");
   });
 
-  it("labels the reserved /suites route as Suítes", () => {
+  it("labels the new menu entries", () => {
+    expect(BRAND_NAV_LABELS["/na-mesa"]).toBe("Na mesa");
+    expect(BRAND_NAV_LABELS["/ondas"]).toBe("Ondas");
+    expect(BRAND_NAV_LABELS["/modo-foco"]).toBe("Foco");
     expect(BRAND_NAV_LABELS["/suites"]).toBe("Suítes");
   });
 });
 
 describe("partitionBrandNav", () => {
-  it("puts the four primary items first, in the documented order and labels", () => {
-    const { primary } = partitionBrandNav(LAB);
+  it("puts the admin top items in order with PT-BR labels", () => {
+    const { top } = partitionBrandNav(LAB);
 
-    expect(primary.map((entry) => entry.path)).toEqual([
+    expect(top.map((entry) => entry.path)).toEqual([
+      "/profiles",
+      "/kanban",
+    ]);
+    expect(top.map((entry) => entry.label)).toEqual(["Bots", "Tarefas"]);
+  });
+
+  it("uses the dev top order and no gear", () => {
+    const { top, gear } = partitionBrandNav(LAB, "dev");
+
+    expect(top.map((entry) => entry.path)).toEqual([
       "/chat",
       "/profiles",
       "/kanban",
-      "/cron",
     ]);
-    expect(primary.map((entry) => entry.label)).toEqual([
+    expect(top.map((entry) => entry.label)).toEqual([
       "Conversa",
       "Bots",
       "Tarefas",
-      "Agenda",
     ]);
+    expect(gear).toEqual([]);
   });
 
-  it("places a present /suites between Bots and Tarefas", () => {
-    const withSuites = [...LAB, item("/suites", "Suites")];
-    const { primary } = partitionBrandNav(withSuites);
+  it("keeps the agenda group in both profiles", () => {
+    const admin = partitionBrandNav(LAB);
+    const dev = partitionBrandNav(LAB, "dev");
 
-    expect(primary.map((entry) => entry.path)).toEqual([
-      "/chat",
-      "/profiles",
-      "/suites",
-      "/kanban",
-      "/cron",
-    ]);
-    expect(primary.map((entry) => entry.label)).toEqual([
-      "Conversa",
-      "Bots",
-      "Suítes",
-      "Tarefas",
-      "Agenda",
-    ]);
+    expect(admin.agenda.map((entry) => entry.path)).toEqual(["/cron"]);
+    expect(dev.agenda.map((entry) => entry.path)).toEqual(["/cron"]);
   });
 
-  it("omits the missing /suites route, leaving the four primary items", () => {
-    const { primary } = partitionBrandNav(LAB);
-    expect(primary).toHaveLength(4);
-    expect(primary.some((entry) => entry.path === "/suites")).toBe(false);
+  it("hides every config page from the dev menu", () => {
+    const { top, agenda, gear } = partitionBrandNav(LAB, "dev");
+    const visible = [...top, ...agenda, ...gear].map((entry) => entry.path);
+
+    for (const hidden of DEV_CONFIG_PATHS) {
+      expect(visible).not.toContain(hidden);
+    }
   });
 
-  it("orders the advanced group in the 15 documented positions", () => {    const { advanced } = partitionBrandNav(LAB);
+  it("orders the admin gear group and includes /chat", () => {
+    const { gear } = partitionBrandNav(LAB);
+    const gearPaths = gear.map((entry) => entry.path);
 
-    expect(advanced.map((entry) => entry.path)).toEqual(ADVANCED_PATHS);
-    expect(advanced.map((entry) => entry.label)).toEqual(
-      ADVANCED_PATHS.map((path) => BRAND_NAV_LABELS[path]),
+    expect(gearPaths.slice(0, BRAND_NAV_GEAR_PATHS.length)).toEqual(
+      BRAND_NAV_GEAR_PATHS.filter((path) => LAB.some((entry) => entry.path === path)),
     );
+    expect(gearPaths).toContain("/chat");
+    expect(gear.map((entry) => entry.label)).toContain("Configuração");
   });
 
-  it("keeps every input item exactly once (same cardinality and paths)", () => {
-    const { primary, advanced } = partitionBrandNav(LAB);
-    const outputPaths = [...primary, ...advanced].map((entry) => entry.path);
+  it("keeps every admin input item exactly once (same cardinality and paths)", () => {
+    const { top, agenda, gear } = partitionBrandNav(LAB);
+    const outputPaths = [...top, ...agenda, ...gear].map((entry) => entry.path);
 
     expect(outputPaths).toHaveLength(LAB.length);
     expect([...outputPaths].sort()).toEqual(LAB.map((entry) => entry.path).sort());
@@ -144,31 +159,36 @@ describe("partitionBrandNav", () => {
       { path: "/chat", label: "Chat", labelKey: "chat" },
       { path: "/models", label: "Models", labelKey: "models" },
     ];
-    const { primary, advanced } = partitionBrandNav(input);
+    const { gear } = partitionBrandNav(input);
 
-    expect(primary[0]).toMatchObject({ path: "/chat", label: "Conversa", labelKey: "chat" });
-    expect(advanced[0]).toMatchObject({ path: "/models", label: "Modelos", labelKey: "models" });
+    expect(gear[0]).toMatchObject({ path: "/chat", label: "Conversa", labelKey: "chat" });
+    expect(gear[1]).toMatchObject({ path: "/models", label: "Modelos", labelKey: "models" });
   });
 
-  it("drops a missing plugin item without breaking the primary order", () => {
+  it("drops a missing item without breaking the order", () => {
     const withoutKanban = LAB.filter((entry) => entry.path !== "/kanban");
-    const { primary } = partitionBrandNav(withoutKanban);
+    const { top } = partitionBrandNav(withoutKanban, "dev");
 
-    expect(primary.map((entry) => entry.path)).toEqual([
-      "/chat",
-      "/profiles",
-      "/cron",
-    ]);
-    expect(primary).toHaveLength(3);
+    expect(top.map((entry) => entry.path)).toEqual(["/chat", "/profiles"]);
   });
 
-  it("appends an unknown plugin path to the end of advanced", () => {
+  it("appends an unknown admin plugin path to the gear", () => {
     const withPlugin = [...LAB, item("/achievements", "Achievements")];
-    const { advanced } = partitionBrandNav(withPlugin);
+    const { gear } = partitionBrandNav(withPlugin);
 
-    expect(advanced.at(-1)?.path).toBe("/achievements");
-    expect(advanced.at(-1)?.label).toBe("Achievements");
-    expect(advanced).toHaveLength(ADVANCED_PATHS.length + 1);
+    expect(gear.at(-1)?.path).toBe("/achievements");
+    expect(gear.at(-1)?.label).toBe("Achievements");
+  });
+
+  it("drops an unknown dev plugin path", () => {
+    const withPlugin = [...LAB, item("/achievements", "Achievements")];
+    const all = [
+      ...partitionBrandNav(withPlugin, "dev").top,
+      ...partitionBrandNav(withPlugin, "dev").agenda,
+      ...partitionBrandNav(withPlugin, "dev").gear,
+    ];
+
+    expect(all.map((entry) => entry.path)).not.toContain("/achievements");
   });
 });
 

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { pt } from "@/i18n/pt";
 import { BrandNavBrand, SidebarNavLink } from "@/App";
+import { partitionBrandNav } from "./brandNav";
 
 const Icon: ComponentType<{ className?: string }> = () => null;
 
@@ -38,8 +39,38 @@ function inOrder(html: string, labels: string[]): void {
   expect(indexes).toEqual([...indexes].sort((a, b) => a - b));
 }
 
+const LAB = [
+  item("/chat", "Chat", "chat"),
+  item("/profiles", "Profiles", "profiles"),
+  item("/kanban", "Kanban"),
+  item("/cron", "Cron", "cron"),
+  item("/ondas", "Ondas"),
+  item("/na-mesa", "Na mesa"),
+  item("/modo-foco", "Foco"),
+  item("/models", "Models", "models"),
+  item("/config", "Config"),
+  item("/system", "System"),
+];
+
+function renderBrand(perfil: "admin" | "dev", gearOpen: boolean): string {
+  const nav = partitionBrandNav(LAB, perfil);
+  return render(
+    <BrandNavBrand
+      agenda={nav.agenda}
+      closeMobile={() => {}}
+      collapsed={false}
+      gear={nav.gear}
+      gearOpen={gearOpen}
+      onToggleGear={() => {}}
+      top={nav.top}
+      t={pt}
+      tooltipWarmRef={tooltipWarmRef}
+    />,
+  );
+}
+
 describe("SidebarNavLink brand labels", () => {
-  it("renders the brand PT-BR labels in primary order", () => {
+  it("renders the brand PT-BR labels in top order", () => {
     const items = [
       item("/chat", "Chat", "chat"),
       item("/profiles", "Profiles", "profiles"),
@@ -94,35 +125,29 @@ describe("SidebarNavLink brand labels", () => {
   });
 });
 
-describe("BrandNavBrand advanced toggle", () => {
-  const primary = [item("/chat", "Chat", "chat")];
-  const advanced = [item("/models", "Models", "models")];
+describe("BrandNavBrand profile groups", () => {
+  it("renders the admin top, agenda and a closed gear", () => {
+    const html = renderBrand("admin", false);
 
-  const renderGroup = (collapsed: boolean) =>
-    render(
-      <BrandNavBrand
-        advanced={advanced}
-        advancedOpen
-        closeMobile={() => {}}
-        collapsed={collapsed}
-        onToggleAdvanced={() => {}}
-        primary={primary}
-        t={pt}
-        tooltipWarmRef={tooltipWarmRef}
-      />,
-    );
-
-  it("hides the Avançado label when the sidebar is collapsed", () => {
-    const html = renderGroup(true);
-    expect(html).toMatch(
-      /<span class="[^"]*lg:opacity-0[^"]*">Avançado<\/span>/,
-    );
+    inOrder(html, ["Bots", "Tarefas", "Ondas", "Agenda", "Configurações"]);
+    expect(html).toMatch(/aria-expanded="false"/);
+    expect(html).toMatch(/data-brand-nav-group="gear"/);
   });
 
-  it("shows the Avançado label when the sidebar is expanded", () => {
-    const html = renderGroup(false);
-    expect(html).toMatch(
-      /<span class="[^"]*lg:opacity-100[^"]*">Avançado<\/span>/,
-    );
+  it("renders the dev top without any config group", () => {
+    const html = renderBrand("dev", false);
+
+    inOrder(html, ["Conversa", "Bots", "Tarefas", "Ondas", "Na mesa", "Agenda", "Foco"]);
+    expect(html).not.toMatch(/>Configurações</);
+    expect(html).not.toMatch(/>Sistema</);
+    expect(html).not.toMatch(/>Restart Gateway</);
+    expect(html).not.toMatch(/>Config</);
+    expect(html).not.toMatch(/>Modelos</);
+  });
+
+  it("shows the gear label when the sidebar is expanded", () => {
+    const html = renderBrand("admin", true);
+    expect(html).toMatch(/data-brand-nav-group="gear"/);
+    expect(html).toMatch(/aria-expanded="true"/);
   });
 });

@@ -17,6 +17,7 @@ import {
   Route,
   NavLink,
   Navigate,
+  Link,
   useLocation,
   useNavigate,
 } from "react-router";
@@ -71,6 +72,11 @@ import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import { AuthWidget } from "@/components/AuthWidget";
 import { BrandMark, hasBrand, useBrandFavicon } from "@/components/BrandMark";
 import { brandLocaleDefault, brandNavLabel, partitionBrandNav } from "@/components/brandNav";
+import {
+  perfilAllowsPath,
+  perfilMenuFromStatus,
+  type PerfilMenu,
+} from "@/lib/perfil";
 import { PageHeaderProvider } from "@/contexts/PageHeaderProvider";
 import { useProfileScope } from "@/contexts/useProfileScope";
 import { ProfileSwitcher } from "@/components/ProfileSwitcher";
@@ -127,7 +133,115 @@ function RouteFallback({ label = "Loading…" }: { label?: string }) {
 }
 
 function RootRedirect() {
-  return <Navigate to="/sessions" replace />;
+  return <Navigate to="/profiles" replace />;
+}
+
+/** Shown when the dev profile opens a config route directly. */
+function PerfilBlockedNotice() {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+      <div
+        className={cn(
+          "w-full max-w-md rounded-lg border border-current/20 bg-background-base p-6 text-center",
+        )}
+      >
+        <ShieldCheck aria-hidden className="mx-auto mb-3 h-8 w-8 text-text-tertiary" />
+        <h2 className="font-expanded text-sm font-bold tracking-[0.08em] text-midground">
+          Área fora do seu perfil
+        </h2>
+        <p className="mt-2 text-sm text-text-secondary">
+          Esta página não faz parte do painel do perfil dev.
+        </p>
+        <Link
+          to="/profiles"
+          className="mt-4 inline-block text-sm text-midground underline underline-offset-4"
+        >
+          Ir para Bots
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function isPerfilBlocked(perfil: PerfilMenu, path: string): boolean {
+  return perfil === "dev" && !perfilAllowsPath(perfil, path);
+}
+
+function embeddedChatVisible(enabled: boolean, blocked: boolean): boolean {
+  return enabled && !blocked;
+}
+
+function PerfilRoutes({ blocked, children }: { blocked: boolean; children: ReactNode }) {
+  return blocked ? <PerfilBlockedNotice /> : <>{children}</>;
+}
+
+function PerfilFooter({
+  brand,
+  closeMobile,
+  collapsed,
+  perfil,
+  status,
+  tooltipWarmRef,
+}: {
+  brand: boolean;
+  closeMobile: () => void;
+  collapsed: boolean;
+  perfil: PerfilMenu;
+  status: StatusResponse | null;
+  tooltipWarmRef: TooltipWarmRef;
+}) {
+  if (perfil === "dev") {
+    return (
+      <SidebarStatusSection
+        collapsed={collapsed}
+        showLabel={false}
+        status={status}
+        tooltipWarmRef={tooltipWarmRef}
+      />
+    );
+  }
+  return (
+    <SidebarSystemActions
+      brand={brand}
+      collapsed={collapsed}
+      onNavigate={closeMobile}
+      status={status}
+      tooltipWarmRef={tooltipWarmRef}
+    />
+  );
+}
+
+function SidebarHeaderTools({
+  collapsed,
+  perfil,
+  t,
+  tooltipWarmRef,
+}: {
+  collapsed: boolean;
+  perfil: PerfilMenu;
+  t: Translations;
+  tooltipWarmRef: TooltipWarmRef;
+}) {
+  if (perfil === "dev") return null;
+  return (
+    <>
+      <SidebarIconWithTooltip
+        collapsed={collapsed}
+        label={t.theme?.switchTheme ?? "Switch theme"}
+        tooltipWarmRef={tooltipWarmRef}
+      >
+        <ThemeSwitcher collapsed={collapsed} dropUp />
+      </SidebarIconWithTooltip>
+
+      <SidebarIconWithTooltip
+        collapsed={collapsed}
+        label={t.language.switchTo}
+        tooltipWarmRef={tooltipWarmRef}
+      >
+        <LanguageSwitcher collapsed={collapsed} dropUp />
+      </SidebarIconWithTooltip>
+    </>
+  );
 }
 
 function UnknownRouteFallback({ pluginsLoading }: { pluginsLoading: boolean }) {
@@ -409,6 +523,7 @@ export default function App() {
   const isDesktopCollapsed = collapsed && !isMobile;
   const tooltipWarmRef = useRef(0);
   const sidebarStatus = useSidebarStatus();
+  const perfil = perfilMenuFromStatus(sidebarStatus);
   const isDocsRoute = pathname === "/docs" || pathname === "/docs/";
   const normalizedPath = pathname.replace(/\/$/, "") || "/";
   const isChatRoute = normalizedPath === "/chat";
@@ -482,9 +597,11 @@ export default function App() {
     [builtinNav, manifests],
   );
   const brandNav = useMemo(
-    () => partitionBrandNav(sidebarNav.items),
-    [sidebarNav],
+    () => partitionBrandNav(sidebarNav.items, perfil),
+    [sidebarNav, perfil],
   );
+  const perfilBlocked = isPerfilBlocked(perfil, normalizedPath);
+  const showEmbeddedChat = embeddedChatVisible(embeddedChat, perfilBlocked);
   const routes = useMemo(
     () => buildRoutes(builtinRoutes, manifests),
     [builtinRoutes, manifests],
@@ -677,12 +794,13 @@ export default function App() {
             >
               {brand ? (
                 <BrandNavBrand
-                  advancedOpen={advancedNavOpen}
-                  advanced={brandNav.advanced}
+                  agenda={brandNav.agenda}
                   closeMobile={closeMobile}
                   collapsed={isDesktopCollapsed}
-                  onToggleAdvanced={() => setAdvancedNavOpen((open) => !open)}
-                  primary={brandNav.primary}
+                  gear={brandNav.gear}
+                  gearOpen={advancedNavOpen}
+                  onToggleGear={() => setAdvancedNavOpen((open) => !open)}
+                  top={brandNav.top}
                   t={t}
                   tooltipWarmRef={tooltipWarmRef}
                 />
@@ -704,10 +822,11 @@ export default function App() {
 
             <CockpitSidebarSlot layoutVariant={layoutVariant} />
 
-            <SidebarSystemActions
+            <PerfilFooter
               brand={brand}
+              closeMobile={closeMobile}
               collapsed={isDesktopCollapsed}
-              onNavigate={closeMobile}
+              perfil={perfil}
               status={sidebarStatus}
               tooltipWarmRef={tooltipWarmRef}
             />
@@ -729,22 +848,12 @@ export default function App() {
                 )}
               >
                 <PluginSlot name="header-right" />
-
-                <SidebarIconWithTooltip
+                <SidebarHeaderTools
                   collapsed={isDesktopCollapsed}
-                  label={t.theme?.switchTheme ?? "Switch theme"}
+                  perfil={perfil}
+                  t={t}
                   tooltipWarmRef={tooltipWarmRef}
-                >
-                  <ThemeSwitcher collapsed={isDesktopCollapsed} dropUp />
-                </SidebarIconWithTooltip>
-
-                <SidebarIconWithTooltip
-                  collapsed={isDesktopCollapsed}
-                  label={t.language.switchTo}
-                  tooltipWarmRef={tooltipWarmRef}
-                >
-                  <LanguageSwitcher collapsed={isDesktopCollapsed} dropUp />
-                </SidebarIconWithTooltip>
+                />
               </div>
             </div>
 
@@ -780,23 +889,25 @@ export default function App() {
                     "min-h-0 flex flex-1 flex-col",
                 )}
               >
-                <ProfileKeyedRoutes>
-                  <Suspense fallback={<RouteFallback />}>
-                    <Routes>
-                      {routes.map(({ key, path, element }) => (
-                        <Route key={key} path={path} element={element} />
-                      ))}
-                      <Route
-                        path="*"
-                        element={
-                          <UnknownRouteFallback pluginsLoading={pluginsLoading} />
-                        }
-                      />
-                    </Routes>
-                  </Suspense>
-                </ProfileKeyedRoutes>
+                <PerfilRoutes blocked={perfilBlocked}>
+                  <ProfileKeyedRoutes>
+                    <Suspense fallback={<RouteFallback />}>
+                      <Routes>
+                        {routes.map(({ key, path, element }) => (
+                          <Route key={key} path={path} element={element} />
+                        ))}
+                        <Route
+                          path="*"
+                          element={
+                            <UnknownRouteFallback pluginsLoading={pluginsLoading} />
+                          }
+                        />
+                      </Routes>
+                    </Suspense>
+                  </ProfileKeyedRoutes>
+                </PerfilRoutes>
 
-                {embeddedChat &&
+                {showEmbeddedChat &&
                   !chatOverriddenByPlugin &&
                   (pluginsLoading ? (
                     isChatRoute ? (
@@ -895,7 +1006,9 @@ export function SidebarNavLink({
             "focus-visible:outline-none focus-visible:ring-midground",
             brand ? "focus-visible:ring-2" : "focus-visible:ring-1",
             isActive
-              ? "text-midground"
+              ? brand
+                ? "bg-primary text-primary-foreground"
+                : "text-midground"
               : "text-text-secondary hover:text-midground",
           )
         }
@@ -939,24 +1052,26 @@ export function SidebarNavLink({
 }
 
 interface BrandNavBrandProps {
-  advancedOpen: boolean;
-  advanced: NavItem[];
+  agenda: NavItem[];
   closeMobile: () => void;
   collapsed: boolean;
-  onToggleAdvanced: () => void;
-  primary: NavItem[];
+  gear: NavItem[];
+  gearOpen: boolean;
+  onToggleGear: () => void;
+  top: NavItem[];
   t: Translations;
   tooltipWarmRef: TooltipWarmRef;
 }
 
-/** Brand-shell nav: a short primary list plus a collapsed "Avançado" group. */
+/** Brand-shell nav: top items, an agenda group and the admin gear group. */
 export function BrandNavBrand({
-  advancedOpen,
-  advanced,
+  agenda,
   closeMobile,
   collapsed,
-  onToggleAdvanced,
-  primary,
+  gear,
+  gearOpen,
+  onToggleGear,
+  top,
   t,
   tooltipWarmRef,
 }: BrandNavBrandProps) {
@@ -974,47 +1089,94 @@ export function BrandNavBrand({
 
   return (
     <>
-      <ul className="flex flex-col">{primary.map(renderItem)}</ul>
+      <ul className="flex flex-col">{top.map(renderItem)}</ul>
 
-      <button
-        type="button"
-        aria-controls="bb-nav-advanced"
-        aria-expanded={advancedOpen}
-        data-brand-nav-group="advanced"
-        onClick={onToggleAdvanced}
-        className={cn(
-          "group/nav flex w-full items-center justify-between gap-3",
-          "px-5 py-2.5 min-h-12",
-          "font-sans text-display uppercase text-sm tracking-[0.12em]",
-          "text-text-secondary hover:text-midground transition-colors cursor-pointer",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-midground",
-        )}
-      >
+      {agenda.length > 0 && (
+        <>
+          <div aria-hidden className="mx-5 my-1 border-t border-current/10" />
+          <ul className="flex flex-col">{agenda.map(renderItem)}</ul>
+        </>
+      )}
+
+      {gear.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-controls="bb-nav-gear"
+            aria-expanded={gearOpen}
+            data-brand-nav-group="gear"
+            onClick={onToggleGear}
+            className={cn(
+              "group/nav flex w-full items-center gap-3",
+              "px-5 py-2.5 min-h-12",
+              "font-sans text-display uppercase text-sm tracking-[0.12em]",
+              "text-text-secondary hover:text-midground transition-colors cursor-pointer",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-midground",
+            )}
+          >
+            <Settings aria-hidden className="h-3.5 w-3.5 shrink-0" />
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-left transition-opacity duration-300",
+                collapsed ? "lg:opacity-0" : "lg:opacity-100",
+              )}
+            >
+              Configurações
+            </span>
+            <ChevronDown
+              aria-hidden
+              className={cn(
+                "h-3.5 w-3.5 shrink-0 transition-transform duration-200",
+                gearOpen && "rotate-180",
+              )}
+            />
+          </button>
+
+          <ul id="bb-nav-gear" hidden={!gearOpen} className="flex flex-col">
+            {gear.map(renderItem)}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+function SidebarStatusSection({
+  collapsed,
+  showLabel,
+  status,
+  tooltipWarmRef,
+}: {
+  collapsed: boolean;
+  showLabel: boolean;
+  status: StatusResponse | null;
+  tooltipWarmRef: TooltipWarmRef;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="shrink-0 flex flex-col border-t border-current/10 py-1">
+      {showLabel && (
         <span
           className={cn(
-            "truncate transition-opacity duration-300",
-            collapsed ? "lg:opacity-0" : "lg:opacity-100",
+            "px-5 pt-0.5 pb-0.5",
+            "font-sans text-display text-xs tracking-[0.12em] text-text-tertiary",
+            collapsed && "lg:hidden",
           )}
         >
-          Avançado
+          {t.app.system}
         </span>
-        <ChevronDown
-          aria-hidden
-          className={cn(
-            "h-3.5 w-3.5 shrink-0 transition-transform duration-200",
-            advancedOpen && "rotate-180",
-          )}
-        />
-      </button>
+      )}
 
-      <ul
-        id="bb-nav-advanced"
-        hidden={!advancedOpen}
-        className="flex flex-col"
-      >
-        {advanced.map(renderItem)}
-      </ul>
-    </>
+      <div className={cn(collapsed && "lg:hidden")}>
+        <SidebarStatusStrip status={status} />
+      </div>
+
+      <GatewayDot
+        collapsed={collapsed}
+        status={status}
+        tooltipWarmRef={tooltipWarmRef}
+      />
+    </div>
   );
 }
 
@@ -1124,28 +1286,13 @@ function SidebarSystemActions({
 
   return (
     <>
-    <div
-      className={cn(
-        "shrink-0 flex flex-col",
-        "border-t border-current/10",
-        "py-1",
-      )}
-    >
-      <span
-        className={cn(
-          "px-5 pt-0.5 pb-0.5",
-          "font-sans text-display text-xs tracking-[0.12em] text-text-tertiary",
-          collapsed && "lg:hidden",
-        )}
-      >
-        {t.app.system}
-      </span>
-
-      <div className={cn(collapsed && "lg:hidden")}>
-        <SidebarStatusStrip status={status} />
-      </div>
-
-      <GatewayDot collapsed={collapsed} status={status} tooltipWarmRef={tooltipWarmRef} />
+    <div className={cn("shrink-0 flex flex-col", "py-1")}>
+      <SidebarStatusSection
+        collapsed={collapsed}
+        showLabel
+        status={status}
+        tooltipWarmRef={tooltipWarmRef}
+      />
 
       <ul className="flex flex-col">
         {items.map((item) => (

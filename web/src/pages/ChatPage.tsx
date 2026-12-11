@@ -30,6 +30,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router";
 
+import { BotStatusButton } from "@/components/BotStatusButton";
 import { ChatSidebar } from "@/components/ChatSidebar";
 import { ChatSessionList } from "@/components/ChatSessionList";
 import { usePageHeader } from "@/contexts/usePageHeader";
@@ -296,7 +297,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
   const toggleChatPanel = useCallback(() => {
     setChatPanelCollapsed(toggleChatPanelCollapsed);
   }, []);
-  const { setEnd, setTitle } = usePageHeader();
+  const { setAfterTitle, setEnd, setTitle } = usePageHeader();
   const [sessionTitleState, setSessionTitleState] = useState<{
     scope: string;
     title: string | null;
@@ -369,14 +370,10 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
   );
 
   useLayoutEffect(() => {
-    if (!isActive) {
-      setTitle(null);
-      return;
-    }
-
-    setTitle(sessionTitle);
-    return () => setTitle(null);
-  }, [isActive, sessionTitle, setTitle]);
+    setTitle(isActive ? sessionTitle : null);
+    setAfterTitle(isActive ? <BotStatusButton /> : null);
+    return () => { setTitle(null); setAfterTitle(null); };
+  }, [isActive, sessionTitle, setAfterTitle, setTitle]);
 
   useEffect(() => {
     if (!resumeParam) return;
