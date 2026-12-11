@@ -53,6 +53,7 @@ def page_headers(request: Request, html: str, headers: dict) -> dict:
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'none'",
-        "frame-ancestors 'none'",
+        # The bee.bot panel embeds this page in a same-origin iframe (bee.beesy.ia.br /bee-bot).
+        "frame-ancestors 'self'",
     ))
     return {**headers, "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff"}

@@ -62,7 +62,9 @@ def test_page_allows_its_scripts_and_chunks_but_locks_privileged_execution(page,
     response = client.get(path, headers={"X-Forwarded-Prefix": "/hermes"})
     assert response.status_code == 200
     policy = dict(part.strip().split(" ", 1) for part in response.headers["content-security-policy"].split(";"))
-    assert policy["object-src"] == policy["base-uri"] == policy["frame-ancestors"] == "'none'"
+    assert policy["object-src"] == policy["base-uri"] == "'none'"
+    # Same-origin framing is allowed for the bee.bot panel; no other origin is.
+    assert policy["frame-ancestors"].split() == ["'self'"]
     assert policy["script-src-attr"] == "'none'"
     scripts = policy["script-src"].split()
     assert "'self'" in scripts  # the bundle and every relative import() chunk
@@ -104,3 +106,42 @@ def test_every_spelling_of_the_entry_document_gets_the_policy(page, tmp_path, pa
 def test_dashboard_keeps_its_existing_document_headers(page):
     page.state.ui_surface = "dashboard"
     assert "content-security-policy" not in TestClient(page).get("/").headers
+
+
+def _policy(response):
+    return dict(part.strip().split(" ", 1) for part in response.headers["content-security-policy"].split(";"))
+
+
+def test_page_frame_ancestors_is_same_origin_only(page):
+    """The bee.bot panel frames this page same-origin; anything broader must fail."""
+    header = TestClient(page).get("/").headers["content-security-policy"]
+    assert "frame-ancestors 'self'" in header
+    assert "frame-ancestors 'none'" not in header
+    ancestors = _policy(TestClient(page).get("/"))["frame-ancestors"].split()
+    assert ancestors == ["'self'"]  # no host list, no '*', no 'https:'/'http:'
+
+
+EXPECTED_POLICY = {
+    "default-src": "'none'",
+    "script-src-attr": "'none'",
+    "style-src": "'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src": "'self' data: https://fonts.gstatic.com",
+    "connect-src": "* ws: wss: data: blob:",
+    "img-src": "'self' data: blob: https: http:",
+    "media-src": "* data: blob:",
+    "worker-src": "'self' blob:",
+    "frame-src": "'self' blob: data: https: http:",
+    "manifest-src": "'self'",
+    "object-src": "'none'",
+    "base-uri": "'none'",
+    "form-action": "'none'",
+    "frame-ancestors": "'self'",
+}
+
+
+def test_only_frame_ancestors_differs_from_the_expected_policy(page):
+    """Every directive except the build-dependent script-src keeps its exact value."""
+    policy = _policy(TestClient(page).get("/"))
+    assert set(policy) - {"script-src"} == set(EXPECTED_POLICY)
+    for directive, expected in EXPECTED_POLICY.items():
+        assert policy[directive] == expected, directive
