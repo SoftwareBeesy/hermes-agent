@@ -43,6 +43,29 @@ const FAILURE_KINDS = new Set([
   "stale_running",
 ]);
 
+/** Least → most urgent; mirrors hermes_cli/kanban_diagnostics.py. */
+const SEVERITY_ORDER = ["warning", "error", "critical"] as const;
+type Severity = (typeof SEVERITY_ORDER)[number];
+
+function severityRank(severity: string | null | undefined): number {
+  return SEVERITY_ORDER.indexOf(severity as Severity);
+}
+
+/**
+ * True when `severity` meets or exceeds `threshold`. Unknown, absent or `null`
+ * severities rank below everything, so they never count as failures. The
+ * threshold is compared with the same order the backend uses.
+ */
+export function severityAtOrAbove(
+  severity: string | null | undefined,
+  threshold: string,
+): boolean {
+  const rank = severityRank(severity);
+  const floor = severityRank(threshold);
+  if (rank < 0 || floor < 0) return false;
+  return rank >= floor;
+}
+
 const POLL_MS = 30_000;
 
 function warningKinds(warnings: AttentionWarnings | null | undefined): string[] {
@@ -56,7 +79,7 @@ function isFailed(task: AttentionTask): boolean {
   if (TERMINAL_STATUSES.has(status)) return false;
   const warnings = task.warnings;
   if (!warnings) return false;
-  if (warnings.highest_severity === "error") return true;
+  if (severityAtOrAbove(warnings.highest_severity, "error")) return true;
   return warningKinds(warnings).some((kind) => FAILURE_KINDS.has(kind));
 }
 

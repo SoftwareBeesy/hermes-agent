@@ -1,0 +1,65 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import { AttentionBadge } from "./AttentionBadge";
+
+vi.mock("@/i18n", () => ({
+  useI18n: () => ({
+    t: {
+      attention: {
+        waiting: "{count} pending, waiting for you",
+        failed: "{count} failure(s)",
+      },
+    },
+  }),
+}));
+
+/** Style attribute of the badge with the given data attribute, whitespace-free. */
+function badgeStyle(state: "waiting" | "failed"): string {
+  const html = renderToStaticMarkup(<AttentionBadge waiting={2} failed={2} />);
+  const tag = new RegExp(`<span[^>]*data-attention-badge="${state}"[^>]*>`).exec(
+    html,
+  )?.[0];
+  const style = tag?.match(/style="([^"]*)"/)?.[1] ?? "";
+  return style.replace(/\s+/g, "");
+}
+
+describe("AttentionBadge fallback colours", () => {
+  it("uses foreground text with the danger border when no --bb-* token exists", () => {
+    const style = badgeStyle("failed");
+
+    expect(style).toContain("color:var(--bb-danger,var(--color-foreground))");
+    expect(style).toContain(
+      "border:1pxsolidvar(--bb-danger,var(--color-destructive))",
+    );
+    expect(style).not.toContain("color:var(--bb-danger,var(--color-destructive))");
+    expect(style).toContain("background-color:var(--bb-danger-bg,color-mix");
+  });
+
+  it("uses foreground text with the warning border when no --bb-* token exists", () => {
+    const style = badgeStyle("waiting");
+
+    expect(style).toContain("color:var(--bb-warning,var(--color-foreground))");
+    expect(style).toContain(
+      "border:1pxsolidvar(--bb-warning,var(--color-warning))",
+    );
+    expect(style).not.toContain("color:var(--bb-warning,var(--color-warning))");
+  });
+
+  it("lets a defined --bb-danger token win over the foreground fallback", () => {
+    const style = badgeStyle("failed");
+
+    // The token is the first argument of every `var()` pair, so a theme that
+    // defines --bb-danger overrides both the text and the border fallback.
+    expect(style).toContain("color:var(--bb-danger,");
+    expect(style).toContain("border:1pxsolidvar(--bb-danger,");
+  });
+
+  it("keeps the icon, count and aria-label visible alongside the colour", () => {
+    const html = renderToStaticMarkup(<AttentionBadge waiting={0} failed={2} />);
+
+    expect(html).toContain("2 failure(s)");
+    expect(html).toContain("aria-label=\"2 failure(s)\"");
+    expect(html).toContain("<span>2</span>");
+  });
+});

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   aggregateAttention,
   EMPTY_ATTENTION,
+  severityAtOrAbove,
   type AttentionBoard,
   type AttentionTask,
 } from "./attention";
@@ -19,6 +20,23 @@ const board = (
 ): AttentionBoard => ({
   slug,
   columns: { todo: tasks },
+});
+
+describe("severityAtOrAbove", () => {
+  it("walks the backend ladder warning < error < critical", () => {
+    expect(severityAtOrAbove("warning", "warning")).toBe(true);
+    expect(severityAtOrAbove("warning", "error")).toBe(false);
+    expect(severityAtOrAbove("error", "error")).toBe(true);
+    expect(severityAtOrAbove("error", "critical")).toBe(false);
+    expect(severityAtOrAbove("critical", "error")).toBe(true);
+    expect(severityAtOrAbove("critical", "critical")).toBe(true);
+  });
+
+  it("treats unknown, absent or null severity as below any threshold", () => {
+    expect(severityAtOrAbove("fatal", "error")).toBe(false);
+    expect(severityAtOrAbove(undefined, "error")).toBe(false);
+    expect(severityAtOrAbove(null, "error")).toBe(false);
+  });
 });
 
 describe("aggregateAttention", () => {
@@ -89,5 +107,28 @@ describe("aggregateAttention", () => {
 
   it("returns the empty summary for no boards", () => {
     expect(aggregateAttention([])).toEqual(EMPTY_ATTENTION);
+  });
+
+  it("counts critical as a failure even without a known failure kind", () => {
+    const summary = aggregateAttention([
+      board("a", [
+        task({ status: "running", warnings: { highest_severity: "critical" } }),
+      ]),
+    ]);
+
+    expect(summary.totals).toEqual({ waiting: 0, failed: 1 });
+  });
+
+  it("counts error but not warning or unknown severity as failure", () => {
+    const summary = aggregateAttention([
+      board("a", [
+        task({ status: "running", warnings: { highest_severity: "error" } }),
+        task({ status: "running", warnings: { highest_severity: "warning" } }),
+        task({ status: "running", warnings: { highest_severity: "fatal" } }),
+        task({ status: "running", warnings: { highest_severity: null } }),
+      ]),
+    ]);
+
+    expect(summary.totals).toEqual({ waiting: 0, failed: 1 });
   });
 });

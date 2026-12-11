@@ -13,10 +13,16 @@ export interface AttentionBadgeProps {
 
 const WARNING_BG =
   "var(--bb-warning-bg, color-mix(in srgb, var(--color-warning) 14%, transparent))";
-const WARNING_FG = "var(--bb-warning, var(--color-warning))";
+// Theme tokens win when defined. Without them the fallback text/icon is the
+// neutral foreground, the pair that passes WCAG AA on both default themes
+// regardless of the harsher semantic hue.
+const WARNING_FG = "var(--bb-warning, var(--color-foreground))";
 const DANGER_BG =
   "var(--bb-danger-bg, color-mix(in srgb, var(--color-destructive) 14%, transparent))";
-const DANGER_FG = "var(--bb-danger, var(--color-destructive))";
+const DANGER_FG = "var(--bb-danger, var(--color-foreground))";
+// Keep the colour signal in the border when the text falls back to foreground.
+const WARNING_BORDER = "1px solid var(--bb-warning, var(--color-warning))";
+const DANGER_BORDER = "1px solid var(--bb-danger, var(--color-destructive))";
 
 /** Failure dominates when a card is both waiting and failed. */
 export function attentionState(
@@ -69,7 +75,11 @@ export function AttentionBadge({
         <span
           data-attention-badge="waiting"
           className={shell}
-          style={{ backgroundColor: WARNING_BG, color: WARNING_FG }}
+          style={{
+            backgroundColor: WARNING_BG,
+            color: WARNING_FG,
+            border: WARNING_BORDER,
+          }}
           aria-label={waitingLabel}
         >
           <Clock className={icon} aria-hidden />
@@ -80,7 +90,11 @@ export function AttentionBadge({
         <span
           data-attention-badge="failed"
           className={shell}
-          style={{ backgroundColor: DANGER_BG, color: DANGER_FG }}
+          style={{
+            backgroundColor: DANGER_BG,
+            color: DANGER_FG,
+            border: DANGER_BORDER,
+          }}
           aria-label={failedLabel}
         >
           <TriangleAlert className={icon} aria-hidden />
