@@ -223,3 +223,257 @@ def test_receipt_carries_no_secret(github, tmp_path, monkeypatch):
     payload = json.dumps(receipt)
     assert "b-token" not in payload
     assert "box-secret-token" not in payload
+
+
+# --- KANREBINDSTAMP1: o recibo de falha/recusa do rebind também carrega quem respondeu ---
+
+CLOSED_PR_URL = "https://github.com/acme/repo/pull/861"
+GREEN_PR_URL = "https://github.com/acme/repo/pull/850"
+
+
+def _multi_pr_state(green_conclusion="success"):
+    return {
+        861: {"state": "closed", "merged": False, "head": "f" * 40, "conclusion": "success"},
+        850: {"state": "merged", "merged": True, "head": "a" * 40, "conclusion": green_conclusion},
+    }
+
+
+def _faulted_gh(monkeypatch, fault, *, number=861, graphql=False):
+    """Injeta uma falha de leitura em ``gh`` no PR ``number`` (ou no graphql); o resto
+    continua medido pelo shim real do fixture."""
+    import hermes_cli.kanban_pr_acceptance as acc
+
+    real = acc.subprocess.run
+
+    def fake(cmd, **kwargs):
+        endpoint = cmd[2]
+        hit = endpoint.startswith(f"repos/acme/repo/pulls/{number}") or (graphql and endpoint == "graphql")
+        if hit:
+            if fault == "auth":
+                raise acc.subprocess.CalledProcessError(1, cmd, output="",
+                                                        stderr="gh: HTTP 403: Forbidden")
+            if fault == "api":
+                raise acc.subprocess.CalledProcessError(1, cmd, output="",
+                                                        stderr="gh: HTTP 502: Bad Gateway")
+            if fault == "empty":
+                return acc.subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(acc.subprocess, "run", fake)
+
+
+def _profile_b(tmp_path):
+    home = tmp_path / "home" / "profiles" / "b"
+    home.mkdir(parents=True)
+    (home / ".env").write_text("GH_TOKEN=b-token\n", encoding="utf-8")
+    return home
+
+
+def _provenance_only_boom(real_scope):
+    """Um escopo cujo *rótulo de proveniência* falha; ``_gh_env`` segue funcionando."""
+    import inspect
+
+    def boom(hermes_home, **kwargs):
+        if inspect.currentframe().f_back.f_code.co_name == "_gh_login_identity":
+            raise RuntimeError("secret scope unavailable (M4c)")
+        return real_scope(hermes_home, **kwargs)
+
+    return boom
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("fault,classification", [("auth", "auth"), ("api", "infra")])
+def test_rebind_fault_receipt_carries_the_profile_identity(github, tmp_path, monkeypatch,
+                                                           fault, classification):
+    _profile_b(tmp_path)
+    github["login"] = "b-login"
+    github["prs"] = _multi_pr_state()
+    _faulted_gh(monkeypatch, fault)
+
+    with connect() as conn:
+        tid = kb.create_task(conn, title=f"rebind {fault}", completion_contract=CLOSED_PR_URL,
+                             assignee="b")
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": GREEN_PR_URL}) is False
+        task = kb.get_task(conn, tid)
+        receipt = _receipt(conn, tid)
+        rebound_events = conn.execute(
+            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+            (tid,)).fetchone()[0]
+    assert task.status != "done"
+    assert task.completion_contract == CLOSED_PR_URL
+    assert rebound_events == 0
+    assert receipt["classification"] == classification
+    assert receipt["assignee"] == "b"
+    assert receipt["gh_login"] == "b-login"
+    assert receipt["gh_identity"] == "profile"
+    if classification == "auth":
+        assert "own gh login (b-login)" in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_fault_receipt_never_claims_ambient_without_measuring(github, tmp_path):
+    from agent import secret_scope
+
+    _profile_b(tmp_path)
+    github["login"] = "b-login"
+    github["prs"] = _multi_pr_state()
+
+    # (a) o rótulo de proveniência falha: unknown, nunca ambient, nunca "own".
+    with pytest.MonkeyPatch.context() as mp:
+        _faulted_gh(mp, "auth")
+        mp.setattr(secret_scope, "build_profile_secret_scope",
+                   _provenance_only_boom(secret_scope.build_profile_secret_scope))
+        with connect() as conn:
+            tid = kb.create_task(conn, title="rebind scope boom", completion_contract=CLOSED_PR_URL,
+                                 assignee="b")
+            assert kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": GREEN_PR_URL}) is False
+            receipt = _receipt(conn, tid)
+    assert receipt["gh_identity"] == "unknown"
+    assert receipt["gh_login"] == "b-login"
+    assert "ambient" not in receipt["detail"]
+    assert "own gh login" not in receipt["detail"]
+
+    # (b) gh responde "sem login" (exit 4): no-login, nunca ambient.
+    github["user_exit4"].touch()
+    with pytest.MonkeyPatch.context() as mp:
+        _faulted_gh(mp, "auth")
+        with connect() as conn:
+            tid = kb.create_task(conn, title="rebind no-login", completion_contract=CLOSED_PR_URL,
+                                 assignee="b")
+            assert kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": GREEN_PR_URL}) is False
+            receipt = _receipt(conn, tid)
+    assert receipt["gh_identity"] == "no-login"
+    assert receipt["gh_login"] is None
+    assert "ambient" not in receipt["detail"]
+
+    # (c) card sem assignee: o login da máquina é lido, então "ambient" é medido.
+    github["user_exit4"].unlink(missing_ok=True)
+    github["login"] = "box-login"
+    with pytest.MonkeyPatch.context() as mp:
+        _faulted_gh(mp, "auth")
+        with connect() as conn:
+            tid = kb.create_task(conn, title="rebind ambient", completion_contract=CLOSED_PR_URL)
+            assert kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": GREEN_PR_URL}) is False
+            receipt = _receipt(conn, tid)
+    assert receipt["gh_identity"] == "ambient"
+    assert receipt["gh_login"] == "box-login"
+    assert receipt["assignee"] is None
+
+
+def _raise_probe(*_args, **_kwargs):
+    raise RuntimeError("identity probe unavailable (KANREBINDSTAMP1FIX1)")
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("fault,classification", [("auth", "auth"), ("api", "infra")])
+def test_rebind_fault_receipt_without_measured_identity_never_says_ambient(
+        github, tmp_path, monkeypatch, fault, classification):
+    import hermes_cli.kanban_pr_acceptance as acc
+
+    github["prs"] = _multi_pr_state()
+    _faulted_gh(monkeypatch, fault)
+    monkeypatch.setattr(acc, "_gh_login_identity", _raise_probe)
+
+    with connect() as conn:
+        tid = kb.create_task(conn, title=f"rebind unmeasured {fault}",
+                             completion_contract=CLOSED_PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": GREEN_PR_URL}) is False
+        task = kb.get_task(conn, tid)
+        receipt = _receipt(conn, tid)
+        rebound_events = conn.execute(
+            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+            (tid,)).fetchone()[0]
+    assert task.status != "done"
+    assert task.completion_contract == CLOSED_PR_URL
+    assert rebound_events == 0
+    assert receipt["classification"] == classification
+    assert receipt["assignee"] is None
+    assert receipt["gh_login"] is None
+    assert receipt["gh_identity"] == "unknown"
+    if classification == "auth":
+        assert "a gh login whose provenance could not be measured" in receipt["detail"]
+    else:
+        assert "GitHub acceptance evidence unavailable or incomplete" in receipt["detail"]
+    assert "ambient" not in receipt["detail"]
+    assert "own gh login" not in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_fault_receipt_reports_no_login_without_assignee(github, tmp_path, monkeypatch):
+    github["prs"] = _multi_pr_state()
+    github["user_exit4"].touch()
+    _faulted_gh(monkeypatch, "auth")
+
+    with connect() as conn:
+        tid = kb.create_task(conn, title="rebind no-login no assignee",
+                             completion_contract=CLOSED_PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": GREEN_PR_URL}) is False
+        receipt = _receipt(conn, tid)
+    assert receipt["gh_identity"] == "no-login"
+    assert receipt["gh_login"] is None
+    assert receipt["assignee"] is None
+    assert receipt["classification"] == "auth"
+    assert "reports no authenticated user" in receipt["detail"]
+    assert "ambient" not in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_fault_receipt_reports_no_login_with_profile(github, tmp_path, monkeypatch):
+    _profile_b(tmp_path)
+    github["prs"] = _multi_pr_state()
+    github["user_exit4"].touch()
+    _faulted_gh(monkeypatch, "auth")
+
+    with connect() as conn:
+        tid = kb.create_task(conn, title="rebind no-login with profile",
+                             completion_contract=CLOSED_PR_URL, assignee="b")
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": GREEN_PR_URL}) is False
+        receipt = _receipt(conn, tid)
+    assert receipt["gh_identity"] == "no-login"
+    assert receipt["gh_login"] is None
+    assert "assignee profile" in receipt["detail"]
+    assert "reports no authenticated user" in receipt["detail"]
+    assert "ambient" not in receipt["detail"]
+    assert "own gh login" not in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_fault_receipts_keep_the_same_keys_as_the_normal_path(github, tmp_path):
+    _profile_b(tmp_path)
+    github["login"] = "b-login"
+    github["prs"] = _multi_pr_state()
+
+    # Rebind: a leitura do PR do contrato (861) é recusada.
+    with pytest.MonkeyPatch.context() as mp:
+        _faulted_gh(mp, "auth")
+        with connect() as conn:
+            tid = kb.create_task(conn, title="rebind keys", completion_contract=CLOSED_PR_URL,
+                                 assignee="b")
+            assert kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": GREEN_PR_URL}) is False
+            receipt_rebind = _receipt(conn, tid)
+
+    # Caminho normal: a mesma leitura recusada para o PR vivo (850); falhar no graphql
+    # mantém o recibo no esqueleto base (sem acumular chaves como "required"/checks).
+    with pytest.MonkeyPatch.context() as mp:
+        _faulted_gh(mp, "auth", number=850, graphql=True)
+        with connect() as conn:
+            tid = kb.create_task(conn, title="normal keys", completion_contract=GREEN_PR_URL,
+                                 assignee="b")
+            assert kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": GREEN_PR_URL}) is False
+            receipt_normal = _receipt(conn, tid)
+
+    assert set(receipt_rebind) == set(receipt_normal)
+    for receipt in (receipt_rebind, receipt_normal):
+        assert receipt["assignee"] == "b"
+        assert receipt["gh_login"] == "b-login"
+        assert receipt["gh_identity"] == "profile"
+        assert receipt["classification"] == "auth"

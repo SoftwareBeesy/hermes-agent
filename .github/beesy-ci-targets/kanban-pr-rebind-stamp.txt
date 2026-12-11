@@ -1,0 +1,4 @@
+# KANREBINDSTAMP1 — o recibo de falha do rebind também carrega quem respondeu.
+tests/hermes_cli/test_kanban_pr_acceptance_identity.py
+tests/hermes_cli/test_kanban_pr_acceptance.py
+tests/hermes_cli/test_kanban_pr_acceptance_provenance.py
