@@ -210,7 +210,12 @@ for key in ("name", "label", "entry"):
     if not isinstance(data.get(key), str) or not data[key]:
         raise SystemExit(f"campo obrigatorio ausente: {key}")
 entry = data["entry"]
-dist = os.path.join(base, "dashboard", "dist", entry)
+if os.path.isabs(entry):
+    raise SystemExit(f"entrada de plugin fora do dashboard: {entry}")
+dashboard = os.path.realpath(os.path.join(base, "dashboard"))
+dist = os.path.realpath(os.path.join(dashboard, entry))
+if dist != dashboard and not dist.startswith(dashboard + os.sep):
+    raise SystemExit(f"entrada de plugin fora do dashboard: {entry}")
 if not os.path.isfile(dist):
     raise SystemExit(f"dist ausente: {dist}")
 PY

@@ -51,7 +51,7 @@ NEW_INDEX = "<!doctype html><html><body><script src=\"/assets/index-abc123.js\">
 BEebot_THEME = "name: beebot\nlabel: Bee.Bot\n"
 ESCURO_THEME = "name: beebot-escuro\nlabel: Bee.Bot Escuro\n"
 
-PLUGIN_MANIFEST = {"name": "demo", "label": "Demo", "entry": "main.js"}
+PLUGIN_MANIFEST = {"name": "demo", "label": "Demo", "entry": "dist/index.js"}
 
 FAKE_NODE = """#!/usr/bin/env bash
 set -uo pipefail
@@ -207,7 +207,7 @@ def fleet(tmp_path: Path) -> SimpleNamespace:
     plugin = kit / "kit" / "dashboard-plugins" / "demo" / "dashboard"
     (plugin / "dist").mkdir(parents=True)
     (plugin / "manifest.json").write_text(json.dumps(PLUGIN_MANIFEST))
-    (plugin / "dist" / "main.js").write_text("console.log('demo')")
+    (plugin / "dist" / "index.js").write_text("console.log('demo')")
 
     backup = root / "backup"
 
@@ -412,6 +412,24 @@ def test_missing_plugins_without_sem_plugins_aborts(fleet: SimpleNamespace) -> N
     assert data["plugins"]["motivo"] == "--sem-plugins declarado"
 
 
+def test_plugin_entry_escaping_dashboard_aborts(fleet: SimpleNamespace) -> None:
+    manifest = fleet.kit / "kit" / "dashboard-plugins" / "demo" / "dashboard" / "manifest.json"
+    manifest.write_text(json.dumps({"name": "demo", "label": "Demo", "entry": "../fora.js"}))
+    proc = _run(RUNBOOK, ["--apply", *_args(fleet, 9120, expect=fleet.head)], fleet)
+    assert proc.returncode == 2, proc.stderr
+    assert "manifest de plugin invalido" in proc.stderr
+    assert not fleet.backup.exists()
+
+
+def test_plugin_entry_absolute_aborts(fleet: SimpleNamespace) -> None:
+    manifest = fleet.kit / "kit" / "dashboard-plugins" / "demo" / "dashboard" / "manifest.json"
+    manifest.write_text(json.dumps({"name": "demo", "label": "Demo", "entry": "/etc/passwd"}))
+    proc = _run(RUNBOOK, ["--apply", *_args(fleet, 9120, expect=fleet.head)], fleet)
+    assert proc.returncode == 2, proc.stderr
+    assert "manifest de plugin invalido" in proc.stderr
+    assert not fleet.backup.exists()
+
+
 def test_smoke_green_and_red(fleet: SimpleNamespace) -> None:
     with _Dashboard(fleet.install) as dash:
         green = _run(
@@ -503,6 +521,12 @@ def test_manifest_schema(manifest: Path, name: str) -> None:
         assert data["rollback"]["runbook"] == "painel-deploy-rollback"
     else:
         assert "rollback" not in data
+
+
+def test_deploy_manifest_declares_smoke_and_resume_args() -> None:
+    args = _load_manifest(APPLY_MANIFEST)["args"]
+    assert args["smoke"] == {"flag": "--smoke", "kind": "switch"}
+    assert args["resume"] == {"flag": "--resume", "kind": "switch"}
 
 
 def test_manifest_sha_matches_script() -> None:
