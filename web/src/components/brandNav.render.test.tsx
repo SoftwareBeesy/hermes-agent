@@ -43,6 +43,7 @@ const LAB = [
   item("/chat", "Chat", "chat"),
   item("/profiles", "Profiles", "profiles"),
   item("/kanban", "Kanban"),
+  item("/suites", "Suites"),
   item("/cron", "Cron", "cron"),
   item("/ondas", "Ondas"),
   item("/na-mesa", "Na mesa"),
@@ -137,7 +138,7 @@ describe("BrandNavBrand profile groups", () => {
   it("renders the dev top without any config group", () => {
     const html = renderBrand("dev", false);
 
-    inOrder(html, ["Conversa", "Bots", "Tarefas", "Ondas", "Na mesa", "Agenda", "Foco"]);
+    inOrder(html, ["Conversa", "Bots", "Suítes", "Tarefas", "Na mesa", "Ondas", "Agenda", "Foco"]);
     expect(html).not.toMatch(/>Configurações</);
     expect(html).not.toMatch(/>Sistema</);
     expect(html).not.toMatch(/>Restart Gateway</);

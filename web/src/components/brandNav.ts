@@ -41,9 +41,10 @@ export const BRAND_NAV_ADMIN_TOP_PATHS = [
 export const BRAND_NAV_DEV_TOP_PATHS = [
   "/chat",
   "/profiles",
+  "/suites",
   "/kanban",
-  "/ondas",
   "/na-mesa",
+  "/ondas",
 ];
 
 /** Second, lighter group under the top items. */

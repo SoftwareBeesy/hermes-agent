@@ -37,6 +37,8 @@ export const DEV_HIDDEN_PATHS = [
   "/channels",
   "/webhooks",
   "/system",
+  "/sessions",
+  "/docs",
 ] as const;
 
 function normalizePath(path: string): string {
