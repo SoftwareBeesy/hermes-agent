@@ -31,6 +31,7 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { AttentionBadge, attentionState, attentionRowStyle } from "@/components/AttentionBadge";
 import { hasBrand } from "@/components/BrandMark";
+import { profilesHeading } from "@/components/brandNav";
 import { useAttention } from "@/lib/attention";
 import { useTheme } from "@/themes";
 import { useToast } from "@nous-research/ui/hooks/use-toast";
@@ -1034,7 +1035,7 @@ export default function ProfilesPage() {
           className="flex items-center gap-2 text-muted-foreground"
         >
           <Users className="h-4 w-4" />
-          {t.profiles.allProfiles} ({profiles.length})
+          {profilesHeading(hasBrand(theme), t.profiles.allProfiles)} ({profiles.length})
         </H2>
 
         {profiles.length === 0 && (

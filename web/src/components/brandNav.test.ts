@@ -4,7 +4,9 @@ import {
   BRAND_NAV_ADVANCED_PATHS,
   BRAND_NAV_LABELS,
   BRAND_NAV_PRIMARY_PATHS,
+  brandLocaleDefault,
   partitionBrandNav,
+  profilesHeading,
 } from "./brandNav";
 
 interface TestItem {
@@ -64,10 +66,15 @@ describe("BRAND_NAV path tables", () => {
     expect(BRAND_NAV_PRIMARY_PATHS).toEqual([
       "/chat",
       "/profiles",
+      "/suites",
       "/kanban",
       "/cron",
     ]);
     expect(BRAND_NAV_ADVANCED_PATHS).toEqual(ADVANCED_PATHS);
+  });
+
+  it("labels the reserved /suites route as Suítes", () => {
+    expect(BRAND_NAV_LABELS["/suites"]).toBe("Suítes");
   });
 });
 
@@ -89,8 +96,33 @@ describe("partitionBrandNav", () => {
     ]);
   });
 
-  it("orders the advanced group in the 15 documented positions", () => {
-    const { advanced } = partitionBrandNav(LAB);
+  it("places a present /suites between Bots and Tarefas", () => {
+    const withSuites = [...LAB, item("/suites", "Suites")];
+    const { primary } = partitionBrandNav(withSuites);
+
+    expect(primary.map((entry) => entry.path)).toEqual([
+      "/chat",
+      "/profiles",
+      "/suites",
+      "/kanban",
+      "/cron",
+    ]);
+    expect(primary.map((entry) => entry.label)).toEqual([
+      "Conversa",
+      "Bots",
+      "Suítes",
+      "Tarefas",
+      "Agenda",
+    ]);
+  });
+
+  it("omits the missing /suites route, leaving the four primary items", () => {
+    const { primary } = partitionBrandNav(LAB);
+    expect(primary).toHaveLength(4);
+    expect(primary.some((entry) => entry.path === "/suites")).toBe(false);
+  });
+
+  it("orders the advanced group in the 15 documented positions", () => {    const { advanced } = partitionBrandNav(LAB);
 
     expect(advanced.map((entry) => entry.path)).toEqual(ADVANCED_PATHS);
     expect(advanced.map((entry) => entry.label)).toEqual(
@@ -137,5 +169,30 @@ describe("partitionBrandNav", () => {
     expect(advanced.at(-1)?.path).toBe("/achievements");
     expect(advanced.at(-1)?.label).toBe("Achievements");
     expect(advanced).toHaveLength(ADVANCED_PATHS.length + 1);
+  });
+});
+
+describe("profilesHeading", () => {
+  it("uses Bots in the brand shell", () => {
+    expect(profilesHeading(true, "Perfis")).toBe("Bots");
+  });
+
+  it("keeps the fallback without a brand", () => {
+    expect(profilesHeading(false, "Perfis")).toBe("Perfis");
+  });
+});
+
+describe("brandLocaleDefault", () => {
+  it("defaults to pt for the brand shell when no locale was chosen", () => {
+    expect(brandLocaleDefault(true, null)).toBe("pt");
+  });
+
+  it("respects an existing stored choice", () => {
+    expect(brandLocaleDefault(true, "en")).toBeNull();
+  });
+
+  it("never picks a default without a brand", () => {
+    expect(brandLocaleDefault(false, null)).toBeNull();
+    expect(brandLocaleDefault(false, "pt")).toBeNull();
   });
 });
