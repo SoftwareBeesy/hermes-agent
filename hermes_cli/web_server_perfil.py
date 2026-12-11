@@ -29,25 +29,59 @@ DEV_PAGE_DENY: tuple[str, ...] = (
     "/channels",
     "/webhooks",
     "/system",
+    "/sessions",
+    "/docs",
 )
 
-# Admin APIs backed by the pages above. Public/read-only dashboard endpoints
-# (``/api/dashboard/*``) are deliberately absent: the SPA needs them in both
-# profiles.
+# Admin APIs backed by the pages above, denied on every method. Public/read-only
+# dashboard endpoints (``/api/dashboard/*``) and the plugin apps mounted under
+# ``/api/plugins/*`` are deliberately absent: the SPA needs them in both
+# profiles, and the dev uses those apps.
 DEV_API_DENY_PREFIXES: tuple[str, ...] = (
     "/api/config",
     "/api/env",
+    "/api/credentials",
+    "/api/model",
+    "/api/models",
+    "/api/providers",
     "/api/mcp",
     "/api/skills",
-    "/api/gateway/restart",
+    "/api/tools",
+    "/api/ops",
+    "/api/curator",
+    "/api/memory",
+    "/api/messaging",
+    "/api/analytics",
     "/api/system",
-    "/api/plugins",
     "/api/pairing",
     "/api/channels",
     "/api/webhooks",
     "/api/files",
     "/api/logs",
+    "/api/gateway/restart",
+    "/api/gateway/start",
+    "/api/gateway/stop",
+    "/api/gateway/drain",
+    "/api/gateway/migrate",
+    "/api/gateway-connections",
 )
+
+# Plugin management (install/update/rescan, theme/font writes) is blocked only
+# on mutation: the dev still reads these lists, it just cannot change them.
+DEV_API_DENY_MUTATIONS: tuple[str, ...] = (
+    "/api/dashboard/plugins",
+    "/api/dashboard/agent-plugins",
+    "/api/dashboard/plugin-providers",
+    "/api/dashboard/theme",
+    "/api/dashboard/font",
+)
+
+# The SPA reads ``dashboard.show_token_analytics`` from ``GET /api/config`` in
+# both profiles. The exact path only: ``/api/config/schema``, ``/defaults`` and
+# every write stay denied for the dev.
+DEV_API_READ_ALLOW: tuple[str, ...] = ("/api/config",)
+
+READ_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def normalize_menu(value: object) -> str:
@@ -91,8 +125,15 @@ def is_dev_page_denied(path: str) -> bool:
     return _denied(path, DEV_PAGE_DENY)
 
 
-def is_dev_api_denied(path: str) -> bool:
-    return _denied(path, DEV_API_DENY_PREFIXES)
+def is_dev_api_denied(path: str, method: str = "GET") -> bool:
+    upper = (method or "GET").upper()
+    if upper in READ_METHODS and path in DEV_API_READ_ALLOW:
+        return False
+    if _denied(path, DEV_API_DENY_PREFIXES):
+        return True
+    if upper not in READ_METHODS and _denied(path, DEV_API_DENY_MUTATIONS):
+        return True
+    return False
 
 
 class PerfilGateMiddleware:
@@ -112,8 +153,9 @@ class PerfilGateMiddleware:
             return
 
         path = scope.get("path") or ""
+        method = scope.get("method") or "GET"
         if path.startswith("/api/"):
-            if is_dev_api_denied(path):
+            if is_dev_api_denied(path, method):
                 await self._forbid(scope, receive, send, "API fora do perfil dev")
                 return
         elif is_dev_page_denied(path):
