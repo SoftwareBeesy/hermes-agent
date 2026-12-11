@@ -1,0 +1,50 @@
+name: painel-deploy
+description: Publica o painel do dashboard (web_dist + temas + plugins) com backup verificado.
+sha256: "8912ddaef7e507cc9604231fffda534674a960b32bf3a0f2980c10c2c841262b"
+timeout_s: 1800
+args:
+  alvo: {flag: --alvo, kind: value, default: prod, pattern: '^(prod|lab)$'}
+  install_dir: {flag: --install-dir, kind: value, default: /home/beesy/.hermes/hermes-agent}
+  hermes_home: {flag: --hermes-home, kind: value, default: /home/beesy/.hermes}
+  port: {flag: --port, kind: value, default: '9120', pattern: '^[0-9]{2,5}$'}
+  kit_dir: {flag: --kit-dir, kind: value, default: /home/beesy/Projetos/Cursor/bee.bot}
+  expect_head: {flag: --expect-head, kind: value, pattern: '^[0-9a-f]{40}$'}
+  dist_src: {flag: --dist-src, kind: value}
+  backup_dir: {flag: --backup-dir, kind: value}
+  versao: {flag: --versao, kind: value}
+  tema_ativo: {flag: --tema-ativo, kind: value, default: beebot}
+  sem_plugins: {flag: --sem-plugins, kind: switch}
+  dry_run: {flag: --dry-run, kind: switch}
+exit_codes:
+  '0': ok
+  '2': aborted
+  # 3 de proposito sem mapa: vira failure e o executor chama o rollback
+smoke:
+  - type: http
+    url: http://127.0.0.1:{{port}}/api/dashboard/themes
+    expect: 200
+    retries: 3
+    interval_s: 2
+    timeout_s: 20
+  - type: http
+    url: http://127.0.0.1:{{port}}/api/dashboard/plugins
+    expect: 200
+    timeout_s: 20
+  - type: cmd
+    timeout_s: 60
+    expect_stdout: '^SMOKE OK$'
+    argv:
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        base='http://127.0.0.1:{{port}}'
+        themes="$(curl -fsS "$base/api/dashboard/themes")"
+        printf '%s' "$themes" | grep -q '"active": *"beebot"' || { echo "tema ativo nao e beebot" >&2; exit 1; }
+        curl -fsS "$base/api/dashboard/plugins" >/dev/null
+        asset="$(curl -fsS "$base/" | grep -o '/assets/index-[A-Za-z0-9_.-]*\.js' | head -1)"
+        [ -n "$asset" ] || { echo 'index sem /assets/index-*.js' >&2; exit 1; }
+        curl -fsS "$base$asset" >/dev/null
+        echo 'SMOKE OK'
+rollback:
+  runbook: painel-deploy-rollback

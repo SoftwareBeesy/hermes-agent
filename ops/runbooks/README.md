@@ -51,8 +51,54 @@ install-dir. Arquivos não rastreados sobrevivem ao checkout e ainda reprovam o 
 /bin/bash ops/runbooks/troca-origem-rollback.sh
 ```
 
-O script principal encaminha `--rollback` para este arquivo (e este aceita `--rollback`
-como no-op), então `troca-origem.sh --rollback` é válido.
+O script principal encaminha `--rollback` para este arquivo (e este aceita
+`--rollback` como no-op), então `troca-origem.sh --rollback` é válido.
+
+## painel-deploy
+
+Publica o painel do dashboard no install do Hermes: reconstrói o `web_dist` (ou copia um
+`--dist-src` já buildado), instala os temas Bee.Bot em `<hermes-home>/dashboard-themes`,
+instala o plugin do dashboard a partir do kit e roda o smoke embutido. **Antes de qualquer
+escrita** grava um backup verificado em `<hermes-home>/backups/painel/<ts>/`:
+`web_dist.tar.gz`, `dashboard-themes.tar.gz`, `plugins.tar.gz`, `SHA256SUMS` e `META.json`
+(com `expect_head` e o sha do `index.html` de então). Cada tar é conferido com
+`tar -tzf` e o `SHA256SUMS` com `sha256sum -c`; só depois o ponteiro `ULTIMO` é escrito —
+um backup incompleto nunca vira o backup do rollback.
+
+Componentes ausentes na hora do backup (instalação nova) não geram tar: gravam um marcador
+`AUSENTE-<componente>.txt` e o rollback sabe que deve **remover** em vez de restaurar.
+O `--apply` exige `--expect-head` (40-hex do `HEAD` esperado) e aborta com exit 2 se o
+`HEAD` real divergir, imprimindo os dois shas. Sem plugins no kit, exige `--sem-plugins`.
+
+Idempotência: tema com o mesmo sha e plugin com a mesma assinatura de diretório viram
+`igual`/`iguais` e não são reescritos. O `web_dist` é sempre rebuilt (ou recopiado), então
+rodar de novo é seguro. O smoke embutido confirma tema ativo, endpoint de plugins, e que o
+`index.html` servido bate byte a byte (após normalizar CRLF) com o local, incluindo o asset.
+
+```
+/bin/bash ops/runbooks/painel-deploy.sh --dry-run --expect-head <40-hex> --sem-plugins
+/bin/bash ops/runbooks/painel-deploy.sh --apply --expect-head <40-hex>
+/bin/bash ops/runbooks/painel-deploy.sh --smoke --port 9120
+```
+
+## painel-deploy-rollback
+
+Desfaz o `painel-deploy` restaurando o backup apontado por
+`<hermes-home>/backups/painel/ULTIMO`, ou por `--backup-dir`. Sem backup legível (arquivo
+ausente, `META.json` faltando ou já com `ROLLED_BACK`) é **no-op**: imprime
+`verdict:"nada a desfazer"` e sai 0, então pode rodar quantas vezes for preciso. O atual
+`web_dist` e os temas correntes são movidos para `<componente>.rollback-<ts>` antes de
+extrair, preservando a evidência. O `index.html` restaurado é conferido contra o sha
+gravado em `META.json`; divergência é exit 3. Os plugins instalados no deploy
+(`plugins-instalados.txt`) são removidos e o `plugins.tar.gz` é reextraído por cima.
+Depois do sucesso grava `ROLLED_BACK` e apaga o `ULTIMO`. O smoke só roda com `--smoke`
+(delega ao script principal).
+
+```
+/bin/bash ops/runbooks/painel-deploy-rollback.sh --dry-run
+/bin/bash ops/runbooks/painel-deploy-rollback.sh
+/bin/bash ops/runbooks/painel-deploy-rollback.sh --smoke --port 9120
+```
 
 ## Exit codes
 
