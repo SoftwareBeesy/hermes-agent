@@ -4,7 +4,9 @@ import {
   BRAND_NAV_ADVANCED_PATHS,
   BRAND_NAV_LABELS,
   BRAND_NAV_PRIMARY_PATHS,
+  brandLocaleDefault,
   partitionBrandNav,
+  profilesHeading,
 } from "./brandNav";
 
 interface TestItem {
@@ -64,6 +66,7 @@ describe("BRAND_NAV path tables", () => {
     expect(BRAND_NAV_PRIMARY_PATHS).toEqual([
       "/chat",
       "/profiles",
+      "/suites",
       "/kanban",
       "/cron",
     ]);
@@ -137,5 +140,61 @@ describe("partitionBrandNav", () => {
     expect(advanced.at(-1)?.path).toBe("/achievements");
     expect(advanced.at(-1)?.label).toBe("Achievements");
     expect(advanced).toHaveLength(ADVANCED_PATHS.length + 1);
+  });
+});
+
+describe("reserved /suites slot", () => {
+  it("labels /suites as Suítes", () => {
+    expect(BRAND_NAV_LABELS["/suites"]).toBe("Suítes");
+  });
+
+  it("puts /suites at the top between Bots and Tarefas when present", () => {
+    const withSuites = [...LAB, item("/suites", "Suites")];
+    const { primary } = partitionBrandNav(withSuites);
+
+    expect(primary.map((entry) => entry.label)).toEqual([
+      "Conversa",
+      "Bots",
+      "Suítes",
+      "Tarefas",
+      "Agenda",
+    ]);
+  });
+
+  it("omits the absent /suites slot, leaving the four primary items", () => {
+    const { primary } = partitionBrandNav(LAB);
+
+    expect(primary.map((entry) => entry.path)).toEqual([
+      "/chat",
+      "/profiles",
+      "/kanban",
+      "/cron",
+    ]);
+    expect(primary).toHaveLength(4);
+  });
+});
+
+describe("profilesHeading", () => {
+  it("says Bots when branded", () => {
+    expect(profilesHeading(true, "Perfis")).toBe("Bots");
+  });
+
+  it("keeps the fallback text off-brand", () => {
+    expect(profilesHeading(false, "Perfis")).toBe("Perfis");
+  });
+});
+
+describe("brandLocaleDefault", () => {
+  it("boots in pt when branded and never chosen", () => {
+    expect(brandLocaleDefault(true, null)).toBe("pt");
+  });
+
+  it("respects an explicit stored choice", () => {
+    expect(brandLocaleDefault(true, "en")).toBeNull();
+  });
+
+  it("never forces pt off-brand", () => {
+    expect(brandLocaleDefault(false, null)).toBeNull();
+    expect(brandLocaleDefault(false, "pt")).toBeNull();
   });
 });

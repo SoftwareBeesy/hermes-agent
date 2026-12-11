@@ -2,6 +2,7 @@
 export const BRAND_NAV_LABELS: Record<string, string> = {
   "/chat": "Conversa",
   "/profiles": "Bots",
+  "/suites": "Suítes",
   "/kanban": "Tarefas",
   "/cron": "Agenda",
   "/models": "Modelos",
@@ -21,10 +22,16 @@ export const BRAND_NAV_LABELS: Record<string, string> = {
   "/analytics": "Análise",
 };
 
-/** Always-visible items, in display order. */
+/**
+ * Always-visible items, in display order. "/suites" is reserved here so the
+ * suite page, once it arrives, slots in at the top between Bots and Tarefas
+ * without touching the menu again; while the route is missing it is simply
+ * absent (no dead link).
+ */
 export const BRAND_NAV_PRIMARY_PATHS = [
   "/chat",
   "/profiles",
+  "/suites",
   "/kanban",
   "/cron",
 ];
@@ -91,4 +98,20 @@ export function partitionBrandNav<T extends BrandNavItem>(
   }
 
   return { primary, advanced };
+}
+
+/** Brand shell heading for the profiles page: "Bots", or today's text off-brand. */
+export function profilesHeading(brand: boolean, fallback: string): string {
+  return brand ? "Bots" : fallback;
+}
+
+/**
+ * Locale the brand shell boots in: pt only when branded and the user never
+ * chose a locale. An explicit choice (stored) always wins.
+ */
+export function brandLocaleDefault(
+  brand: boolean,
+  stored: string | null,
+): "pt" | null {
+  return brand && stored == null ? "pt" : null;
 }

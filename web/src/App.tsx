@@ -70,7 +70,7 @@ import { useBelowBreakpoint } from "@nous-research/ui/hooks/use-below-breakpoint
 import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import { AuthWidget } from "@/components/AuthWidget";
 import { BrandMark, hasBrand, useBrandFavicon } from "@/components/BrandMark";
-import { partitionBrandNav } from "@/components/brandNav";
+import { brandLocaleDefault, partitionBrandNav } from "@/components/brandNav";
 import { PageHeaderProvider } from "@/contexts/PageHeaderProvider";
 import { useProfileScope } from "@/contexts/useProfileScope";
 import { ProfileSwitcher } from "@/components/ProfileSwitcher";
@@ -370,13 +370,23 @@ function buildRoutes(
 const SIDEBAR_COLLAPSED_KEY = "hermes-sidebar-collapsed";
 
 export default function App() {
-  const { t } = useI18n();
+  const { t, setLocale } = useI18n();
   const { pathname } = useLocation();
   const { profile } = useProfileScope();
   const { manifests, loading: pluginsLoading } = usePlugins(profile);
   const { theme } = useTheme();
   const brand = hasBrand(theme);
   useBrandFavicon(theme);
+  useEffect(() => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem("hermes-locale");
+    } catch {
+      /* localStorage may be unavailable in private browsing */
+    }
+    const l = brandLocaleDefault(brand, stored);
+    if (l) setLocale(l);
+  }, [brand, setLocale]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [advancedNavOpen, setAdvancedNavOpen] = useState(false);
   const closeMobile = useCallback(() => setMobileOpen(false), []);

@@ -31,6 +31,7 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { AttentionBadge, attentionState, attentionRowStyle } from "@/components/AttentionBadge";
 import { hasBrand } from "@/components/BrandMark";
+import { profilesHeading } from "@/components/brandNav";
 import { useAttention } from "@/lib/attention";
 import { useTheme } from "@/themes";
 import { useToast } from "@nous-research/ui/hooks/use-toast";
@@ -283,6 +284,7 @@ export default function ProfilesPage() {
   const { setEnd } = usePageHeader();
   const { setProfile } = useProfileScope();
   const { theme } = useTheme();
+  const brand = hasBrand(theme);
   const attention = useAttention();
 
   // Locale strings with English fallbacks. The enriched keys are optional in
@@ -1034,7 +1036,7 @@ export default function ProfilesPage() {
           className="flex items-center gap-2 text-muted-foreground"
         >
           <Users className="h-4 w-4" />
-          {t.profiles.allProfiles} ({profiles.length})
+          {profilesHeading(brand, t.profiles.allProfiles)} ({profiles.length})
         </H2>
 
         {profiles.length === 0 && (
