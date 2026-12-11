@@ -53,6 +53,8 @@ def page_headers(request: Request, html: str, headers: dict) -> dict:
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'none'",
-        "frame-ancestors 'none'",
+        # Web Desktop is framed by bee.ide on the same origin (https://bee.beesy.ia.br);
+        # same-origin is the accepted limit.
+        "frame-ancestors 'self'",
     ))
     return {**headers, "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff"}
