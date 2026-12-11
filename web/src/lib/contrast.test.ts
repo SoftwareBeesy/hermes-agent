@@ -6,15 +6,41 @@ import { contrastRatio } from "./contrast";
 
 const AA = 4.5;
 
+const css = readFileSync(
+  fileURLToPath(new URL("../index.css", import.meta.url)),
+  "utf8",
+);
+
+/** Value of a `--token: #RRGGBB` declaration inside any `:root` block. */
+function rootToken(name: string): string {
+  const rootBlocks = [...css.matchAll(/:root\s*\{([^}]*)\}/g)]
+    .map((match) => match[1])
+    .join("\n");
+  const match = new RegExp(
+    `--${name}:\\s*(#[0-9a-fA-F]{6})\\b`,
+  ).exec(rootBlocks);
+  if (!match) {
+    throw new Error(
+      `Could not find --${name} as a #RRGGBB value in a :root block of web/src/index.css`,
+    );
+  }
+  return match[1];
+}
+
 describe("attention badge contrast pairs", () => {
-  // Default pair guaranteed by `:root` in `web/src/index.css`. AA over the
-  // badge's own opaque background on any default theme.
+  // Default pairs are parsed from the `:root` block in `web/src/index.css`, so
+  // changing a token to a non-AA colour (e.g. `--bb-warning: #000000`) fails
+  // here instead of only in a hard-coded fixture.
   it("default warning pair is AA", () => {
-    expect(contrastRatio("#F2B35B", "#33240C")).toBeGreaterThanOrEqual(AA);
+    expect(
+      contrastRatio(rootToken("bb-warning"), rootToken("bb-warning-bg")),
+    ).toBeGreaterThanOrEqual(AA);
   });
 
   it("default danger pair is AA", () => {
-    expect(contrastRatio("#F28B8B", "#3A1717")).toBeGreaterThanOrEqual(AA);
+    expect(
+      contrastRatio(rootToken("bb-danger"), rootToken("bb-danger-bg")),
+    ).toBeGreaterThanOrEqual(AA);
   });
 
   // Brand theme fixture (`RELATORIO-CONTRASTE.md`): the beebot customCSS
@@ -26,14 +52,15 @@ describe("attention badge contrast pairs", () => {
   it("brand danger pair is AA", () => {
     expect(contrastRatio("#B42F2F", "#FBEAEA")).toBeGreaterThanOrEqual(AA);
   });
+
+  // Regression guard for #56: this harsher warning hue on the brand cream
+  // background must NOT be used as the brand text colour.
+  it("rejects the #56 warning hue on the brand background", () => {
+    expect(contrastRatio("#f2b35b", "#FDF3E4")).toBeLessThan(AA);
+  });
 });
 
 describe("index.css badge palette", () => {
-  const css = readFileSync(
-    fileURLToPath(new URL("../index.css", import.meta.url)),
-    "utf8",
-  );
-
   it("declares the single --bb-* token family", () => {
     expect(css).toContain("--bb-warning:");
     expect(css).toContain("--bb-warning-bg:");

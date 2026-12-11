@@ -76,6 +76,8 @@ export interface Translations {
   attention?: {
     waiting: string;
     failed: string;
+    waitingShort?: string;
+    failedShort?: string;
   };
 
   // ── App shell ──

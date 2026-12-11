@@ -52,6 +52,8 @@ export const pt: Translations = {
   attention: {
     waiting: "{count} pendente(s) esperando você",
     failed: "{count} falha(s)",
+    waitingShort: "{count} esperando você",
+    failedShort: "{count} falhou",
   },
 
   app: {
@@ -717,7 +719,7 @@ export const pt: Translations = {
     hide: "Ocultar",
     show: "Mostrar",
     attention: "Atenção",
-    tasksNeedAttention: "tarefas precisam de atenção",
+    tasksNeedAttention: "{n} tarefas precisam de atenção",
     taskNeedsAttention: "1 tarefa precisa de atenção",
     diagnostic: "diagnóstico",
     open: "Abrir",

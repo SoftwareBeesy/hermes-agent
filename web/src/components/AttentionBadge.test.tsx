@@ -13,8 +13,10 @@ vi.mock("@/i18n", () => ({
   useI18n: () => ({
     t: {
       attention: {
-        waiting: "{count} pending, waiting for you",
-        failed: "{count} failure(s)",
+        waiting: "{count} pendente(s) esperando você",
+        failed: "{count} falha(s)",
+        waitingShort: "{count} esperando você",
+        failedShort: "{count} falhou",
       },
     },
   }),
@@ -64,20 +66,52 @@ describe("AttentionBadge fallback colours", () => {
   it("keeps the icon, count and aria-label visible alongside the colour", () => {
     const html = renderToStaticMarkup(<AttentionBadge waiting={0} failed={2} />);
 
-    expect(html).toContain("2 failure(s)");
-    expect(html).toContain("aria-label=\"2 failure(s)\"");
+    expect(html).toContain("2 falha(s)");
+    expect(html).toContain("aria-label=\"2 falha(s)\"");
     expect(html).toContain("<span>2</span>");
+  });
+
+  it("renders the same DOM as before when showLabel is absent", () => {
+    const html = renderToStaticMarkup(<AttentionBadge waiting={4} failed={0} />);
+
+    expect(html).toContain("<span>4</span>");
+    expect(html).not.toContain(">4 esperando você<");
+    expect(html).not.toContain("title=");
+  });
+
+  it("adds the short label and tooltip when showLabel is set", () => {
+    const html = renderToStaticMarkup(
+      <AttentionBadge waiting={4} failed={0} showLabel />,
+    );
+
+    expect(html).toContain("4 esperando você");
+    expect(html).toContain('title="4 esperando você"');
+    expect(html).toContain('aria-label="4 pendente(s) esperando você"');
+  });
+
+  it("uses the failed short label and tooltip when showLabel is set", () => {
+    const html = renderToStaticMarkup(
+      <AttentionBadge waiting={0} failed={4} showLabel />,
+    );
+
+    expect(html).toContain("4 falhou");
+    expect(html).toContain('title="4 falhou"');
+    expect(html).toContain('aria-label="4 falha(s)"');
   });
 });
 
 describe("AttentionBadge exported styles", () => {
   it("routes text and border through the --bb-warning token", () => {
-    expect(WARNING_FG.startsWith("var(--bb-warning")).toBe(true);
+    expect(WARNING_FG).toMatch(
+      /^var\(--bb-warning,\s*var\(--color-foreground\)\)$/,
+    );
     expect(WARNING_BG.startsWith("var(--bb-warning-bg")).toBe(true);
   });
 
   it("routes text and border through the --bb-danger token", () => {
-    expect(DANGER_FG.startsWith("var(--bb-danger")).toBe(true);
+    expect(DANGER_FG).toMatch(
+      /^var\(--bb-danger,\s*var\(--color-foreground\)\)$/,
+    );
     expect(DANGER_BG.startsWith("var(--bb-danger-bg")).toBe(true);
   });
 });

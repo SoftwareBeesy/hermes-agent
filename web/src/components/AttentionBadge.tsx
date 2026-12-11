@@ -9,6 +9,8 @@ export interface AttentionBadgeProps {
   waiting: number;
   failed: number;
   size?: "sm" | "default";
+  /** Add a short text label and tooltip alongside the count (brand shell). */
+  showLabel?: boolean;
 }
 
 export const WARNING_BG =
@@ -51,6 +53,7 @@ export function AttentionBadge({
   waiting,
   failed,
   size = "default",
+  showLabel = false,
 }: AttentionBadgeProps) {
   const { t } = useI18n();
   if (waiting <= 0 && failed <= 0) return null;
@@ -68,6 +71,13 @@ export function AttentionBadge({
     "{count}",
     String(failed),
   );
+  const waitingShort = (
+    t.attention?.waitingShort ?? "{count} waiting for you"
+  ).replace("{count}", String(waiting));
+  const failedShort = (t.attention?.failedShort ?? "{count} failed").replace(
+    "{count}",
+    String(failed),
+  );
 
   return (
     <span className="inline-flex items-center gap-1">
@@ -81,9 +91,11 @@ export function AttentionBadge({
             border: WARNING_BORDER,
           }}
           aria-label={waitingLabel}
+          title={showLabel ? waitingShort : undefined}
         >
           <Clock className={icon} aria-hidden />
           <span>{waiting}</span>
+          {showLabel && <span>{waitingShort}</span>}
         </span>
       )}
       {failed > 0 && (
@@ -96,9 +108,11 @@ export function AttentionBadge({
             border: DANGER_BORDER,
           }}
           aria-label={failedLabel}
+          title={showLabel ? failedShort : undefined}
         >
           <TriangleAlert className={icon} aria-hidden />
           <span>{failed}</span>
+          {showLabel && <span>{failedShort}</span>}
         </span>
       )}
     </span>
