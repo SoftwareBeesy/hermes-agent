@@ -1,7 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { AttentionBadge } from "./AttentionBadge";
+import {
+  AttentionBadge,
+  DANGER_BG,
+  DANGER_FG,
+  WARNING_BG,
+  WARNING_FG,
+} from "./AttentionBadge";
 
 vi.mock("@/i18n", () => ({
   useI18n: () => ({
@@ -61,5 +67,17 @@ describe("AttentionBadge fallback colours", () => {
     expect(html).toContain("2 failure(s)");
     expect(html).toContain("aria-label=\"2 failure(s)\"");
     expect(html).toContain("<span>2</span>");
+  });
+});
+
+describe("AttentionBadge exported styles", () => {
+  it("routes text and border through the --bb-warning token", () => {
+    expect(WARNING_FG.startsWith("var(--bb-warning")).toBe(true);
+    expect(WARNING_BG.startsWith("var(--bb-warning-bg")).toBe(true);
+  });
+
+  it("routes text and border through the --bb-danger token", () => {
+    expect(DANGER_FG.startsWith("var(--bb-danger")).toBe(true);
+    expect(DANGER_BG.startsWith("var(--bb-danger-bg")).toBe(true);
   });
 });
