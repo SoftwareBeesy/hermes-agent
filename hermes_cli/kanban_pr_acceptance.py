@@ -221,13 +221,40 @@ def _gh_login_identity(profile_home: str | None) -> tuple[str | None, str]:
     return str(login), "profile" if proven else "ambient"
 
 
+_DEFAULT_RECOVERY = (
+    "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
+    "Use kanban_block if human input is needed; receipts remain on the task event log."
+)
+
+
+def acceptance_receipt(published_pr: str | None, assignee: str | None = None, *,
+                       recovery: str = _DEFAULT_RECOVERY) -> dict:
+    """O único esqueleto de recibo de aceitação: nenhum chamador lista chaves à mão."""
+    return {"ok": False, "classification": "missing", "head_sha": None,
+            "pr_url": published_pr, "checks": [],
+            "assignee": assignee, "gh_login": None, "gh_identity": "unknown",
+            "recovery": recovery}
+
+
+def stamp_identity(receipt: dict, assignee: str | None, *,
+                   profile_home: str | None = None) -> dict:
+    """Carimba qual login do gh respondeu, com procedência medida.
+
+    Best effort: nunca levanta e nunca muda o veredito do portão. Identidade não medida
+    fica ``unknown`` — nunca ``ambient``, que afirmaria uma procedência não lida.
+    """
+    receipt["assignee"] = assignee
+    try:
+        home = profile_home if profile_home is not None else _assignee_profile_home(assignee)
+        receipt["gh_login"], receipt["gh_identity"] = _gh_login_identity(home)
+    except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
+        receipt["gh_login"], receipt["gh_identity"] = None, "unknown"
+    return receipt
+
+
 def collect_acceptance(contract: str, published_pr: str | None,
                        assignee: str | None = None) -> dict:
-    receipt = {"ok": False, "classification": "missing", "head_sha": None,
-               "pr_url": published_pr, "checks": [],
-               "assignee": assignee, "gh_login": None, "gh_identity": "unknown",
-               "recovery": "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
-                           "Use kanban_block if human input is needed; receipts remain on the task event log."}
+    receipt = acceptance_receipt(published_pr, assignee)
     if is_placeholder_contract(contract):
         receipt["detail"] = (
             "The persisted completion contract is the documentation placeholder "
@@ -237,8 +264,8 @@ def collect_acceptance(contract: str, published_pr: str | None,
         )
         return receipt
     try:
-        profile_home = _assignee_profile_home(assignee)
-        receipt["gh_login"], receipt["gh_identity"] = _gh_login_identity(profile_home)
+        profile_home = _assignee_profile_home(assignee)   # estrito: perfil inexistente = auth
+        stamp_identity(receipt, assignee, profile_home=profile_home)
         declared = _PR.fullmatch(contract)
         url = contract if declared else published_pr
         match = _PR.fullmatch(url or "")
@@ -373,10 +400,26 @@ def collect_acceptance(contract: str, published_pr: str | None,
         return fault_receipt(receipt, None, assignee)
 
 
+def _login_phrase(receipt: dict, assignee: str | None) -> str:
+    """Frase de procedência: só afirma o que o carimbo mediu."""
+    identity, login = receipt.get("gh_identity"), receipt.get("gh_login")
+    if identity == "profile" and login:
+        return f"assignee profile {assignee!r}'s own gh login ({login})"
+    if identity == "ambient" and login:
+        return f"the ambient gh login ({login})"
+    if identity == "no-login":
+        if assignee:
+            return f"assignee profile {assignee!r}'s gh login reports no authenticated user"
+        return "a gh login that reports no authenticated user"
+    if assignee:
+        return f"an unmeasured gh login for assignee profile {assignee!r}"
+    return "a gh login whose provenance could not be measured"
+
+
 def fault_receipt(receipt: dict, exc: BaseException | None, assignee: str | None) -> dict:
     """Classifica uma leitura de aceitação falha no recibo do chamador: auth vs infra."""
     if isinstance(exc, _GateAuthError):
-        login = f"assignee profile {assignee!r}'s gh login" if assignee else "the ambient gh login"
+        login = _login_phrase(receipt, assignee)
         receipt.update(classification="auth",
                        detail=f"GitHub refused the acceptance read ({exc}) as {login}; "
                               "fix that profile's GitHub credentials/access to the repository, then retry completion.")
