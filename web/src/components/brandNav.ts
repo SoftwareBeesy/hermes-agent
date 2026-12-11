@@ -4,6 +4,7 @@ import type { Translations } from "@/i18n/types";
 export const BRAND_NAV_LABELS: Record<string, string> = {
   "/chat": "Conversa",
   "/profiles": "Bots",
+  "/suites": "Suítes",
   "/kanban": "Tarefas",
   "/cron": "Agenda",
   "/models": "Modelos",
@@ -23,10 +24,14 @@ export const BRAND_NAV_LABELS: Record<string, string> = {
   "/analytics": "Análise",
 };
 
+// `/suites` is reserved between Bots and Tarefas: no page exists yet, so
+// `partitionBrandNav` simply omits it today; when the suite page lands it slots
+// into the top of the menu without another edit here.
 /** Always-visible items, in display order. */
 export const BRAND_NAV_PRIMARY_PATHS = [
   "/chat",
   "/profiles",
+  "/suites",
   "/kanban",
   "/cron",
 ];
@@ -109,4 +114,20 @@ export function partitionBrandNav<T extends BrandNavItem>(
   }
 
   return { primary, advanced };
+}
+
+/** Brand shell renames the profiles page header to "Bots"; plain theme keeps `fallback`. */
+export function profilesHeading(brand: boolean, fallback: string): string {
+  return brand ? "Bots" : fallback;
+}
+
+/**
+ * Brand shell defaults to Portuguese only when the user never picked a locale
+ * (no stored choice). Once a choice exists, it always wins.
+ */
+export function brandLocaleDefault(
+  brand: boolean,
+  stored: string | null,
+): "pt" | null {
+  return brand && stored == null ? "pt" : null;
 }
