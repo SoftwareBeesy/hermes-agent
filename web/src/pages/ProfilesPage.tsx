@@ -29,6 +29,8 @@ import { api } from "@/lib/api";
 import type { ActiveProfileInfo, ProfileInfo } from "@/lib/api";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { AttentionBadge, attentionState, attentionRowStyle } from "@/components/AttentionBadge";
+import { useAttention } from "@/lib/attention";
 import { useToast } from "@nous-research/ui/hooks/use-toast";
 import { useConfirmDelete } from "@nous-research/ui/hooks/use-confirm-delete";
 import { useModalBehavior } from "@/hooks/useModalBehavior";
@@ -278,6 +280,7 @@ export default function ProfilesPage() {
   const { t } = useI18n();
   const { setEnd } = usePageHeader();
   const { setProfile } = useProfileScope();
+  const attention = useAttention();
 
   // Locale strings with English fallbacks. The enriched keys are optional in
   // the i18n type so untranslated locales don't break the build — they render
@@ -1046,8 +1049,18 @@ export default function ProfilesPage() {
             const isEditingDesc = editingDescFor === p.name;
             const isEditingModel = editingModelFor === p.name;
             const active = isActive(p);
+            const attentionCounts = attention.byAssignee[p.name];
+            const attentionLevel = attentionState(
+              attentionCounts?.waiting ?? 0,
+              attentionCounts?.failed ?? 0,
+            );
             return (
-              <Card key={p.name} className="h-full">
+              <Card
+                key={p.name}
+                className="h-full"
+                data-attention={attentionLevel}
+                style={attentionRowStyle(attentionLevel)}
+              >
                 <CardContent className="flex h-full flex-col gap-2 py-4">
                   {isRenaming ? (
                     <div className="flex flex-col gap-2">
@@ -1137,6 +1150,11 @@ export default function ProfilesPage() {
                                 : ""}
                             </Badge>
                           )}
+
+                          <AttentionBadge
+                            waiting={attentionCounts?.waiting ?? 0}
+                            failed={attentionCounts?.failed ?? 0}
+                          />
                         </div>
 
                         <ProfileActionsMenu
