@@ -364,6 +364,86 @@ def test_rebind_fault_receipt_never_claims_ambient_without_measuring(github, tmp
     assert receipt["assignee"] is None
 
 
+def _raise_probe(*_args, **_kwargs):
+    raise RuntimeError("identity probe unavailable (KANREBINDSTAMP1FIX1)")
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("fault,classification", [("auth", "auth"), ("api", "infra")])
+def test_rebind_fault_receipt_without_measured_identity_never_says_ambient(
+        github, tmp_path, monkeypatch, fault, classification):
+    import hermes_cli.kanban_pr_acceptance as acc
+
+    github["prs"] = _multi_pr_state()
+    _faulted_gh(monkeypatch, fault)
+    monkeypatch.setattr(acc, "_gh_login_identity", _raise_probe)
+
+    with connect() as conn:
+        tid = kb.create_task(conn, title=f"rebind unmeasured {fault}",
+                             completion_contract=CLOSED_PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": GREEN_PR_URL}) is False
+        task = kb.get_task(conn, tid)
+        receipt = _receipt(conn, tid)
+        rebound_events = conn.execute(
+            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+            (tid,)).fetchone()[0]
+    assert task.status != "done"
+    assert task.completion_contract == CLOSED_PR_URL
+    assert rebound_events == 0
+    assert receipt["classification"] == classification
+    assert receipt["assignee"] is None
+    assert receipt["gh_login"] is None
+    assert receipt["gh_identity"] == "unknown"
+    if classification == "auth":
+        assert "a gh login whose provenance could not be measured" in receipt["detail"]
+    else:
+        assert "GitHub acceptance evidence unavailable or incomplete" in receipt["detail"]
+    assert "ambient" not in receipt["detail"]
+    assert "own gh login" not in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_fault_receipt_reports_no_login_without_assignee(github, tmp_path, monkeypatch):
+    github["prs"] = _multi_pr_state()
+    github["user_exit4"].touch()
+    _faulted_gh(monkeypatch, "auth")
+
+    with connect() as conn:
+        tid = kb.create_task(conn, title="rebind no-login no assignee",
+                             completion_contract=CLOSED_PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": GREEN_PR_URL}) is False
+        receipt = _receipt(conn, tid)
+    assert receipt["gh_identity"] == "no-login"
+    assert receipt["gh_login"] is None
+    assert receipt["assignee"] is None
+    assert receipt["classification"] == "auth"
+    assert "reports no authenticated user" in receipt["detail"]
+    assert "ambient" not in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_fault_receipt_reports_no_login_with_profile(github, tmp_path, monkeypatch):
+    _profile_b(tmp_path)
+    github["prs"] = _multi_pr_state()
+    github["user_exit4"].touch()
+    _faulted_gh(monkeypatch, "auth")
+
+    with connect() as conn:
+        tid = kb.create_task(conn, title="rebind no-login with profile",
+                             completion_contract=CLOSED_PR_URL, assignee="b")
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": GREEN_PR_URL}) is False
+        receipt = _receipt(conn, tid)
+    assert receipt["gh_identity"] == "no-login"
+    assert receipt["gh_login"] is None
+    assert "assignee profile" in receipt["detail"]
+    assert "reports no authenticated user" in receipt["detail"]
+    assert "ambient" not in receipt["detail"]
+    assert "own gh login" not in receipt["detail"]
+
+
 @pytest.mark.platforms("linux")
 def test_rebind_fault_receipts_keep_the_same_keys_as_the_normal_path(github, tmp_path):
     _profile_b(tmp_path)
@@ -392,3 +472,8 @@ def test_rebind_fault_receipts_keep_the_same_keys_as_the_normal_path(github, tmp
             receipt_normal = _receipt(conn, tid)
 
     assert set(receipt_rebind) == set(receipt_normal)
+    for receipt in (receipt_rebind, receipt_normal):
+        assert receipt["assignee"] == "b"
+        assert receipt["gh_login"] == "b-login"
+        assert receipt["gh_identity"] == "profile"
+        assert receipt["classification"] == "auth"
