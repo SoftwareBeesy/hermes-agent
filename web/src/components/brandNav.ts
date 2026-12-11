@@ -2,6 +2,7 @@
 export const BRAND_NAV_LABELS: Record<string, string> = {
   "/chat": "Conversa",
   "/profiles": "Bots",
+  "/suites": "Suítes",
   "/kanban": "Tarefas",
   "/cron": "Agenda",
   "/models": "Modelos",
@@ -21,10 +22,13 @@ export const BRAND_NAV_LABELS: Record<string, string> = {
   "/analytics": "Análise",
 };
 
-/** Always-visible items, in display order. */
+// Always-visible items, in display order. `/suites` is reserved between Bots
+// and Tarefas: the item simply doesn't render until the suites page exists, so
+// adding it later needs no further menu change.
 export const BRAND_NAV_PRIMARY_PATHS = [
   "/chat",
   "/profiles",
+  "/suites",
   "/kanban",
   "/cron",
 ];
@@ -91,4 +95,17 @@ export function partitionBrandNav<T extends BrandNavItem>(
   }
 
   return { primary, advanced };
+}
+
+/** Header for the bots page: brand shell says "Bots", stock shell keeps `fallback`. */
+export function profilesHeading(brand: boolean, fallback: string): string {
+  return brand ? "Bots" : fallback;
+}
+
+/** Brand shell starts in pt-BR only when the user has never picked a locale. */
+export function brandLocaleDefault(
+  brand: boolean,
+  stored: string | null,
+): "pt" | null {
+  return brand && stored == null ? "pt" : null;
 }

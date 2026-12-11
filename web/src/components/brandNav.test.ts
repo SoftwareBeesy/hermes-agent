@@ -4,7 +4,9 @@ import {
   BRAND_NAV_ADVANCED_PATHS,
   BRAND_NAV_LABELS,
   BRAND_NAV_PRIMARY_PATHS,
+  brandLocaleDefault,
   partitionBrandNav,
+  profilesHeading,
 } from "./brandNav";
 
 interface TestItem {
@@ -64,10 +66,65 @@ describe("BRAND_NAV path tables", () => {
     expect(BRAND_NAV_PRIMARY_PATHS).toEqual([
       "/chat",
       "/profiles",
+      "/suites",
       "/kanban",
       "/cron",
     ]);
     expect(BRAND_NAV_ADVANCED_PATHS).toEqual(ADVANCED_PATHS);
+  });
+});
+
+describe("Suítes reservation", () => {
+  it("labels the reserved /suites path", () => {
+    expect(BRAND_NAV_LABELS["/suites"]).toBe("Suítes");
+  });
+
+  it("slots /suites between Bots and Tarefas when present", () => {
+    const withSuites = [...LAB, item("/suites")];
+    const { primary } = partitionBrandNav(withSuites);
+
+    expect(primary.map((entry) => entry.path)).toEqual([
+      "/chat",
+      "/profiles",
+      "/suites",
+      "/kanban",
+      "/cron",
+    ]);
+    expect(primary.map((entry) => entry.label)).toEqual([
+      "Conversa",
+      "Bots",
+      "Suítes",
+      "Tarefas",
+      "Agenda",
+    ]);
+  });
+
+  it("omits /suites without a dead link when absent", () => {
+    const { primary } = partitionBrandNav(LAB);
+
+    expect(primary.map((entry) => entry.path)).toEqual([
+      "/chat",
+      "/profiles",
+      "/kanban",
+      "/cron",
+    ]);
+    expect(primary).toHaveLength(4);
+  });
+});
+
+describe("profilesHeading", () => {
+  it("uses Bots under the brand and the fallback otherwise", () => {
+    expect(profilesHeading(true, "Perfis")).toBe("Bots");
+    expect(profilesHeading(false, "Perfis")).toBe("Perfis");
+  });
+});
+
+describe("brandLocaleDefault", () => {
+  it("picks pt only for a brand shell with no stored locale", () => {
+    expect(brandLocaleDefault(true, null)).toBe("pt");
+    expect(brandLocaleDefault(true, "en")).toBeNull();
+    expect(brandLocaleDefault(false, null)).toBeNull();
+    expect(brandLocaleDefault(false, "pt")).toBeNull();
   });
 });
 
