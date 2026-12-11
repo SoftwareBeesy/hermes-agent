@@ -3452,6 +3452,7 @@ Configuration for the [web dashboard](./features/web-dashboard.md) — visual th
 dashboard:
   theme: "default"            # "default" | "midnight" | "ember" | "mono" | "cyberpunk" | "rose"
   show_token_analytics: false # Re-enable the (local-estimate-only) token/cost analytics surfaces
+  perfil_menu: "admin"        # "admin" (every page) | "dev" (hide config pages; admin APIs 403)
   public_url: ""              # Full public authority for OAuth redirect_uri (env: HERMES_DASHBOARD_PUBLIC_URL)
   trusted_proxies: []         # Proxy IPs/CIDRs allowed to supply X-Forwarded-* headers
   oauth:                      # Portal OAuth gate (engaged with --host and not --insecure)
@@ -3476,6 +3477,7 @@ dashboard:
 
 - `theme` — dashboard visual theme.
 - `show_token_analytics` — off by default. The Analytics page and token/cost figures are a **local lower-bound estimate** (they exclude auxiliary calls, retries, fallbacks, and cache writes), so they can read far below the provider bill. Set `true` only if you understand they're not billing.
+- `perfil_menu` — `"admin"` (default) exposes every dashboard page. `"dev"` hides the configuration pages (Config, Env, Logs, Files, Analytics, Models, Skills, Plugins, MCP, Pairing, Channels, Webhooks, System, Sessões, Documentação) from the menu and answers those pages and their admin APIs with HTTP 403. The dev keeps the plugin apps mounted under `/api/plugins/*` (Na mesa, Suítes, Ondas, Foco) and a read-only `GET /api/config` (the SPA reads `dashboard.show_token_analytics`); the rest of the dashboard (chat, profiles, kanban, cron, suites, and the sessions API) stays available. The env var `HERMES_DASHBOARD_PERFIL_MENU`, when non-empty, overrides this value.
 - `public_url` — when set, this is the complete authority (scheme + host + optional path prefix) the OAuth `redirect_uri` is built from. Set it for deploys behind reverse proxies that don't reliably forward `X-Forwarded-*` headers. Leave empty to use proxy-header reconstruction.
 - `trusted_proxies` — IP addresses or bounded CIDR networks allowed to supply `X-Forwarded-Proto` and `X-Forwarded-For`. Loopback remains trusted automatically. Configure this when the TLS reverse proxy connects from another container or host. Prefer the proxy's exact IP; use a small dedicated network only when its address is dynamic. Wildcards and `/0` networks are rejected. The gateway's [Webapp](#webapp) listener reads the same list.
 - `oauth` / `basic_auth` / `drain_auth` — auth provider config read by the bundled dashboard-auth plugins. The drain secret itself is **not** set here; it's provisioned via the `HERMES_DASHBOARD_DRAIN_SECRET` env var. See [Web Dashboard](./features/web-dashboard.md) for full auth setup.

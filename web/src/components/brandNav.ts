@@ -1,4 +1,5 @@
 import type { Translations } from "@/i18n/types";
+import type { PerfilMenu } from "@/lib/perfil";
 
 /** PT-BR labels for the brand shell's sidebar, keyed by route path. */
 export const BRAND_NAV_LABELS: Record<string, string> = {
@@ -7,6 +8,9 @@ export const BRAND_NAV_LABELS: Record<string, string> = {
   "/suites": "Suítes",
   "/kanban": "Tarefas",
   "/cron": "Agenda",
+  "/na-mesa": "Na mesa",
+  "/ondas": "Ondas",
+  "/modo-foco": "Foco",
   "/models": "Modelos",
   "/logs": "Logs",
   "/plugins": "Plugins",
@@ -24,20 +28,31 @@ export const BRAND_NAV_LABELS: Record<string, string> = {
   "/analytics": "Análise",
 };
 
-// `/suites` is reserved between Bots and Tarefas: no page exists yet, so
-// `partitionBrandNav` simply omits it today; when the suite page lands it slots
-// into the top of the menu without another edit here.
-/** Always-visible items, in display order. */
-export const BRAND_NAV_PRIMARY_PATHS = [
+/** Admin top group, in display order. `/suites` is omitted until the page exists. */
+export const BRAND_NAV_ADMIN_TOP_PATHS = [
+  "/profiles",
+  "/na-mesa",
+  "/kanban",
+  "/ondas",
+  "/suites",
+];
+
+/** Dev top group: production surfaces only, no config pages. */
+export const BRAND_NAV_DEV_TOP_PATHS = [
   "/chat",
   "/profiles",
   "/suites",
   "/kanban",
-  "/cron",
+  "/na-mesa",
+  "/ondas",
 ];
 
-/** Items inside the collapsed "Avançado" group, in display order. */
-export const BRAND_NAV_ADVANCED_PATHS = [
+/** Second, lighter group under the top items. */
+export const BRAND_NAV_AGENDA_PATHS = ["/cron", "/modo-foco"];
+
+/** Admin-only configuration group, collapsed behind the gear. */
+export const BRAND_NAV_GEAR_PATHS = [
+  "/chat",
   "/models",
   "/logs",
   "/plugins",
@@ -78,42 +93,50 @@ export function brandNavLabel(
 }
 
 /**
- * Split the resolved sidebar into the brand shell's primary items and the
- * collapsed "Avançado" group. Pure and stable: every input item lands in
- * exactly one output list, order follows the path tables, and an unknown
- * path (a new plugin) is appended to the end of `advanced` in input order.
+ * Split the resolved sidebar into the brand shell's three groups.
+ *
+ * Admin puts `/chat` and the config pages behind the gear; dev keeps a short
+ * top menu plus agenda and renders no gear at all. Order follows the path
+ * tables; an unknown admin path (a plugin) is appended to `gear` in input
+ * order, while an unknown dev path is dropped.
  */
 export function partitionBrandNav<T extends BrandNavItem>(
   items: T[],
-): { primary: T[]; advanced: T[] } {
+  perfil: PerfilMenu = "admin",
+): { top: T[]; agenda: T[]; gear: T[] } {
   const byPath = new Map(items.map((item) => [item.path, item]));
-  const primaryPaths = new Set(BRAND_NAV_PRIMARY_PATHS);
-  const advancedPaths = new Set(BRAND_NAV_ADVANCED_PATHS);
+  const topPaths = perfil === "dev" ? BRAND_NAV_DEV_TOP_PATHS : BRAND_NAV_ADMIN_TOP_PATHS;
 
   const labelled = (item: T): T =>
     BRAND_NAV_LABELS[item.path]
       ? { ...item, label: BRAND_NAV_LABELS[item.path] }
       : item;
 
-  const primary: T[] = [];
-  for (const path of BRAND_NAV_PRIMARY_PATHS) {
-    const item = byPath.get(path);
-    if (item) primary.push(labelled(item));
-  }
+  const collect = (paths: readonly string[]): T[] => {
+    const out: T[] = [];
+    for (const path of paths) {
+      const item = byPath.get(path);
+      if (item) out.push(labelled(item));
+    }
+    return out;
+  };
 
-  const advanced: T[] = [];
-  for (const path of BRAND_NAV_ADVANCED_PATHS) {
-    const item = byPath.get(path);
-    if (item) advanced.push(labelled(item));
-  }
+  const top = collect(topPaths);
+  const agenda = collect(BRAND_NAV_AGENDA_PATHS);
+  const gear = perfil === "dev" ? [] : collect(BRAND_NAV_GEAR_PATHS);
 
-  for (const item of items) {
-    if (!primaryPaths.has(item.path) && !advancedPaths.has(item.path)) {
-      advanced.push(labelled(item));
+  if (perfil !== "dev") {
+    const known = new Set<string>([
+      ...topPaths,
+      ...BRAND_NAV_AGENDA_PATHS,
+      ...BRAND_NAV_GEAR_PATHS,
+    ]);
+    for (const item of items) {
+      if (!known.has(item.path)) gear.push(labelled(item));
     }
   }
 
-  return { primary, advanced };
+  return { top, agenda, gear };
 }
 
 /** Brand shell renames the profiles page header to "Bots"; plain theme keeps `fallback`. */
