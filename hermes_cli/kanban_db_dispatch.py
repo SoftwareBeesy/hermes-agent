@@ -109,6 +109,9 @@ _RESPAWN_GUARD_PR_URL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_RESPAWN_GUARD_PR_TARGET_MARKER_RE = re.compile(
+    r"(?im)^[ \t>*\-]*(?:opera_pr)[ \t]*:[ \t]*(\S+)")
+
 # (url, assignee) -> (expira_em_monotonic, estado). Single-threaded daemon: no lock.
 _PR_STATE_CACHE: dict[tuple[str, Optional[str]], tuple[float, Optional[str]]] = {}
 
@@ -1742,6 +1745,16 @@ def check_respawn_guard(
                 conn, "task_events", task_id, max(pr_times),
                 "AND kind IN ('assigned', 'changes_requested', 'review_reopened')", cols=", kind, payload", strict=True)):
             return None
+        # An operator ``unblocked`` STRICTLY after the newest PR mention is a
+        # deliberate "run it again": someone with authority saw the mention and
+        # re-queued the card. Holding past that is the deadlock (the card whose
+        # job is to merge the PR can never be born while the PR stays OPEN).
+        # Only ``unblocked`` counts — promoted/reclaimed/status/edited are the
+        # dispatcher's own writes, not a decision. Before any network probe.
+        if any(_rows_since(
+                conn, "task_events", task_id, max(pr_times),
+                "AND kind = 'unblocked'", strict=True)):
+            return None
         # Distinct URLs, newest comment first. Above the probe cap, fail closed
         # rather than fan out one ``gh`` call per URL.
         pr_urls: list[str] = []
@@ -1753,6 +1766,14 @@ def check_respawn_guard(
                     pr_urls.append(url)
         if len(pr_urls) > _RESPAWN_GUARD_PR_PROBE_LIMIT:
             return "active_pr"
+        # A URL the card DECLARES it is operating (``opera_pr:``) is the target
+        # of its own work, not another worker's delivery: holding it would
+        # deadlock the only worker that could merge it. Not probed, just dropped.
+        targets = _pr_target_urls(conn, task_id)
+        if targets:
+            pr_urls = [url for url in pr_urls if _normalise_pr_url(url) not in targets]
+        if not pr_urls:  # every cited PR is this card's declared target
+            return None
         states = [_pr_state_for_guard(url, row["assignee"]) for url in pr_urls]
         if all(state in ("MERGED", "CLOSED") for state in states):  # nothing left to duplicate
             return None
@@ -1793,6 +1814,41 @@ def _is_handoff_event(kind: str, payload: Optional[str]) -> bool:
         return False
     to = data.get("assignee")
     return bool(to) and "from" in data and data["from"] != to
+
+
+def _normalise_pr_url(url: str) -> str:
+    """Forma comparável de URL de PR (caixa, esquema, www, barra final, pontuação)."""
+    normalized = (url or "").strip().strip("<>()[]`'\"").rstrip("/.,;)").lower()
+    if normalized.startswith("http://"):
+        normalized = "https://" + normalized[len("http://"):]
+    if normalized.startswith("https://www."):
+        normalized = "https://" + normalized[len("https://www."):]
+    return normalized
+
+
+def _pr_target_urls(conn: sqlite3.Connection, task_id: str) -> set[str]:
+    """URLs que o próprio card declara operar (alvo do trabalho), via `opera_pr:`.
+
+    Lê `tasks.body` e `task_comments.body` do card. Best-effort: qualquer erro de
+    leitura devolve conjunto vazio, e o guard segue segurando (fail-closed).
+    Só aceita token que case com `_RESPAWN_GUARD_PR_URL_RE`.
+    """
+    try:
+        task_row = conn.execute(
+            "SELECT COALESCE(body,'') FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()
+        comment_rows = conn.execute(
+            "SELECT COALESCE(body,'') FROM task_comments WHERE task_id = ?", (task_id,)
+        ).fetchall()
+    except Exception:  # health: allow BLE001 -- fail-closed: a read error keeps the guard holding
+        return set()
+    bodies = ([task_row[0]] if task_row is not None else []) + [row[0] for row in comment_rows]
+    targets: set[str] = set()
+    for body in bodies:
+        for token in _RESPAWN_GUARD_PR_TARGET_MARKER_RE.findall(_kb._lossy_text(body) or ""):
+            if _RESPAWN_GUARD_PR_URL_RE.match(token):
+                targets.add(_normalise_pr_url(token))
+    return targets
 
 
 def _profile_exists_fn() -> Optional[Callable[[str], bool]]:

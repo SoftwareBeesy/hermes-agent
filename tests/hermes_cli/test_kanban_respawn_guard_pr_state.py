@@ -182,3 +182,66 @@ def test_unimportable_acceptance_module_fails_closed(conn, monkeypatch) -> None:
     task_id = _card(conn, "import-broken-module", urls=(PR1,))
     monkeypatch.setitem(sys.modules, "hermes_cli.kanban_pr_acceptance", None)
     assert kbd.check_respawn_guard(conn, task_id) == "active_pr"
+
+
+def _comment(conn, task_id, body: str, at: int) -> None:
+    conn.execute(
+        "INSERT INTO task_comments (task_id, author, body, created_at) VALUES (?, 'dev', ?, ?)",
+        (task_id, body, at),
+    )
+
+
+def _event(conn, task_id, kind: str, at: int) -> None:
+    conn.execute(
+        "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, ?, '{}', ?)",
+        (task_id, kind, at),
+    )
+
+
+def test_declared_target_pr_frees(conn, monkeypatch) -> None:
+    task_id = _card(conn, "declared-target", urls=(PR1,))
+    _comment(conn, task_id, f"opera_pr: {PR1}", int(time.time()))
+    calls = _patch_states(monkeypatch, "OPEN")
+    assert kbd.check_respawn_guard(conn, task_id) is None
+    assert calls == []
+
+
+def test_declared_target_does_not_free_third_party_pr(conn, monkeypatch) -> None:
+    task_id = _card(conn, "declared-other", urls=(PR1,))
+    _comment(conn, task_id, f"opera_pr: {PR2}", int(time.time()))
+    calls = _patch_states(monkeypatch, "OPEN")
+    assert kbd.check_respawn_guard(conn, task_id) == "active_pr"
+    assert calls == [PR1]
+
+
+def test_operator_unblock_after_mention_frees(conn, monkeypatch) -> None:
+    stamp = int(time.time())
+    task_id = _card(conn, "unblock-after", urls=(PR1,), at=stamp)
+    _event(conn, task_id, "unblocked", stamp + 1)
+    calls = _patch_states(monkeypatch, "OPEN")
+    assert kbd.check_respawn_guard(conn, task_id) is None
+    assert calls == []
+
+
+def test_unblock_before_mention_still_holds(conn, monkeypatch) -> None:
+    stamp = int(time.time())
+    task_id = _card(conn, "unblock-before", urls=(PR1,), at=stamp)
+    _event(conn, task_id, "unblocked", stamp - 100)
+    _patch_states(monkeypatch, "OPEN")
+    assert kbd.check_respawn_guard(conn, task_id) == "active_pr"
+
+
+@pytest.mark.parametrize("kind", ["promoted", "reclaimed", "status", "edited"])
+def test_dispatcher_events_after_mention_do_not_free(conn, monkeypatch, kind) -> None:
+    stamp = int(time.time())
+    task_id = _card(conn, f"dispatcher-{kind}", urls=(PR1,), at=stamp)
+    _event(conn, task_id, kind, stamp + 1)
+    _patch_states(monkeypatch, "OPEN")
+    assert kbd.check_respawn_guard(conn, task_id) == "active_pr"
+
+
+def test_malformed_target_marker_stays_closed(conn, monkeypatch) -> None:
+    task_id = _card(conn, "malformed-target", urls=(PR1,))
+    _comment(conn, task_id, "opera_pr: https://example.com/x", int(time.time()))
+    _patch_states(monkeypatch, "OPEN")
+    assert kbd.check_respawn_guard(conn, task_id) == "active_pr"

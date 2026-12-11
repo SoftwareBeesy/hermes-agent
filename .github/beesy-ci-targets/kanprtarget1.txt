@@ -1,0 +1,4 @@
+# KANPRTARGET1 (P-12) — o guard active_pr não segura o PR que o card declara operar
+# (`opera_pr:`) nem depois de um `unblocked` do operador posterior à menção.
+tests/hermes_cli/test_kanban_respawn_guard_pr_state.py
+tests/hermes_cli/test_kanban_review_lifecycle_complete.py
