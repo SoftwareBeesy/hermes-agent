@@ -1,3 +1,5 @@
+import type { Translations } from "@/i18n/types";
+
 /** PT-BR labels for the brand shell's sidebar, keyed by route path. */
 export const BRAND_NAV_LABELS: Record<string, string> = {
   "/chat": "Conversa",
@@ -52,6 +54,22 @@ interface BrandNavItem {
   path: string;
   label: string;
   labelKey?: string;
+}
+
+/**
+ * Resolve a nav item's visible label. The brand shell prefers its own PT-BR
+ * route label over the locale string (`Chat` → `Conversa`), while a plain
+ * theme keeps resolving from the locale exactly as before.
+ */
+export function brandNavLabel(
+  item: BrandNavItem,
+  brand: boolean,
+  t: Pick<Translations, "app">,
+): string {
+  const localized = item.labelKey
+    ? (((t.app.nav as Record<string, string>)[item.labelKey]) ?? item.label)
+    : item.label;
+  return brand ? (BRAND_NAV_LABELS[item.path] ?? localized) : localized;
 }
 
 /**

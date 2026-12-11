@@ -70,7 +70,7 @@ import { useBelowBreakpoint } from "@nous-research/ui/hooks/use-below-breakpoint
 import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import { AuthWidget } from "@/components/AuthWidget";
 import { BrandMark, hasBrand, useBrandFavicon } from "@/components/BrandMark";
-import { partitionBrandNav } from "@/components/brandNav";
+import { brandNavLabel, partitionBrandNav } from "@/components/brandNav";
 import { PageHeaderProvider } from "@/contexts/PageHeaderProvider";
 import { useProfileScope } from "@/contexts/useProfileScope";
 import { ProfileSwitcher } from "@/components/ProfileSwitcher";
@@ -843,7 +843,7 @@ function ProfileKeyedRoutes({ children }: { children: ReactNode }) {
   return <div key={profile || "__own__"} className="contents">{children}</div>;
 }
 
-function SidebarNavLink({
+export function SidebarNavLink({
   closeMobile,
   collapsed,
   item,
@@ -851,13 +851,11 @@ function SidebarNavLink({
   brand = false,
   t,
 }: SidebarNavLinkProps) {
-  const { path, label, labelKey, icon: Icon } = item;
+  const { path, icon: Icon } = item;
   const [hovered, setHovered] = useState(false);
   const [tooltipAnchor, setTooltipAnchor] = useState<HTMLElement | null>(null);
 
-  const navLabel = labelKey
-    ? ((t.app.nav as Record<string, string>)[labelKey] ?? label)
-    : label;
+  const navLabel = brandNavLabel(item, brand, t);
   const showTooltip = (event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
     setHovered(true);
     setTooltipAnchor(event.currentTarget);
@@ -944,7 +942,7 @@ interface BrandNavBrandProps {
 }
 
 /** Brand-shell nav: a short primary list plus a collapsed "Avançado" group. */
-function BrandNavBrand({
+export function BrandNavBrand({
   advancedOpen,
   advanced,
   closeMobile,
@@ -984,7 +982,14 @@ function BrandNavBrand({
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-midground",
         )}
       >
-        <span>Avançado</span>
+        <span
+          className={cn(
+            "truncate transition-opacity duration-300",
+            collapsed ? "lg:opacity-0" : "lg:opacity-100",
+          )}
+        >
+          Avançado
+        </span>
         <ChevronDown
           aria-hidden
           className={cn(

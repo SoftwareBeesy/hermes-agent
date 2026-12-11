@@ -39,10 +39,10 @@ export function SidebarFooter({ status }: SidebarFooterProps) {
         }
       />
 
-      {!brand && (
-        <PluginSlot
-          name="footer-right"
-          fallback={
+      <PluginSlot
+        name="footer-right"
+        fallback={
+          brand ? null : (
             <a
               href="https://nousresearch.com"
               target="_blank"
@@ -56,9 +56,9 @@ export function SidebarFooter({ status }: SidebarFooterProps) {
             >
               {t.app.footer.org}
             </a>
-          }
-        />
-      )}
+          )
+        }
+      />
     </div>
   );
 }
