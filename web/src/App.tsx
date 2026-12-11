@@ -254,7 +254,7 @@ function resolveIcon(name: string): ComponentType<{ className?: string }> {
   return ICON_MAP[name] ?? Puzzle;
 }
 
-function buildNavItems(
+export function buildNavItems(
   builtIn: NavItem[],
   manifests: PluginManifest[],
 ): NavItem[] {
@@ -268,6 +268,7 @@ function buildNavItems(
       path: manifest.tab.path,
       label: manifest.label,
       icon: resolveIcon(manifest.icon),
+      plugin: true,
     };
 
     const pos = manifest.tab.position ?? "end";
@@ -289,20 +290,16 @@ function buildNavItems(
   return items;
 }
 
-/** Split merged nav into built-in sidebar entries vs plugin tabs, preserving plugin order hints. */
-function partitionSidebarNav(
+/**
+ * Final sidebar nav in the order `buildNavItems()` resolved. Plugin items stay
+ * interleaved where their `position` placed them; the `plugin` flag marks which
+ * entries came from a plugin manifest instead of regrouping them into a tail.
+ */
+export function partitionSidebarNav(
   builtIn: NavItem[],
   manifests: PluginManifest[],
-): { coreItems: NavItem[]; pluginItems: NavItem[] } {
-  const merged = buildNavItems(builtIn, manifests);
-  const builtinPaths = new Set(builtIn.map((i) => i.path));
-  const coreItems: NavItem[] = [];
-  const pluginItems: NavItem[] = [];
-  for (const item of merged) {
-    if (builtinPaths.has(item.path)) coreItems.push(item);
-    else pluginItems.push(item);
-  }
-  return { coreItems, pluginItems };
+): { items: NavItem[] } {
+  return { items: buildNavItems(builtIn, manifests) };
 }
 
 function buildRoutes(
@@ -664,7 +661,7 @@ export default function App() {
               aria-label={t.app.navigation}
             >
               <ul className="flex flex-col">
-                {sidebarNav.coreItems.map((item) => (
+                {sidebarNav.items.map((item) => (
                   <SidebarNavLink
                     closeMobile={closeMobile}
                     collapsed={isDesktopCollapsed}
@@ -675,14 +672,6 @@ export default function App() {
                   />
                 ))}
               </ul>
-
-              <SidebarPluginNav
-                closeMobile={closeMobile}
-                collapsed={isDesktopCollapsed}
-                items={sidebarNav.pluginItems}
-                t={t}
-                tooltipWarmRef={tooltipWarmRef}
-              />
             </nav>
 
             <CockpitSidebarSlot layoutVariant={layoutVariant} />
@@ -916,38 +905,6 @@ function SidebarNavLink({
         <SidebarTooltip anchor={tooltipAnchor} label={navLabel} warmRef={tooltipWarmRef} />
       )}
     </li>
-  );
-}
-
-function SidebarPluginNav({
-  items,
-  ...linkProps
-}: Omit<SidebarNavLinkProps, "item"> & { items: NavItem[] }) {
-  if (items.length === 0) return null;
-
-  return (
-    <div
-      aria-labelledby="hermes-sidebar-plugin-nav-heading"
-      className="flex flex-col border-t border-current/10 pb-2"
-      role="group"
-    >
-      <span
-        className={cn(
-          "px-5 pt-2.5 pb-1",
-          "font-sans text-display text-xs tracking-[0.12em] text-text-tertiary",
-          linkProps.collapsed && "lg:hidden",
-        )}
-        id="hermes-sidebar-plugin-nav-heading"
-      >
-        {linkProps.t.app.pluginNavSection}
-      </span>
-
-      <ul className="flex flex-col">
-        {items.map((item) => (
-          <SidebarNavLink {...linkProps} item={item} key={item.path} />
-        ))}
-      </ul>
-    </div>
   );
 }
 
@@ -1373,6 +1330,7 @@ interface NavItem {
   label: string;
   labelKey?: string;
   path: string;
+  plugin?: boolean;
 }
 
 interface SidebarIconWithTooltipProps {
