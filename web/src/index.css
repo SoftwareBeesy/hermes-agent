@@ -104,6 +104,16 @@
      these as `--series-input-token` / `--series-output-token`. */
   --series-input-token: #ffe6cb;
   --series-output-token: #34d399;
+
+  /* Paleta do badge de atenção para temas que não definem a sua.
+     O customCSS de um tema escreve estas variáveis inline em <html> e vence
+     (inline > :root). Um par só para os dois temas padrão, de propósito: o
+     --color-warning claro (#ffbd38) é cor de superfície, não serve de texto;
+     este par é AA sobre o próprio fundo opaco em qualquer tema padrão. */
+  --bb-warning: #F2B35B;
+  --bb-warning-bg: #33240C;
+  --bb-danger: #F28B8B;
+  --bb-danger-bg: #3A1717;
 }
 
 /* Theme tokens cascade into the document root so every descendant inherits

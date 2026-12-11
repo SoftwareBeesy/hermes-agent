@@ -11,18 +11,18 @@ export interface AttentionBadgeProps {
   size?: "sm" | "default";
 }
 
-const WARNING_BG =
+export const WARNING_BG =
   "var(--bb-warning-bg, color-mix(in srgb, var(--color-warning) 14%, transparent))";
 // Theme tokens win when defined. Without them the fallback text/icon is the
 // neutral foreground, the pair that passes WCAG AA on both default themes
 // regardless of the harsher semantic hue.
-const WARNING_FG = "var(--bb-warning, var(--color-foreground))";
-const DANGER_BG =
+export const WARNING_FG = "var(--bb-warning, var(--color-foreground))";
+export const DANGER_BG =
   "var(--bb-danger-bg, color-mix(in srgb, var(--color-destructive) 14%, transparent))";
-const DANGER_FG = "var(--bb-danger, var(--color-foreground))";
+export const DANGER_FG = "var(--bb-danger, var(--color-foreground))";
 // Keep the colour signal in the border when the text falls back to foreground.
-const WARNING_BORDER = "1px solid var(--bb-warning, var(--color-warning))";
-const DANGER_BORDER = "1px solid var(--bb-danger, var(--color-destructive))";
+export const WARNING_BORDER = "1px solid var(--bb-warning, var(--color-warning))";
+export const DANGER_BORDER = "1px solid var(--bb-danger, var(--color-destructive))";
 
 /** Failure dominates when a card is both waiting and failed. */
 export function attentionState(
