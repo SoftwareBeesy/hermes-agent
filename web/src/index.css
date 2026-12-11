@@ -204,6 +204,29 @@ code { font-size: 0.875rem; }
   --radius-xl: calc(var(--theme-radius) + 4px);
 }
 
+/* Attention badge fallback palettes. The designed `--bb-*-fg`/`-bg` pairs
+   replace the old `--color-foreground` improvisation; every pair below is
+   AA-proven in the brand's RELATORIO-CONTRASTE.md. `theme.name` is mirrored
+   onto `html[data-theme]` by ThemeProvider, so the light default gets its
+   own block while the dark default keeps the `:root` values. A theme that
+   defines its own `--bb-*` tokens (the brand theme) still wins because its
+   customCSS lands later in the cascade. */
+:root {
+  /* Dark default theme (Hermes Teal). */
+  --bb-warning-fg: #F2B35B;
+  --bb-warning-bg: #33240C;
+  --bb-danger-fg: #F28B8B;
+  --bb-danger-bg: #3A1717;
+}
+
+:root[data-theme="nous-blue"] {
+  /* Light default theme. */
+  --bb-warning-fg: #9A5B0F;
+  --bb-warning-bg: #FDF3E4;
+  --bb-danger-fg: #B42F2F;
+  --bb-danger-bg: #FBEAEA;
+}
+
 
 /* Collapsed sidebar tooltip entrance — skipped when moving between items. */
 @keyframes sidebar-tooltip-in {

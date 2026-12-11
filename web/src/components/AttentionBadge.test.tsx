@@ -24,35 +24,37 @@ function badgeStyle(state: "waiting" | "failed"): string {
   return style.replace(/\s+/g, "");
 }
 
-describe("AttentionBadge fallback colours", () => {
-  it("uses foreground text with the danger border when no --bb-* token exists", () => {
+describe("AttentionBadge palette tokens", () => {
+  it("reads the designed danger tokens for text, background and border", () => {
     const style = badgeStyle("failed");
 
-    expect(style).toContain("color:var(--bb-danger,var(--color-foreground))");
-    expect(style).toContain(
-      "border:1pxsolidvar(--bb-danger,var(--color-destructive))",
-    );
-    expect(style).not.toContain("color:var(--bb-danger,var(--color-destructive))");
+    expect(style).toContain("color:var(--bb-danger-fg,var(--color-foreground))");
     expect(style).toContain("background-color:var(--bb-danger-bg,color-mix");
+    expect(style).toContain(
+      "border:1pxsolidvar(--bb-danger-fg,var(--bb-danger,var(--color-destructive)))",
+    );
+    // No semantics-colour text fallback: the designed fg pair owns the text.
+    expect(style).not.toContain("color:var(--bb-danger,var(--color-destructive))");
   });
 
-  it("uses foreground text with the warning border when no --bb-* token exists", () => {
+  it("reads the designed warning tokens for text, background and border", () => {
     const style = badgeStyle("waiting");
 
-    expect(style).toContain("color:var(--bb-warning,var(--color-foreground))");
+    expect(style).toContain("color:var(--bb-warning-fg,var(--color-foreground))");
+    expect(style).toContain("background-color:var(--bb-warning-bg,color-mix");
     expect(style).toContain(
-      "border:1pxsolidvar(--bb-warning,var(--color-warning))",
+      "border:1pxsolidvar(--bb-warning-fg,var(--bb-warning,var(--color-warning)))",
     );
     expect(style).not.toContain("color:var(--bb-warning,var(--color-warning))");
   });
 
-  it("lets a defined --bb-danger token win over the foreground fallback", () => {
-    const style = badgeStyle("failed");
-
-    // The token is the first argument of every `var()` pair, so a theme that
-    // defines --bb-danger overrides both the text and the border fallback.
-    expect(style).toContain("color:var(--bb-danger,");
-    expect(style).toContain("border:1pxsolidvar(--bb-danger,");
+  it("keeps the --bb-* token as the first argument of every var()", () => {
+    for (const state of ["waiting", "failed"] as const) {
+      const style = badgeStyle(state);
+      expect(style).toContain("color:var(--bb-");
+      expect(style).toContain("background-color:var(--bb-");
+      expect(style).toContain("border:1pxsolidvar(--bb-");
+    }
   });
 
   it("keeps the icon, count and aria-label visible alongside the colour", () => {

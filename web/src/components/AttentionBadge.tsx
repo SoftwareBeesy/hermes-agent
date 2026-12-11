@@ -13,16 +13,20 @@ export interface AttentionBadgeProps {
 
 const WARNING_BG =
   "var(--bb-warning-bg, color-mix(in srgb, var(--color-warning) 14%, transparent))";
-// Theme tokens win when defined. Without them the fallback text/icon is the
-// neutral foreground, the pair that passes WCAG AA on both default themes
-// regardless of the harsher semantic hue.
-const WARNING_FG = "var(--bb-warning, var(--color-foreground))";
+// Default themes define the designed `--bb-*-fg`/`-bg` pairs in index.css;
+// `--color-foreground` is only the last-resort fallback for themes that
+// define neither pair. A theme (e.g. the brand one) that defines its own
+// tokens wins because the token is always the first `var()` argument.
+const WARNING_FG = "var(--bb-warning-fg, var(--color-foreground))";
 const DANGER_BG =
   "var(--bb-danger-bg, color-mix(in srgb, var(--color-destructive) 14%, transparent))";
-const DANGER_FG = "var(--bb-danger, var(--color-foreground))";
-// Keep the colour signal in the border when the text falls back to foreground.
-const WARNING_BORDER = "1px solid var(--bb-warning, var(--color-warning))";
-const DANGER_BORDER = "1px solid var(--bb-danger, var(--color-destructive))";
+const DANGER_FG = "var(--bb-danger-fg, var(--color-foreground))";
+// The border keeps the colour signal with the designed foreground token,
+// then the brand's base token, before the semantic hue.
+const WARNING_BORDER =
+  "1px solid var(--bb-warning-fg, var(--bb-warning, var(--color-warning)))";
+const DANGER_BORDER =
+  "1px solid var(--bb-danger-fg, var(--bb-danger, var(--color-destructive)))";
 
 /** Failure dominates when a card is both waiting and failed. */
 export function attentionState(

@@ -348,6 +348,10 @@ function applyTheme(theme: DashboardTheme) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
 
+  // Expose the active theme name so CSS can give per-theme defaults (e.g. the
+  // light theme's attention-badge palette) without fighting inline styles.
+  root.dataset.theme = theme.name;
+
   // Clear any overrides from a previous theme before applying the new set.
   for (const cssVar of ALL_OVERRIDE_VARS) {
     root.style.removeProperty(cssVar);
