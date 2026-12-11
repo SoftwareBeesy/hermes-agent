@@ -3,9 +3,13 @@ import type { StatusResponse } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { PluginSlot } from "@/plugins";
+import { hasBrand } from "@/components/BrandMark";
+import { useTheme } from "@/themes";
 
 export function SidebarFooter({ status }: SidebarFooterProps) {
   const { t } = useI18n();
+  const { theme } = useTheme();
+  const brand = hasBrand(theme);
 
   return (
     <div
@@ -18,32 +22,43 @@ export function SidebarFooter({ status }: SidebarFooterProps) {
       <PluginSlot
         name="footer-left"
         fallback={
-          <Typography
-            className="font-mono-ui text-xs tabular-nums tracking-[0.08em] text-text-tertiary lowercase"
-          >
-            {status?.version != null ? `v${status.version}` : "—"}
-          </Typography>
+          brand ? (
+            <Typography
+              className="font-mono-ui text-xs tabular-nums tracking-[0.08em] text-text-tertiary"
+              data-brand-footer="version"
+            >
+              {status?.version != null ? `Bee.Bot v${status.version}` : "Bee.Bot —"}
+            </Typography>
+          ) : (
+            <Typography
+              className="font-mono-ui text-xs tabular-nums tracking-[0.08em] text-text-tertiary lowercase"
+            >
+              {status?.version != null ? `v${status.version}` : "—"}
+            </Typography>
+          )
         }
       />
 
-      <PluginSlot
-        name="footer-right"
-        fallback={
-          <a
-            href="https://nousresearch.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={cn(
-              "font-sans text-display text-xs tracking-[0.12em] text-midground",
-              "inline-flex items-center min-h-[24px]",
-              "transition-opacity hover:opacity-90",
-              "focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-midground/40",
-            )}
-          >
-            {t.app.footer.org}
-          </a>
-        }
-      />
+      {!brand && (
+        <PluginSlot
+          name="footer-right"
+          fallback={
+            <a
+              href="https://nousresearch.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(
+                "font-sans text-display text-xs tracking-[0.12em] text-midground",
+                "inline-flex items-center min-h-[24px]",
+                "transition-opacity hover:opacity-90",
+                "focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-midground/40",
+              )}
+            >
+              {t.app.footer.org}
+            </a>
+          }
+        />
+      )}
     </div>
   );
 }

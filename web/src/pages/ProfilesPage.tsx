@@ -30,7 +30,9 @@ import type { ActiveProfileInfo, ProfileInfo } from "@/lib/api";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { AttentionBadge, attentionState, attentionRowStyle } from "@/components/AttentionBadge";
+import { hasBrand } from "@/components/BrandMark";
 import { useAttention } from "@/lib/attention";
+import { useTheme } from "@/themes";
 import { useToast } from "@nous-research/ui/hooks/use-toast";
 import { useConfirmDelete } from "@nous-research/ui/hooks/use-confirm-delete";
 import { useModalBehavior } from "@/hooks/useModalBehavior";
@@ -280,6 +282,7 @@ export default function ProfilesPage() {
   const { t } = useI18n();
   const { setEnd } = usePageHeader();
   const { setProfile } = useProfileScope();
+  const { theme } = useTheme();
   const attention = useAttention();
 
   // Locale strings with English fallbacks. The enriched keys are optional in
@@ -1154,6 +1157,7 @@ export default function ProfilesPage() {
                           <AttentionBadge
                             waiting={attentionCounts?.waiting ?? 0}
                             failed={attentionCounts?.failed ?? 0}
+                            showLabel={hasBrand(theme)}
                           />
                         </div>
 

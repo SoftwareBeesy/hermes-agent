@@ -24,6 +24,7 @@ import {
   Activity,
   BarChart3,
   BookOpen,
+  ChevronDown,
   Clock,
   Code,
   Cpu,
@@ -69,6 +70,7 @@ import { useBelowBreakpoint } from "@nous-research/ui/hooks/use-below-breakpoint
 import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import { AuthWidget } from "@/components/AuthWidget";
 import { BrandMark, hasBrand, useBrandFavicon } from "@/components/BrandMark";
+import { partitionBrandNav } from "@/components/brandNav";
 import { PageHeaderProvider } from "@/contexts/PageHeaderProvider";
 import { useProfileScope } from "@/contexts/useProfileScope";
 import { ProfileSwitcher } from "@/components/ProfileSwitcher";
@@ -376,6 +378,7 @@ export default function App() {
   const brand = hasBrand(theme);
   useBrandFavicon(theme);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [advancedNavOpen, setAdvancedNavOpen] = useState(false);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
   const [collapsed, setCollapsed] = useState(() => {
@@ -469,6 +472,10 @@ export default function App() {
   const sidebarNav = useMemo(
     () => partitionSidebarNav(builtinNav, manifests),
     [builtinNav, manifests],
+  );
+  const brandNav = useMemo(
+    () => partitionBrandNav(sidebarNav.items),
+    [sidebarNav],
   );
   const routes = useMemo(
     () => buildRoutes(builtinRoutes, manifests),
@@ -660,23 +667,37 @@ export default function App() {
               className="min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden border-t border-current/10 py-2"
               aria-label={t.app.navigation}
             >
-              <ul className="flex flex-col">
-                {sidebarNav.items.map((item) => (
-                  <SidebarNavLink
-                    closeMobile={closeMobile}
-                    collapsed={isDesktopCollapsed}
-                    item={item}
-                    key={item.path}
-                    t={t}
-                    tooltipWarmRef={tooltipWarmRef}
-                  />
-                ))}
-              </ul>
+              {brand ? (
+                <BrandNavBrand
+                  advancedOpen={advancedNavOpen}
+                  advanced={brandNav.advanced}
+                  closeMobile={closeMobile}
+                  collapsed={isDesktopCollapsed}
+                  onToggleAdvanced={() => setAdvancedNavOpen((open) => !open)}
+                  primary={brandNav.primary}
+                  t={t}
+                  tooltipWarmRef={tooltipWarmRef}
+                />
+              ) : (
+                <ul className="flex flex-col">
+                  {sidebarNav.items.map((item) => (
+                    <SidebarNavLink
+                      closeMobile={closeMobile}
+                      collapsed={isDesktopCollapsed}
+                      item={item}
+                      key={item.path}
+                      t={t}
+                      tooltipWarmRef={tooltipWarmRef}
+                    />
+                  ))}
+                </ul>
+              )}
             </nav>
 
             <CockpitSidebarSlot layoutVariant={layoutVariant} />
 
             <SidebarSystemActions
+              brand={brand}
               collapsed={isDesktopCollapsed}
               onNavigate={closeMobile}
               status={sidebarStatus}
@@ -827,6 +848,7 @@ function SidebarNavLink({
   collapsed,
   item,
   tooltipWarmRef,
+  brand = false,
   t,
 }: SidebarNavLinkProps) {
   const { path, label, labelKey, icon: Icon } = item;
@@ -861,9 +883,11 @@ function SidebarNavLink({
           cn(
             "group/nav relative flex items-center gap-3",
             "px-5 py-2.5",
+            brand && "min-h-12",
             "font-sans text-display uppercase text-sm tracking-[0.12em]",
             "whitespace-nowrap transition-colors cursor-pointer",
-            "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-midground",
+            "focus-visible:outline-none focus-visible:ring-midground",
+            brand ? "focus-visible:ring-2" : "focus-visible:ring-1",
             isActive
               ? "text-midground"
               : "text-text-secondary hover:text-midground",
@@ -908,7 +932,81 @@ function SidebarNavLink({
   );
 }
 
+interface BrandNavBrandProps {
+  advancedOpen: boolean;
+  advanced: NavItem[];
+  closeMobile: () => void;
+  collapsed: boolean;
+  onToggleAdvanced: () => void;
+  primary: NavItem[];
+  t: Translations;
+  tooltipWarmRef: TooltipWarmRef;
+}
+
+/** Brand-shell nav: a short primary list plus a collapsed "Avançado" group. */
+function BrandNavBrand({
+  advancedOpen,
+  advanced,
+  closeMobile,
+  collapsed,
+  onToggleAdvanced,
+  primary,
+  t,
+  tooltipWarmRef,
+}: BrandNavBrandProps) {
+  const renderItem = (item: NavItem) => (
+    <SidebarNavLink
+      brand
+      closeMobile={closeMobile}
+      collapsed={collapsed}
+      item={item}
+      key={item.path}
+      t={t}
+      tooltipWarmRef={tooltipWarmRef}
+    />
+  );
+
+  return (
+    <>
+      <ul className="flex flex-col">{primary.map(renderItem)}</ul>
+
+      <button
+        type="button"
+        aria-controls="bb-nav-advanced"
+        aria-expanded={advancedOpen}
+        data-brand-nav-group="advanced"
+        onClick={onToggleAdvanced}
+        className={cn(
+          "group/nav flex w-full items-center justify-between gap-3",
+          "px-5 py-2.5 min-h-12",
+          "font-sans text-display uppercase text-sm tracking-[0.12em]",
+          "text-text-secondary hover:text-midground transition-colors cursor-pointer",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-midground",
+        )}
+      >
+        <span>Avançado</span>
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "h-3.5 w-3.5 shrink-0 transition-transform duration-200",
+            advancedOpen && "rotate-180",
+          )}
+        />
+      </button>
+
+      <ul
+        id="bb-nav-advanced"
+        hidden={!advancedOpen}
+        className="flex flex-col"
+      >
+        {advanced.map(renderItem)}
+      </ul>
+    </>
+  );
+}
+
 function SidebarSystemActions({
+  brand = false,
   collapsed,
   onNavigate,
   status,
@@ -972,7 +1070,7 @@ function SidebarSystemActions({
       spin: true,
     },
   ];
-  if (canUpdateHermes) {
+  if (canUpdateHermes && !brand) {
     items.push({
       action: "update",
       icon: Download,
@@ -1344,11 +1442,13 @@ interface SidebarNavLinkProps {
   closeMobile: () => void;
   collapsed: boolean;
   item: NavItem;
+  brand?: boolean;
   t: Translations;
   tooltipWarmRef: TooltipWarmRef;
 }
 
 interface SidebarSystemActionsProps {
+  brand?: boolean;
   collapsed: boolean;
   onNavigate: () => void;
   status: StatusResponse | null;
