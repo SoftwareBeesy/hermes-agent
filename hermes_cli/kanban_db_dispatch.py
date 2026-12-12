@@ -2767,9 +2767,16 @@ def _retag_legacy_worker_sessions(workspaces_root_path: str) -> None:
 
 
 def _worker_argv(task: Task, profile_arg: str, hermes_home: Optional[str]) -> list[str]:
-    """The profile owner executes; this subprocess only waits for its receipt."""
+    """The profile owner executes; this subprocess only waits for its receipt.
+
+    ``-P`` (``PYTHONSAFEPATH``) é obrigatório: o worker roda com ``cwd=workspace`` e ``-m`` põe o
+    cwd em ``sys.path[0]``. Quando o workspace é um worktree do próprio ``hermes-agent``, o
+    ``hermes_bootstrap.py`` do worktree sombreia o bootstrap do install pinado em
+    ``PYTHONPATH`` e o worker morre em ``NoCommittedEnvironment``. ``-P`` tira o cwd do
+    ``sys.path`` sem tocar no ``cwd`` real (as file tools dependem dele).
+    """
     import sys
-    return [sys.executable, "-m", "hermes_cli.kanban_worker_client"]
+    return [sys.executable, "-P", "-m", "hermes_cli.kanban_worker_client"]
 
 
 def _restart_safe_worker_argv(task: Task, command: list[str]) -> list[str]:
