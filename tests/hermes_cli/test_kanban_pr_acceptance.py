@@ -18,7 +18,8 @@ def github(tmp_path, monkeypatch):
     state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": [],
              "state": "OPEN",
              "required": [{"context": "required", "app": {"databaseId": 1}}],
-             "merge_commit": "c" * 40}
+             "merge_commit": "c" * 40,
+             "compare": {"status": "ahead", "behind_by": 0, "ahead_by": 3}}
 
     def graphql_state(entry):
         raw = str(entry.get("state", "open")).lower()
@@ -97,6 +98,8 @@ def github(tmp_path, monkeypatch):
                     value = {"head": {"sha": sha}, "base": {"ref": "main"},
                              "state": "closed" if merged else "open", "merged": merged,
                              "merge_commit_sha": state.get("merge_commit") if merged else None}
+            elif "/compare/" in path:
+                value = dict(state["compare"])
             else:
                 self.send_error(404)
                 return
@@ -693,6 +696,79 @@ def test_incomplete_check_run_pagination_is_infra(github):
         receipt = _last_receipt(conn, tid)
     assert receipt["classification"] == "infra"
     assert receipt["ok"] is False
+
+
+# --- KANBORNLATER1: a required check born after a merged head is not a failure ---
+
+GATE_REQUIRED = [{"context": "meoffice gate", "app": {"databaseId": None}}]
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_with_required_check_born_later_accepts(github):
+    github.update(state="MERGED", required=GATE_REQUIRED, runs=[
+        _check_run("build", 1), _check_run("test", 2)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="born later", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    assert receipt["acceptance_mode"] == "merged_required_check_born_later"
+    assert receipt["required_source"] == "absent_at_head"
+    assert receipt["absent_required"] == ["meoffice gate"]
+    assert any(c["name"] == "meoffice gate" and c["classification"] == "missing"
+               for c in receipt["checks"])
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_with_required_check_born_later_refuses_open_pr(github):
+    github.update(state="OPEN", required=GATE_REQUIRED, runs=[
+        _check_run("build", 1), _check_run("test", 2)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="still open", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "acceptance_mode" not in receipt
+    assert receipt["classification"] == "missing"
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_with_required_check_born_later_requires_containment(github):
+    github.update(state="MERGED", required=GATE_REQUIRED, runs=[
+        _check_run("build", 1), _check_run("test", 2)],
+        compare={"status": "diverged", "behind_by": 1, "ahead_by": 1})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="not contained", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "acceptance_mode" not in receipt
+    assert "containment" in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_with_required_check_born_later_refuses_red_head_run(github):
+    github.update(state="MERGED", required=GATE_REQUIRED, runs=[
+        _check_run("build", 1), _check_run("test", 2, conclusion="failure")])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="red head", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "acceptance_mode" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_with_required_check_born_later_refuses_missing_evidence(github):
+    github.update(state="MERGED", required=GATE_REQUIRED, runs=[])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="no head evidence", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "acceptance_mode" not in receipt
 
 
 # --- KANDEADPR1 P-04: a contract stuck on a closed-without-merge PR is rebound once ---
