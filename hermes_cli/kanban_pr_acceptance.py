@@ -390,6 +390,12 @@ def collect_acceptance(contract: str, published_pr: str | None,
             return receipt
         if not required:
             receipt["merge_commit"] = current.get("merge_commit_sha")
+        else:
+            contained = _merged_absent_required_acceptance(
+                pr, current, repo, branch, sha, runs, outcomes, receipt, profile_home)
+            if contained:
+                outcomes = [x for x in outcomes if x != "missing"] or ["success"]
+                receipt["contained_commit"] = contained
         receipt["classification"] = next((x for x in outcomes if x != "success"), "missing" if not outcomes else "success")
         receipt["ok"] = receipt["classification"] == "success"
         return receipt
@@ -398,6 +404,48 @@ def collect_acceptance(contract: str, published_pr: str | None,
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError,
             RuntimeError, ImportError):
         return fault_receipt(receipt, None, assignee)
+
+
+def _merged_absent_required_acceptance(pr, current, repo, branch, sha, runs, outcomes,
+                                       receipt, profile_home):
+    """Aceita um PR já mergeado cujo check exigido nasceu depois do head.
+
+    A ausência do contexto no head é evidência, não falha: o PR está mergeado, todos os
+    check-runs que *existem* no head estão verdes, o único contexto faltante é o que a
+    branch passou a exigir depois, e o commit do merge está contido na branch publicada.
+    Sem essas quatro provas devolve ``None`` e o portão segue recusando.
+    """
+    if pr.get("state") != "MERGED":
+        return None
+    missing = sorted({check["name"] for check in receipt["checks"]
+                      if check.get("classification") == "missing"})
+    if not outcomes or not missing or any(x not in {"success", "missing"} for x in outcomes):
+        return None
+    if not runs or any(run.get("status") != "completed" or
+                       run.get("conclusion") not in {"success", "neutral", "skipped"}
+                       for run in runs):
+        return None
+    tried = []
+    for commit in dict.fromkeys(c for c in (current.get("merge_commit_sha"), sha) if c):
+        compared = _api(f"repos/{repo}/compare/{commit}...{quote(branch, safe='')}?per_page=1",
+                        profile_home=profile_home)
+        status = compared.get("status")
+        behind = int(compared.get("behind_by") or 0)
+        tried.append((commit, status, behind))
+        if status in {"ahead", "identical"} and behind == 0:
+            receipt["acceptance_mode"] = "merged_required_check_born_later"
+            receipt["required_source"] = "absent_at_head"
+            receipt["absent_required"] = missing
+            receipt["merge_commit"] = current.get("merge_commit_sha")
+            return commit
+    measured = ", ".join(f"{commit} (status={status}, behind_by={behind})"
+                         for commit, status, behind in tried)
+    receipt["detail"] = (
+        f"The PR is merged and the required check(s) {', '.join(missing)} do not exist at "
+        f"head {sha}, but containment of the merged commit in {branch!r} could not be proven "
+        f"(tried: {measured}). Restore the check on the head or prove the merge is contained."
+    )
+    return None
 
 
 def _login_phrase(receipt: dict, assignee: str | None) -> str:
