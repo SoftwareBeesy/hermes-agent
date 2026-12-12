@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- host-fault accounting adds a column, a Task field and the unblock guard; the <stem>/ split is a separate PR
 """SQLite-backed Kanban board shared across profiles (the cross-profile coordination primitive).
 
 Lives under the shared Hermes root: ``default`` board DB at ``<root>/kanban.db`` (pre-boards
@@ -616,6 +617,8 @@ class Task:
     idempotency_key: Optional[str] = None
     # Column semantics: see SCHEMA_SQL.
     consecutive_failures: int = 0
+    # Host-fault attempts (owner gone / admission settled) booked apart from the work budget.
+    infra_failures: int = 0
     worker_pid: Optional[int] = None
     last_failure_error: Optional[str] = None
     max_runtime_seconds: Optional[int] = None
@@ -652,6 +655,7 @@ class Task:
             # Pre-migration fallbacks (spawn_failures / last_spawn_error) are only
             # reachable on a DB never opened since the rename migration landed.
             consecutive_failures=g("consecutive_failures", g("spawn_failures", 0)),
+            infra_failures=int(g("infra_failures") or 0),
             last_failure_error=g("last_failure_error", g("last_spawn_error")),
             skills=skills_value,
             goal_mode=bool(g("goal_mode")),
@@ -802,6 +806,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     -- The circuit breaker in _record_task_failure trips when this
     -- exceeds DEFAULT_FAILURE_LIMIT consecutive non-successes.
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    -- Host-fault attempts (the claimant/owner died before the card could run, and the
+    -- owner recorded a settled admission it never completed). Counted apart from the work
+    -- budget: ``unblock_task`` never resets it and it blocks at INFRA_FAILURE_LIMIT.
+    infra_failures       INTEGER NOT NULL DEFAULT 0,
     worker_pid           INTEGER,
     -- Restart-stable fingerprint of worker_pid ("<boot/instantiation epoch>|<start time>",
     -- kanban_db_dispatch._process_fingerprint) recorded at spawn: liveness and kills require pid
@@ -2353,7 +2361,12 @@ def release_stale_claims(
         "WHERE status = 'running' AND claim_expires IS NOT NULL "
         "  AND claim_expires < ?", (now,),
     ).fetchall()
-    from hermes_cli.kanban_owner_recovery import owner_reclaim_blocked, owner_reclaim_blocked_after_kill, reclaim_error
+    from hermes_cli.kanban_owner_recovery import (
+        owner_absent_infrastructure,
+        owner_reclaim_blocked,
+        owner_reclaim_blocked_after_kill,
+        reclaim_error,
+    )
     for row in stale:
         if owner_reclaim_blocked(conn, row["id"]):
             continue
@@ -2378,6 +2391,10 @@ def release_stale_claims(
                 reason="ttl_expired_worker_alive",
             )
             continue
+        # Host fault: the claimant recorded a settled admission and is provably gone.
+        # Compute before the write txn — the reclaim below clears claim state — and
+        # book it as infrastructure, not a spent work attempt.
+        infrastructure = owner_absent_infrastructure(conn, row["id"])
         with write_txn(conn):
             # Again under the write lock: an interpreter that bound since the check above
             # changes neither claim_lock nor worker_pid, so the CAS below cannot see it.
@@ -2417,6 +2434,7 @@ def release_stale_claims(
             conn, row["id"], error,
             outcome="reclaimed", failure_limit=failure_limit,
             release_claim=False, end_run=False,
+            infrastructure=infrastructure,
             event_payload_extra={"worker_pid": _opt_int(row["worker_pid"]), "retry_status": retry_status},
         )
         # Post-commit observer; every non-reclaim branch ``continue``d above.
@@ -3650,10 +3668,17 @@ def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
         # resetting them is the amnesia that let cron-unblock <-> re-block loop
         # unbounded; only complete_task clears them. ``consecutive_failures``
         # (the dispatcher's spawn/crash counter) IS reset — a deliberate unblock
-        # is a fresh start for the retry budget.
+        # is a fresh start for the retry budget — EXCEPT when the last failure was
+        # a host fault (``[infrastructure] `` prefix): that counter was never
+        # charged, so zeroing it would hide the history of an untouched budget.
+        # ``infra_failures`` is never reset here: only success clears it.
+        prior = conn.execute(
+            "SELECT last_failure_error FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        host_fault = bool(prior) and str(prior["last_failure_error"] or "").startswith(INFRA_ERROR_PREFIX)
         cur = conn.execute(
             "UPDATE tasks SET status = ?, current_run_id = NULL, "
-            "consecutive_failures = 0, last_failure_error = NULL "
+            + ("" if host_fault else "consecutive_failures = 0, ")
+            + "last_failure_error = NULL "
             "WHERE id = ? AND status IN ('blocked', 'scheduled')", (new_status, task_id),
         )
         if cur.rowcount != 1:
@@ -4290,6 +4315,7 @@ from hermes_cli.kanban_db_workspace import (
 from hermes_cli.kanban_db_dispatch import (
     DEFAULT_FAILURE_LIMIT,
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
+    INFRA_ERROR_PREFIX,
     DispatchResult,
     _clear_failure_counter,
     _defer_reclaim_for_live_worker,

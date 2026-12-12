@@ -82,6 +82,49 @@ def kanban_launch_policy(task, cwd, config, private=None):
     return policy
 
 
+def _admit_claim(conn, params, session_id, owner_db, request_id):
+    """Record this session's admission for the claim, or take possession from a gone owner.
+
+    Either this exact attempt was already admitted to this session (a retry after a crash
+    between session creation and admission: markers are keyed on the deterministic request
+    identity, so the same session wins), or the marker names a previous owner that is provably
+    gone — its pid is dead or the number now belongs to another process. Then the new owner
+    writes its own marker (``took_over_from``) instead of refusing, so a lost owner no longer
+    wedges the card. A live previous owner keeps the claim: the attempt is refused as stale.
+
+    Caller holds a write transaction on the Kanban DB (the cross-profile dispatch bus).
+    """
+    import os
+    import psutil
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_owner_recovery import _owner_process_gone
+    from hermes_cli.process_identity import worker_birth
+
+    def receipt(**extra):
+        payload = {'db': owner_db, 'session_id': session_id, 'request_id': request_id,
+                   'pid': os.getpid(), 'birth': worker_birth(psutil.Process())}
+        payload.update(extra)
+        return payload
+
+    marker = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND run_id=? AND kind='owner_admitted' "
+        "ORDER BY id DESC LIMIT 1", (params['task_id'], params['run_id'])).fetchone()
+    if marker:
+        prior = json.loads(marker[0])
+        if prior.get('session_id') == session_id:
+            return
+        if not _owner_process_gone(prior):
+            raise AuthorityRefusal('stale_kanban_claim')
+        kb._append_event(conn, params['task_id'], 'owner_admitted',
+                         receipt(took_over_from=prior.get('session_id')), run_id=params['run_id'])
+        return
+    task = kb.get_task(conn, params['task_id'])
+    if not (task and task.status == 'running' and task.current_run_id == params['run_id']
+            and task.claim_lock == params['claim_lock']):
+        raise AuthorityRefusal('stale_kanban_claim')
+    kb._append_event(conn, task.id, 'owner_admitted', receipt(), run_id=task.current_run_id)
+
+
 async def run_task(connection, params):
     if not connection.native_owner or 'session:create' not in connection.actor.capabilities:
         raise AuthorityRefusal('permission_denied')
@@ -117,31 +160,13 @@ async def run_task(connection, params):
                                    trusted_policy=policy, trusted_secrets=private)
     from hermes_cli.kanban_db_connect import connect_closing
     from hermes_cli import kanban_db as kb
-    import os
-    import psutil
-    from hermes_cli.process_identity import worker_birth
     context = json.loads(policy.kanban_json)
 
     def admit_claim():
         # The Kanban DB is the cross-profile dispatch bus (busy_timeout up to 120 s): the claim
         # check and its marker share one write transaction, off the owner loop.
         with connect_closing(Path(context['db'])) as conn, kb.write_txn(conn):
-            # Either this exact attempt was already admitted to this session (retry after a
-            # crash between session creation and admission), or the claim is still current
-            # now; a reclaimed/closed task never reaches resume/submit.
-            marker = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND run_id=? AND kind='owner_admitted' ORDER BY id DESC LIMIT 1",
-                                  (params['task_id'], params['run_id'])).fetchone()
-            if marker:
-                if json.loads(marker[0])['session_id'] != ref.session_id:
-                    raise AuthorityRefusal('stale_kanban_claim')
-            else:
-                task = kb.get_task(conn, params['task_id'])
-                if not (task and task.status == 'running' and task.current_run_id == params['run_id'] and task.claim_lock == params['claim_lock']):
-                    raise AuthorityRefusal('stale_kanban_claim')
-                kb._append_event(conn, task.id, 'owner_admitted',
-                    {'db': owner_db, 'session_id': ref.session_id,
-                     'request_id': request_id, 'pid': os.getpid(), 'birth': worker_birth(psutil.Process())},
-                    run_id=task.current_run_id)
+            _admit_claim(conn, params, ref.session_id, owner_db, request_id)
     from gateway.session_runtime_workers import tracked_write
     await tracked_write(authority, admit_claim)
     await connection.resume(ref, {})
