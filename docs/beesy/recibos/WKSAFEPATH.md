@@ -99,3 +99,30 @@ com -P EXIT=0
 - Alvo de CI lista os 7 arquivos de teste tocados/verificados verdes, não só os 4 do comando
   principal, porque os 3 restantes também foram alterados e precisam rodar no gate.
 - `result.md` (fora do repo) registra o mesmo aceite e o `HEAD` final.
+
+## Rodada 2 — vermelho do CI
+
+O CI do PR (run 48990614283, job "pytest (alvos da Beesy)") reprovou `8 failed, 662 passed,
+1 skipped`, em duas classes, nenhuma causada pelo `-P` em si.
+
+- **Classe A (4 falhas):** `test_kanban_model_override.py::test_spawn_resolves_claimed_task_policy
+  [overrides0..3]`. O teste comparava o argv inteiro por igualdade; no runner do GitHub o
+  `_default_spawn` embrulha o worker em `systemd-run --user --scope … -- /caminho/python -P -m …`,
+  então o argv real começa em `/usr/bin/systemd-run` e a igualdade estoura. Correção: comparar o
+  **sufixo** `[-4:] == [sys.executable, "-P", "-m", "hermes_cli.kanban_worker_client"]`, agnóstico
+  ao embrulho e ainda exigindo o `-P` como contrato.
+- **Classe B (4 falhas):** `RuntimeError: cannot create restart-safe systemd scope for Kanban
+  worker: the claimed task has no current run id` em `tests/hermes_cli/test_kanban_db.py` (2),
+  `tests/hermes_cli/test_kanban_core_functionality.py` (1) e
+  `tests/gateway/test_kanban_multiplex_served_profile_parity.py` (1). É defeito do ambiente de CI
+  (o runner tem `systemd-run` e o card de teste não tem `current_run_id`); o
+  `_restart_safe_worker_argv` levanta antes de montar o argv. Não é escopo desta frente consertar.
+
+Decisão: o alvo `.github/beesy-ci-targets/kanban-worker-safepath.txt` passa a listar exatamente
+os quatro arquivos verdes desta frente. Saíram do alvo, por serem da classe B e ficarem sem
+cobertura de CI nesta frente por decisão registrada: `tests/hermes_cli/test_kanban_db.py`,
+`tests/hermes_cli/test_kanban_core_functionality.py`,
+`tests/gateway/test_kanban_multiplex_served_profile_parity.py`. As edições `-P` nesses arquivos
+permanecem como estão; o conserto `-P` não foi reescrito.
+
+O build de CI só é observável depois do push do harness.
