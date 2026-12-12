@@ -1,0 +1,8 @@
+# Alvos do beesy-ci para o PR KANADMISSION1 (infra de admissão do kanban).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite os outros.
+tests/hermes_cli/test_kanban_admission_infrastructure.py
+tests/hermes_cli/test_kanban_managed_worker_loss.py
+tests/hermes_cli/test_kanban_owner_receipt_reclaim.py
+tests/hermes_cli/test_kanban_block_kinds.py
+tests/hermes_cli/test_kanban_block_classify.py

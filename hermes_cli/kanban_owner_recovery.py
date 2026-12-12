@@ -122,6 +122,31 @@ def _owner_process_gone(receipt) -> bool:
     return birth is not None and current != birth
 
 
+def owner_absent_infrastructure(conn, task_id) -> bool:
+    """True when the attempt's owner is provably gone after settling the admission.
+
+    The claimant (the profile's gateway) claimed the card, wrote its ``owner_admitted`` receipt,
+    recorded a TERMINAL admission — it can no longer be executing the attempt — and then died, or
+    its pid was recycled by a later process. Nothing about the card ran under a live owner, so
+    this is a host fault, not a spent work attempt: the dispatcher books it as infrastructure
+    (``infra_failures``) instead of charging ``consecutive_failures``.
+
+    A recorded ``worker_lost`` vetoes it: the owner was alive enough to lose a bound worker,
+    which is execution progress and still belongs to the card. Missing evidence is never a host
+    fault: no receipt, an unsettled/unknown admission, or an owner we cannot prove dead all
+    return False.
+    """
+    if _latest_run_event(conn, task_id, 'worker_lost'):
+        return False
+    receipt = _owner_receipt(conn, task_id)
+    if receipt is None:
+        return False
+    admission = _admission_row(receipt)
+    if admission is None or admission[0] != 'terminal':
+        return False
+    return _owner_process_gone(receipt)
+
+
 def _run_worker_pids(conn, task_row, task_id):
     """Every worker pid recorded for the task's current run, with its spawn fingerprint."""
     recorded = [(task_row['worker_pid'], task_row['worker_started_at'])]

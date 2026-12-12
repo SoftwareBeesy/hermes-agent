@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- owner-absent host faults add one branch to _record_task_failure and the infra constants; the <stem>/ split is a separate PR
 """Dispatcher: crash/stale/orphan detection, failure accounting and the respawn circuit breaker, memory-aware concurrency caps, the one-shot ``dispatch_once`` pass, worker spawning (``_default_spawn``), worker-log rotation and the long-lived ``run_daemon`` loop.
 
 Split out of ``hermes_cli.kanban_db``; origin-resident helpers are reached
@@ -48,6 +49,14 @@ if TYPE_CHECKING:
 # After this many consecutive non-success attempts on a task/profile the
 # dispatcher parks the task in ``blocked`` with a reason — prevents retry storms.
 DEFAULT_FAILURE_LIMIT = 2
+
+# Host faults (owner gone, admission settled) are booked apart from the work budget in
+# ``tasks.infra_failures``; at this many the card parks ``transient`` for an operator to nudge
+# the host instead of silently looping. This never emits ``gave_up``.
+INFRA_FAILURE_LIMIT = 3
+# Marks a failure as a host fault in ``tasks.last_failure_error``; ``unblock_task`` reads it to
+# keep the untouched work budget across a deliberate unblock.
+INFRA_ERROR_PREFIX = "[infrastructure] "
 
 # Keep a little wall-clock budget for the worker to observe a terminal timeout
 # and make a terminal board call (kanban_block/kanban_complete/kanban_request_review)
@@ -1334,6 +1343,7 @@ def _account_crashes(conn: sqlite3.Connection, crash_details: list) -> list[str]
     heal them) trip immediately.
     """
     auto_blocked: list[str] = []
+    from hermes_cli.kanban_owner_recovery import owner_absent_infrastructure
     fp_counts: dict[str, int] = {}
     for _, _, _, dead in crash_details:
         fp = _error_fingerprint(dead.error_text)
@@ -1397,6 +1407,7 @@ def _account_crashes(conn: sqlite3.Connection, crash_details: list) -> list[str]
                 failure_limit=1 if is_systemic else None,
                 release_claim=False,
                 end_run=False,
+                infrastructure=owner_absent_infrastructure(conn, tid),
                 event_payload_extra=extra,
             )
         if tripped:
@@ -1487,9 +1498,11 @@ def _record_task_failure(
     if failure_limit is None:
         failure_limit = DEFAULT_FAILURE_LIMIT
     error = error[:500]
+    infra_block = False
+    infra_reason = ""
     with _kb.write_txn(conn):
         row = conn.execute(
-            "SELECT consecutive_failures, status, max_retries, current_run_id "
+            "SELECT consecutive_failures, infra_failures, status, max_retries, current_run_id "
             "FROM tasks WHERE id = ?", (task_id,),
         ).fetchone()
         if row is None:
@@ -1508,7 +1521,25 @@ def _record_task_failure(
         else:
             effective_limit, limit_source = int(failure_limit), "dispatcher"
 
-        if infrastructure or not (force_trip or failures >= effective_limit):
+        if infrastructure and not end_run:
+            # Owner-absent host fault (the caller's run is already closed): book the attempt
+            # against its OWN counter, keep the work budget untouched, and never emit
+            # ``gave_up``. At INFRA_FAILURE_LIMIT the card parks ``transient`` for an operator.
+            infra_count = int(_kb._row_get(row, "infra_failures") or 0) + 1
+            stamped = error if error.startswith(INFRA_ERROR_PREFIX) else INFRA_ERROR_PREFIX + error
+            conn.execute(
+                "UPDATE tasks SET infra_failures = ?, last_failure_error = ? WHERE id = ?",
+                (infra_count, stamped[:500], task_id),
+            )
+            detail = {"infra_failures": infra_count, "retry_status": retry_status}
+            if event_payload_extra:
+                detail.update(event_payload_extra)
+            _kb._append_event(conn, task_id, "infrastructure_failed", detail)
+            if infra_count < INFRA_FAILURE_LIMIT:
+                return False
+            infra_reason = f"host infrastructure failed {infra_count} times"
+            infra_block = True
+        elif not (force_trip or failures >= effective_limit):
             if release_claim:
                 # Spawn path: restore the claimed source phase + clear claim.
                 conn.execute(
@@ -1534,46 +1565,51 @@ def _record_task_failure(
                 )
                 _kb._append_event(conn, task_id, outcome, {"error": error, **detail}, run_id=run_id)
             return False
-
-        # Spawn path (release_claim) is still running and also clears claim
-        # state; the timeout/crash path already did.
-        conn.execute(
-            "UPDATE tasks SET status = 'blocked', "
-            + ("claim_lock = NULL, claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL, "
-               if release_claim else "")
-            + "consecutive_failures = ?, last_failure_error = ? "
-            "WHERE id = ? AND status IN ('running', 'ready', 'review')",
-            (failures, error, task_id),
-        )
-        payload = {
-            "failures": failures,
-            "effective_limit": effective_limit,
-            "limit_source": limit_source,
-            "error": error,
-            "trigger_outcome": outcome,
-            "retry_status": retry_status,
-        }
-        run_id = None
-        if end_run:
-            # Only the spawn path has an open run to close.
-            run_id = _kb._end_run(
-                conn, task_id, outcome="gave_up", status="gave_up", error=error,
-                metadata={
-                    "failures": failures,
-                    "trigger_outcome": outcome,
-                    "effective_limit": effective_limit,
-                    "limit_source": limit_source,
-                    "retry_status": retry_status,
-                },
+        else:
+            # Spawn path (release_claim) is still running and also clears claim
+            # state; the timeout/crash path already did.
+            conn.execute(
+                "UPDATE tasks SET status = 'blocked', "
+                + ("claim_lock = NULL, claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL, "
+                   if release_claim else "")
+                + "consecutive_failures = ?, last_failure_error = ? "
+                "WHERE id = ? AND status IN ('running', 'ready', 'review')",
+                (failures, error, task_id),
             )
-        if force_trip:
-            # The caller applied its own bounded policy, so the counter cannot
-            # judge this block: ``recompute_ready`` holds it for an operator.
-            payload["sticky"] = True
-        if event_payload_extra:
-            payload.update(event_payload_extra)
-        _kb._append_event(conn, task_id, "gave_up", payload, run_id=run_id)
+            payload = {
+                "failures": failures,
+                "effective_limit": effective_limit,
+                "limit_source": limit_source,
+                "error": error,
+                "trigger_outcome": outcome,
+                "retry_status": retry_status,
+            }
+            run_id = None
+            if end_run:
+                # Only the spawn path has an open run to close.
+                run_id = _kb._end_run(
+                    conn, task_id, outcome="gave_up", status="gave_up", error=error,
+                    metadata={
+                        "failures": failures,
+                        "trigger_outcome": outcome,
+                        "effective_limit": effective_limit,
+                        "limit_source": limit_source,
+                        "retry_status": retry_status,
+                    },
+                )
+            if force_trip:
+                # The caller applied its own bounded policy, so the counter cannot
+                # judge this block: ``recompute_ready`` holds it for an operator.
+                payload["sticky"] = True
+            if event_payload_extra:
+                payload.update(event_payload_extra)
+            _kb._append_event(conn, task_id, "gave_up", payload, run_id=run_id)
+            return True
+    if infra_block:
+        # ``block_task`` opens its own write txn, so it must run after this one commits.
+        _kb.block_task(conn, task_id, reason=infra_reason, kind="transient")
         return True
+    return False
 
 
 def _set_worker_pid(conn: sqlite3.Connection, task_id: str, pid: int, *, run_id=None, claim_lock=None) -> None:
@@ -1632,7 +1668,7 @@ def _clear_failure_counter(conn: sqlite3.Connection, task_id: str) -> None:
     """
     with _kb.write_txn(conn):
         conn.execute(
-            "UPDATE tasks SET consecutive_failures = 0, "
+            "UPDATE tasks SET consecutive_failures = 0, infra_failures = 0, "
             "last_failure_error = NULL WHERE id = ?",
             (task_id,),
         )
