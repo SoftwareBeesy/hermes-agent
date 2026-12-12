@@ -83,7 +83,7 @@ def github(tmp_path, monkeypatch):
                 if state.get("head_change"):
                     state["head"] = "b" * 40
             elif "/statuses" in path:
-                value = [[]]
+                value = [list(state.get("statuses") or [])]
             elif "/pulls/" in path:
                 number_match = re.search(r"/pulls/(\d+)", path)
                 entry = prs.get(int(number_match[1])) if prs and number_match else None
@@ -769,6 +769,34 @@ def test_merged_pr_with_required_check_born_later_refuses_missing_evidence(githu
         receipt = _last_receipt(conn, tid)
     assert receipt["ok"] is False
     assert "acceptance_mode" not in receipt
+
+
+# --- KANBORNLATER2: a red required commit status is not a born-later acceptance ---
+
+RED_STATUS_REQUIRED = [
+    {"context": "meoffice gate", "app": {"databaseId": None}},
+    {"context": "legacy gate", "app": {"databaseId": None}},
+]
+
+
+@pytest.mark.platforms("linux")
+def test_merged_pr_with_red_required_status_is_refused(github):
+    github.update(state="MERGED", required=RED_STATUS_REQUIRED,
+                  runs=[_check_run("build", 1)],
+                  statuses=[{"id": 7, "context": "legacy gate", "state": "failure",
+                             "target_url": "https://ci.example/legacy/7"}])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="red status", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "acceptance_mode" not in receipt
+    assert "absent_required" not in receipt
+    assert any(c["name"] == "meoffice gate" and c["classification"] == "missing"
+               for c in receipt["checks"])
+    assert any(c["name"] == "legacy gate" and c["classification"] == "failure"
+               for c in receipt["checks"])
 
 
 # --- KANDEADPR1 P-04: a contract stuck on a closed-without-merge PR is rebound once ---
