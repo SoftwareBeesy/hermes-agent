@@ -1,0 +1,9 @@
+# WKSAFEPATH — worker do kanban nasce com -P para o cwd do workspace não sombrear o bootstrap.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_worker_safepath.py
+tests/hermes_cli/test_kanban_gateway_restart_handoff.py
+tests/plugins/test_kanban_model_override.py
+tests/hermes_cli/test_kanban_db.py
+tests/hermes_cli/test_kanban_worker_spawn_toolsets.py
+tests/hermes_cli/test_kanban_core_functionality.py
+tests/gateway/test_kanban_multiplex_served_profile_parity.py
