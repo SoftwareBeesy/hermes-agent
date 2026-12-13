@@ -475,18 +475,18 @@ export const en: KanbanMessages = {
     artifacts: (n: number) => `${n} artifacts`
   },
   ongoing: {
-    title: 'Em andamento',
-    measured: (board, time) => `board ${board} · dados reais do kanban, medido às ${time}`,
-    waiting: n => `${n} ${n === 1 ? 'frente esperando' : 'frentes esperando'} você`,
-    empty: 'Nenhuma frente em andamento neste board.',
-    loose: 'Avulsos',
-    done: 'Concluídas',
-    needs: 'esperando você',
-    stuck: 'travado',
-    dependency: 'dependência',
-    withYou: 'com você',
-    age: age => `há ${age}`,
-    currentBoard: 'atual'
+    title: 'In progress',
+    measured: (board, time) => `board ${board} · live kanban data, measured at ${time}`,
+    waiting: n => `${n} ${n === 1 ? 'front waiting on you' : 'fronts waiting on you'}`,
+    empty: 'No front in progress on this board.',
+    loose: 'Loose cards',
+    done: 'Completed',
+    needs: 'waiting on you',
+    stuck: 'stuck',
+    dependency: 'dependency',
+    withYou: 'with you',
+    age: age => `for ${age}`,
+    currentBoard: 'current'
   }
 }
 
