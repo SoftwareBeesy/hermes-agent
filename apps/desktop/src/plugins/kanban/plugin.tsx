@@ -33,6 +33,7 @@ import {
 import { $boardSlug, bindApi, boardKey, fetchBoard, useKanbanScope } from './api'
 import { KanbanBoardPage } from './board'
 import { KANBAN_LOCALES } from './i18n'
+import { OngoingPane, OngoingTabTitle } from './ongoing'
 import { $newTaskLane, useKanban } from './ui'
 
 // Live "N running / ready" pill — one glance at fleet activity from anywhere,
@@ -166,6 +167,96 @@ const plugin: HermesPlugin = {
       disposeLabels()
       disposeLabels = registerLabels()
     })
+
+    // ── "Em andamento" pane ──────────────────────────────────────────────
+    // Rides the SAME tab strip as the hermes-bots "Scheduled jobs" pane: it
+    // docks center onto `hermes-bots:routines`, so the two are tabs of one
+    // group. Registered only while the Bots pane is on screen — the signal
+    // hermes-bots itself keys on — so the tab never appears outside Bot Mode.
+    // `paneVisibility` is feature-detected: an older desktop without it keeps
+    // the pane always on, docked to the workspace's right edge.
+    const ONGOING_ID = 'kanban:ongoing'
+
+    const registerOngoingPane = (dockPane: string, restoreDismissed: boolean) => {
+      const dispose = ctx.register({
+        id: 'ongoing',
+        area: 'panes',
+        // A pane title is read at registration, outside React.
+        title: ctx.i18n.t('ongoing.title'),
+        data: {
+          tabTitle: () => <OngoingTabTitle />,
+          tabTitleText: () => ctx.i18n.t('ongoing.title'),
+          placement: 'main',
+          dock: { pane: dockPane, pos: 'center', enforce: true },
+          width: '340px'
+        },
+        render: () => <OngoingPane />
+      })
+
+      // Entering Bot Mode is the user asking for this chrome: drop a
+      // remembered Close so the pane returns the way it first arrived. On
+      // ENTRY only — re-registering inside one Bots session must not revive a
+      // ✕ the user just clicked.
+      if (restoreDismissed && typeof host.undismissPane === 'function') {
+        host.undismissPane(ONGOING_ID)
+      }
+
+      return dispose
+    }
+
+    if (typeof host.paneVisibility === 'function') {
+      const $botsVisible = host.paneVisibility('hermes-bots:pane')
+      let unregisterOngoing: null | (() => void) = null
+      let restoreDismissedOnRegister = true
+
+      const syncOngoingPane = () => {
+        if ($botsVisible.get()) {
+          if (!unregisterOngoing) {
+            unregisterOngoing = registerOngoingPane('hermes-bots:routines', restoreDismissedOnRegister)
+            restoreDismissedOnRegister = false
+          }
+
+          return
+        }
+
+        if (!unregisterOngoing) {
+          return
+        }
+
+        // Clicking into this tab moves focus onto it for a beat; a pane must
+        // never unregister itself out from under its own click.
+        const $self = host.paneVisibility(ONGOING_ID)
+
+        if ($self && typeof $self.get === 'function' && $self.get()) {
+          return
+        }
+
+        unregisterOngoing()
+        unregisterOngoing = null
+      }
+
+      const stopVisibilitySync = $botsVisible.listen(visible => {
+        if (visible) {
+          restoreDismissedOnRegister = true
+        }
+
+        syncOngoingPane()
+      })
+
+      // A persisted layout can boot straight into Bot Mode: reconcile now and
+      // once more after the layout mutation finishes.
+      syncOngoingPane()
+      const bootReconcile = setTimeout(syncOngoingPane, 0)
+
+      // The registration disposer is tracked by ctx.register; the listener and
+      // the deferred reconcile need explicit teardown or they survive a disable.
+      ctx.onDispose(() => {
+        clearTimeout(bootReconcile)
+        stopVisibilitySync()
+      })
+    } else {
+      registerOngoingPane('workspace', true)
+    }
   }
 }
 

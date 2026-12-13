@@ -299,9 +299,11 @@ def get_board(
             workflow_template_id=workflow_template_id, current_step_key=current_step_key)
         # Link / comment / progress rollups are each one aggregate query rather than N per-task lookups.
         link_counts: dict[str, dict[str, int]] = {}
-        for row in conn.execute("SELECT parent_id, child_id FROM task_links").fetchall():
+        links: dict[str, list[str]] = {}  # parent_id -> [child_id, ...] in link order
+        for row in conn.execute("SELECT parent_id, child_id FROM task_links ORDER BY child_id").fetchall():
             link_counts.setdefault(row["parent_id"], {"parents": 0, "children": 0})["children"] += 1
             link_counts.setdefault(row["child_id"], {"parents": 0, "children": 0})["parents"] += 1
+            links.setdefault(row["parent_id"], []).append(row["child_id"])
         comment_counts: dict[str, int] = {
             r["task_id"]: r["n"] for r in conn.execute("SELECT task_id, COUNT(*) AS n FROM task_comments GROUP BY task_id")}
         progress: dict[str, dict[str, int]] = {}  # per parent: children done / total, rendered as "N/M"
@@ -311,6 +313,11 @@ def get_board(
             p["total"] += 1
             p["done"] += row["cstatus"] == "done"
         diagnostics_per_task = _compute_task_diagnostics(conn, task_ids=None)
+        # Latest block instant per task, so a UI can age a blocked card from the block
+        # itself — ``age`` only covers created/started/completed, not blocked.
+        blocked_at: dict[str, int] = {
+            r["task_id"]: r["ts"] for r in conn.execute(
+                "SELECT task_id, MAX(created_at) AS ts FROM task_events WHERE kind = 'blocked' GROUP BY task_id")}
         latest_event_id = conn.execute("SELECT COALESCE(MAX(id), 0) AS m FROM task_events").fetchone()["m"]
         columns: dict[str, list[dict]] = {c: [] for c in BOARD_COLUMNS}
         if include_archived:
@@ -328,6 +335,8 @@ def get_board(
             d["link_counts"] = link_counts.get(t.id, {"parents": 0, "children": 0})
             d["comment_count"] = comment_counts.get(t.id, 0)
             d["progress"] = progress.get(t.id)  # None when the task has no children
+            if t.status == "blocked":
+                d["blocked_at"] = blocked_at.get(t.id)
             _attach_diagnostics(d, diagnostics_per_task.get(t.id))
             columns[t.status if t.status in columns else "todo"].append(d)
 
@@ -348,7 +357,8 @@ def get_board(
         assignees = [entry["name"] for entry in kanban_db.known_assignees(conn)]
         return {
             "columns": [{"name": name, "tasks": columns[name]} for name in columns], "tenants": tenants,
-            "assignees": assignees, "latest_event_id": int(latest_event_id), "now": int(time.time())}
+            "assignees": assignees, "latest_event_id": int(latest_event_id), "now": int(time.time()),
+            "links": links}
 
 
 _read_board = coalesced_read(get_board)
