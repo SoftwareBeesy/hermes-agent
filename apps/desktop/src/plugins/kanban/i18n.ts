@@ -227,6 +227,21 @@ type KanbanMessages = {
     openKanban: string
     artifacts: (n: number) => string
   }
+  // "Em andamento" pane — one ongoing-work view over the board's fronts.
+  ongoing: {
+    title: string
+    measured: (board: string, time: string) => string
+    waiting: (n: number) => string
+    empty: string
+    loose: string
+    done: string
+    needs: string
+    stuck: string
+    dependency: string
+    withYou: string
+    age: (age: string) => string
+    currentBoard: string
+  }
 }
 
 export const en: KanbanMessages = {
@@ -458,6 +473,20 @@ export const en: KanbanMessages = {
     timedOutTitle: 'Task took too long — Hermes will retry it automatically',
     openKanban: 'Open Kanban',
     artifacts: (n: number) => `${n} artifacts`
+  },
+  ongoing: {
+    title: 'Em andamento',
+    measured: (board, time) => `board ${board} · dados reais do kanban, medido às ${time}`,
+    waiting: n => `${n} ${n === 1 ? 'frente esperando' : 'frentes esperando'} você`,
+    empty: 'Nenhuma frente em andamento neste board.',
+    loose: 'Avulsos',
+    done: 'Concluídas',
+    needs: 'esperando você',
+    stuck: 'travado',
+    dependency: 'dependência',
+    withYou: 'com você',
+    age: age => `há ${age}`,
+    currentBoard: 'atual'
   }
 }
 
@@ -689,6 +718,20 @@ const ja: KanbanMessages = {
     timedOutTitle: 'タスクに時間がかかりすぎました — Hermes が自動で再試行します',
     openKanban: 'かんばんを開く',
     artifacts: (n: number) => `成果物 ${n} 件`
+  },
+  ongoing: {
+    title: '進行中',
+    measured: (board, time) => `ボード ${board} · かんばんの実データ、${time} 時点`,
+    waiting: n => `${n} 件の作業があなたを待っています`,
+    empty: 'このボードに進行中の作業はありません。',
+    loose: '単独カード',
+    done: '完了',
+    needs: 'あなた待ち',
+    stuck: '停滞',
+    dependency: '依存待ち',
+    withYou: 'あなた担当',
+    age: age => `${age} 前`,
+    currentBoard: '現在'
   }
 }
 
@@ -917,6 +960,20 @@ const zh: KanbanMessages = {
     timedOutTitle: '任务耗时过长 — Hermes 将自动重试',
     openKanban: '打开看板',
     artifacts: (n: number) => `${n} 个产物`
+  },
+  ongoing: {
+    title: '进行中',
+    measured: (board, time) => `面板 ${board} · 看板真实数据，测量于 ${time}`,
+    waiting: n => `${n} 项工作面正在等待你`,
+    empty: '此面板没有进行中的工作面。',
+    loose: '零散卡片',
+    done: '已完成',
+    needs: '等待你',
+    stuck: '受阻',
+    dependency: '依赖等待',
+    withYou: '由你负责',
+    age: age => `${age} 前`,
+    currentBoard: '当前'
   }
 }
 
@@ -1145,6 +1202,20 @@ const zhHant: KanbanMessages = {
     timedOutTitle: '任務耗時過長 — Hermes 將自動重試',
     openKanban: '開啟看板',
     artifacts: (n: number) => `${n} 個產物`
+  },
+  ongoing: {
+    title: '進行中',
+    measured: (board, time) => `面板 ${board} · 看板真實資料，測量於 ${time}`,
+    waiting: n => `${n} 項工作面正在等待你`,
+    empty: '此面板沒有進行中的工作面。',
+    loose: '零散卡片',
+    done: '已完成',
+    needs: '等待你',
+    stuck: '受阻',
+    dependency: '依賴等待',
+    withYou: '由你負責',
+    age: age => `${age} 前`,
+    currentBoard: '目前'
   }
 }
 
