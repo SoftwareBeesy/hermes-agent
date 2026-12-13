@@ -299,8 +299,11 @@ def get_board(
             workflow_template_id=workflow_template_id, current_step_key=current_step_key)
         # Link / comment / progress rollups are each one aggregate query rather than N per-task lookups.
         link_counts: dict[str, dict[str, int]] = {}
-        links: dict[str, list[str]] = {}  # parent_id -> [child_id, ...] in link order
-        for row in conn.execute("SELECT parent_id, child_id FROM task_links ORDER BY child_id").fetchall():
+        links: dict[str, list[str]] = {}  # parent_id -> [child_id, ...] in link creation order
+        # ``task_links`` has no timestamp column; its implicit ``rowid`` increases on every
+        # INSERT, so ordering by it is exactly the order the links were created (the same
+        # order that decides first/last child). Ordering by the id would sort random ids.
+        for row in conn.execute("SELECT parent_id, child_id FROM task_links ORDER BY rowid").fetchall():
             link_counts.setdefault(row["parent_id"], {"parents": 0, "children": 0})["children"] += 1
             link_counts.setdefault(row["child_id"], {"parents": 0, "children": 0})["parents"] += 1
             links.setdefault(row["parent_id"], []).append(row["child_id"])

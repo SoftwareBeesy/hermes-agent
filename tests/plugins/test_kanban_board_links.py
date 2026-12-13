@@ -1,7 +1,10 @@
-"""GET /board carries the parent -> children link map and a ``blocked_at`` stamp so the
-desktop "Em andamento" pane can group a front by its parent card and age a blocked card
-from the block itself (``age`` only covers created/started/completed). Same router-on-bare-
-FastAPI harness as the link_tasks/attachments tests.
+"""GET /board contract for the desktop "Em andamento" pane.
+
+``board["links"]`` maps a parent task id to the ids of its children, in the order the
+links were created (the order that decides first/last child). ``board["blocked_at"]`` is
+stamped only on a card that is currently blocked, so the pane can age it from the block
+itself (``age`` only covers created/started/completed). Same router-on-bare-FastAPI
+harness as the link_tasks/attachments tests.
 """
 
 from __future__ import annotations
@@ -54,7 +57,8 @@ def _board_tasks(api):
     return board, {task["id"]: task for col in board["columns"] for task in col["tasks"]}
 
 
-def test_board_links_map_lists_children_per_parent(kanban_home, api):
+def test_board_links_map_lists_children_in_link_creation_order(kanban_home, api):
+    """``links`` keeps the order the links were created: first linked first, then second."""
     conn = kbc.connect()
     try:
         parent = kb.create_task(conn, title="Front")
