@@ -1,0 +1,5 @@
+# KSHADOW1 — worker do kanban não pode importar do cwd um módulo com nome da stdlib.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_worker_stdlib_shadow.py
+tests/hermes_cli/test_kanban_worker_safepath.py
+tests/hermes_cli/test_kanban_worker_spawn_toolsets.py

@@ -2864,8 +2864,9 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
     """
     if not task.assignee:
         raise ValueError(f"task {task.id} has no assignee")
-    from hermes_cli.kanban_worker_preflight import refuse_unresolved_model
+    from hermes_cli.kanban_worker_preflight import refuse_unresolved_model, warn_shadowed_workspace
     refuse_unresolved_model(task, workspace, board)  # raises before a worker exists when no model can
+    warn_shadowed_workspace(task, workspace, board)  # advisory comment only: never refuses the spawn
 
     from hermes_cli.profiles import normalize_profile_name, resolve_profile_env
 

@@ -1,6 +1,8 @@
 """A claimed card's model, resolved once for the dispatcher's pre-spawn refusal and the owner's launch
 policy, and the refusal itself. Imports no gateway runner: the dispatcher reads config only."""
+import hashlib
 import logging
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +146,80 @@ def refuse_unresolved_model(task, workspace: str, board: str | None) -> None:
     with open_task_worker_log(task, board) as log:
         log.write(f"Kanban worker refused: {message}\n".encode())
     raise RuntimeError(message)
+
+
+def _shadow_collisions(workspace: str) -> list[tuple[str, str]]:
+    """``(module name, relative path)`` for every stdlib name shadowed at the workspace root.
+
+    Non-recursive: only ``<workspace>/<name>.py|.pyc|.so|.pyd`` and ``<workspace>/<name>/`` with an
+    ``__init__.py`` collide. An unreadable or missing workspace is empty, never an exception.
+    """
+    from pathlib import Path
+    try:
+        entries = sorted(Path(workspace).iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        return []
+    found: dict[str, str] = {}
+    for entry in entries:
+        try:
+            if entry.is_dir():
+                if not (entry / '__init__.py').is_file():
+                    continue
+                name, relative = entry.name, f'{entry.name}/'
+            elif entry.suffix in ('.py', '.pyc', '.so', '.pyd'):
+                name, relative = entry.stem, entry.name
+            else:
+                continue
+        except OSError:
+            continue
+        if name.startswith('__') and name.endswith('__'):  # dunders never shadow anything we care about
+            continue
+        if name in sys.stdlib_module_names and name not in found:
+            found[name] = relative
+    return sorted(found.items())
+
+
+def shadowed_stdlib_modules(workspace: str) -> list[str]:
+    """Sorted stdlib top-level names whose module is shadowed at the workspace root.
+
+    Underscore names count (``_colorize`` is one of the modules that breaks); only dunders are
+    excluded. A missing or unreadable workspace returns ``[]`` rather than raising.
+    """
+    return [name for name, _ in _shadow_collisions(workspace)]
+
+
+def warn_shadowed_workspace(task, workspace: str, board: str | None) -> None:
+    """Comment on the card when its workspace shadows a stdlib module; never refuse the spawn.
+
+    The worker prunes the cwd from ``sys.path`` itself and the dispatcher passes ``-P``, so this is
+    admission advice, not a gate: the card's own future runs still see the file. Best-effort — a
+    database or logging failure is logged and swallowed.
+    """
+    try:
+        collisions = _shadow_collisions(workspace)
+        if not collisions:
+            return
+        names = [name for name, _ in collisions]
+        marker = f"<!-- shadow-stdlib: {hashlib.sha1(','.join(names).encode('utf-8')).hexdigest()} -->"
+        listing = '\n'.join(f'- `{relative}`' for _, relative in collisions)
+        body = (
+            f'{marker}\n'
+            f'O workspace deste card tem arquivos com nome de módulo da biblioteca padrão do Python:\n'
+            f'{listing}\n\n'
+            f'O worker do kanban boota com o cwd do workspace no `sys.path`; o import da stdlib '
+            f'pegaria o script do card e o worker morreria antes de qualquer ferramenta '
+            f'(`inspect.py` → `AttributeError: module \'inspect\' has no attribute \'signature\'`).\n'
+            f'Remédio: renomear o arquivo (ex.: `inspect.py` → `inspect_relatorio.py`). '
+            f'Este aviso não bloqueia o spawn.'
+        )
+        from hermes_cli import kanban_db as kb
+        from hermes_cli.kanban_db_connect import connect_closing
+        with connect_closing(board=board) as conn:
+            if any(marker in (comment.body or '') for comment in kb.list_comments(conn, task.id)):
+                return  # two dispatcher passes must not become two comments
+            kb.add_comment(conn, task.id, 'dispatcher', body)
+    except Exception:  # health: allow BLE001 -- admission advice must never block a spawn
+        logger.warning("kanban stdlib-shadow warning for %s skipped", getattr(task, 'id', '?'), exc_info=True)
 
 
 def missing_model_detail(profile, home):

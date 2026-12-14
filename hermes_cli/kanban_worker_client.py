@@ -1,4 +1,44 @@
 """Dispatcher subprocess: submit one claim to its profile owner; never run an agent."""
+import sys
+
+
+def _drop_cwd_from_sys_path() -> None:
+    """Drop the workspace from ``sys.path`` before the runtime imports anything.
+
+    The worker boots with ``cwd=<card workspace>`` (its file tools need that cwd), and under plain
+    ``-m`` the CPython puts the cwd in ``sys.path[0]``. A previous run that left a stdlib-named
+    script there hijacks the runtime's own imports: the real case was ``inspect.py`` in the
+    workspace, which raised ``AttributeError: module 'inspect' has no attribute 'signature'`` from
+    ``traceback``/``_colorize``/``dataclasses`` and killed the worker before any tool ran. The
+    dispatcher's ``-P`` is the second barrier, not the only one: a gateway started before ``-P``
+    kept spawning workers without it.
+    """
+    try:
+        # ``os`` is already in ``sys.modules`` since interpreter startup, so this import is a dict
+        # lookup; keeping it out of the module top lets the prune run before any non-builtin import.
+        import os
+        try:
+            cwd = os.path.realpath(os.getcwd())
+        except OSError:  # a deleted cwd: still drop the bare relative entries below
+            cwd = None
+        kept = []
+        for entry in sys.path:
+            if entry in ('', '.'):
+                continue
+            if cwd is not None:
+                try:
+                    same = os.path.realpath(entry) == cwd  # the workspace may arrive via a symlink
+                except (OSError, ValueError):
+                    same = False
+                if same:
+                    continue
+            kept.append(entry)
+        sys.path[:] = kept
+    except Exception:  # health: allow BLE001 -- the prune is best-effort; never fail the boot over it
+        return
+
+
+_drop_cwd_from_sys_path()
 # Spawned as a bare ``sys.executable -m``: in a PM install that interpreter carries no dependencies
 # until hermes_bootstrap selects the committed environment, so it must be the first import.
 try:
@@ -11,7 +51,6 @@ import asyncio
 from dataclasses import dataclass
 import os
 from pathlib import Path
-import sys
 import time
 from typing import Optional
 
