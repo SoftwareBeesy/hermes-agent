@@ -10,7 +10,7 @@ export const deErrorCodes: Partial<ThreadCopy['errorCodes']> = {
   },
   session_read_only: {
     title: 'Dieser Chat ist schreibgeschützt',
-    body: 'Er ist gespeicherter Verlauf, den Hermes anzeigen, aber nicht fortsetzen kann, daher wurde Ihre Nachricht nicht ausgeführt. Starten Sie einen neuen Chat, um sie zu senden.'
+    body: 'Er ist gespeicherter Verlauf, den bee.bot anzeigen, aber nicht fortsetzen kann, daher wurde Ihre Nachricht nicht ausgeführt. Starten Sie einen neuen Chat, um sie zu senden.'
   },
   workspace_unavailable: {
     title: 'Der Ordner dieses Chats fehlt',

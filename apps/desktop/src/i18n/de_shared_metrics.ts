@@ -2,7 +2,7 @@ export const deSharedMetrics = {
   consentTitle: 'Nutzungsstatistiken teilen?',
   dialogTitle: 'Nutzungsstatistiken',
   consentBody:
-    'Hermes kann zählen, wie Sie es nutzen: Sitzungsdauer, welche Modelle und Tools laufen und wann etwas fehlschlägt. Ihre Nachrichten, Dateien, Pfade oder Fehlertexte werden nie aufgezeichnet.',
+    'bee.bot kann zählen, wie Sie es nutzen: Sitzungsdauer, welche Modelle und Tools laufen und wann etwas fehlschlägt. Ihre Nachrichten, Dateien, Pfade oder Fehlertexte werden nie aufgezeichnet.',
   whatIsCollected: 'Was gezählt wird',
   collectedActivity: 'Sitzungen: Dauer, Ergebnis, Fehlertyp, aktive Zeit pro Tag',
   collectedModels: 'Modelle: welche, Token-Summen',
@@ -15,7 +15,7 @@ export const deSharedMetrics = {
     'Agentenqualität: verfehlte Bearbeitungen, fehlerhafte Tool-Aufrufe, festgefahrene Schleifen, Kosten pro Aufgabe',
   collectedMachine: 'Gerät: Betriebssystem, RAM-Bereich, GPU-Typ, Hermes-Version, Nutzung lokaler Modelle',
   sending:
-    'Wenn Sie teilen, sendet Hermes Statistiken einmal täglich mit einer zufälligen ID für dieses Profil an Nous. Abgesehen von einem einmaligen Hinweis, dass Hermes installiert wurde, werden Statistiken von vor Ihrer Zustimmung nie gesendet. Sie können das jederzeit in den Einstellungen ändern.',
+    'Wenn Sie teilen, sendet bee.bot Statistiken einmal täglich mit einer zufälligen ID für dieses Profil an Nous. Abgesehen von einem einmaligen Hinweis, dass bee.bot installiert wurde, werden Statistiken von vor Ihrer Zustimmung nie gesendet. Sie können das jederzeit in den Einstellungen ändern.',
   readDocs: 'Alle Details lesen',
   share: 'Mit Nous teilen',
   off: 'Nein, danke',

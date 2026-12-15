@@ -29,7 +29,7 @@ test('stagedUpdaterSupportsPrewrittenMarker rejects installers predating the sel
   // The real-world trap: an installer staged at first install months ago, never
   // refreshed because copy_self_to_hermes_home no-ops during --update.
   assert.equal(
-    stagedUpdaterSupportsPrewrittenMarker('C:\\Hermes\\hermes-setup.exe', {
+    stagedUpdaterSupportsPrewrittenMarker('C:\\bee.bot\\hermes-setup.exe', {
       stagedMtimeMs: () => MARKER_SELF_ADOPT_EPOCH_MS - 60 * DAY_MS
     }),
     false
@@ -38,13 +38,13 @@ test('stagedUpdaterSupportsPrewrittenMarker rejects installers predating the sel
 
 test('stagedUpdaterSupportsPrewrittenMarker accepts installers from the fix onward', () => {
   assert.equal(
-    stagedUpdaterSupportsPrewrittenMarker('C:\\Hermes\\hermes-setup.exe', {
+    stagedUpdaterSupportsPrewrittenMarker('C:\\bee.bot\\hermes-setup.exe', {
       stagedMtimeMs: () => MARKER_SELF_ADOPT_EPOCH_MS
     }),
     true
   )
   assert.equal(
-    stagedUpdaterSupportsPrewrittenMarker('C:\\Hermes\\hermes-setup.exe', {
+    stagedUpdaterSupportsPrewrittenMarker('C:\\bee.bot\\hermes-setup.exe', {
       stagedMtimeMs: () => MARKER_SELF_ADOPT_EPOCH_MS + 30 * DAY_MS
     }),
     true
@@ -55,7 +55,7 @@ test('stagedUpdaterSupportsPrewrittenMarker treats an unreadable mtime as unsupp
   // Bias toward the path that can always make progress: a skipped pre-write
   // loses anti-respawn hardening, a wedged updater can never update again.
   assert.equal(
-    stagedUpdaterSupportsPrewrittenMarker('C:\\Hermes\\hermes-setup.exe', {
+    stagedUpdaterSupportsPrewrittenMarker('C:\\bee.bot\\hermes-setup.exe', {
       stagedMtimeMs: () => null
     }),
     false
@@ -67,12 +67,12 @@ test('resolveStagedUpdaterBinary still returns a stale staged updater on Windows
   // the stale binary is the only updater these users have, and it works fine
   // once it is allowed to write its own claim.
   assert.equal(
-    resolveStagedUpdaterBinary('C:\\Hermes', {
+    resolveStagedUpdaterBinary('C:\\bee.bot', {
       fileExists: () => true,
       isWindows: true,
       stagedMtimeMs: () => MARKER_SELF_ADOPT_EPOCH_MS - 60 * DAY_MS
     }),
-    path.join('C:\\Hermes', 'hermes-setup.exe')
+    path.join('C:\\bee.bot', 'hermes-setup.exe')
   )
 })
 
@@ -90,7 +90,7 @@ test('spawnUpdaterProcess hides the updater console and detaches the child on Wi
   const result = spawnUpdaterProcess(
     'hermes-setup.exe',
     ['--update', '--branch', 'main'],
-    { cwd: 'C:\\Hermes', detached: true, stdio: 'ignore' },
+    { cwd: 'C:\\bee.bot', detached: true, stdio: 'ignore' },
     {
       isWindows: true,
       spawnProcess: (command, args, options) => {
@@ -107,7 +107,7 @@ test('spawnUpdaterProcess hides the updater console and detaches the child on Wi
     {
       args: ['--update', '--branch', 'main'],
       command: 'hermes-setup.exe',
-      options: { cwd: 'C:\\Hermes', detached: true, stdio: 'ignore', windowsHide: true }
+      options: { cwd: 'C:\\bee.bot', detached: true, stdio: 'ignore', windowsHide: true }
     }
   ])
 })
@@ -486,7 +486,7 @@ test('observeUpdaterHandoff settles ok for children without an event interface',
 test.skipIf(process.platform === 'win32')('launcherInstallDirectory returns the root the launcher reports', async () => {
   const dir = await realpathMkdtemp('launcher-install-')
   const reported = await fs.realpath(await fs.mkdir(path.join(dir, 'hermes-agent')).then(() => path.join(dir, 'hermes-agent')))
-  const launcher = await writeLauncher(dir, `printf 'Hermes Agent v0.22.1\\nInstall directory: ${reported}\\n'`)
+  const launcher = await writeLauncher(dir, `printf 'bee.bot v0.22.1\\nInstall directory: ${reported}\\n'`)
 
   assert.equal(launcherInstallDirectory(launcher), reported)
 })
@@ -494,7 +494,7 @@ test.skipIf(process.platform === 'win32')('launcherInstallDirectory returns the 
 test.skipIf(process.platform === 'win32')('launcherInstallDirectory stays null when the launcher reports nothing', async () => {
   const dir = await realpathMkdtemp('launcher-install-')
 
-  for (const body of ["printf 'Hermes Agent v0.22.1\\n'", 'exit 3']) {
+  for (const body of ["printf 'bee.bot v0.22.1\\n'", 'exit 3']) {
     const launcher = await writeLauncher(dir, body)
 
     assert.equal(launcherInstallDirectory(launcher), null)
@@ -528,7 +528,7 @@ test.skipIf(process.platform === 'win32')('launcherInstallRoot caches a miss for
   const dir = await realpathMkdtemp('launcher-root-')
   const reported = await fs.realpath(await fs.mkdir(path.join(dir, 'hermes-agent')).then(() => path.join(dir, 'hermes-agent')))
   const calls = path.join(dir, 'calls')
-  const launcher = await writeLauncher(dir, `echo x >> ${calls}; printf 'Hermes Agent v0.22.1\\n'`)
+  const launcher = await writeLauncher(dir, `echo x >> ${calls}; printf 'bee.bot v0.22.1\\n'`)
   const count = async () => (await fs.readFile(calls, 'utf8')).trim().split('\n').length
   const now = vi.spyOn(Date, 'now')
 

@@ -1,5 +1,5 @@
 import { PROFILE_ID_ARG_RE } from '@hermes/shared/profile-id'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { ActionStatus } from '@/components/ui/action-status'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { createProfile, updateProfileSoul } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { dropBrowserProfilePrefs } from '@/lib/browser-profile-prefs'
+import { closeAfter } from '@/lib/close-after'
 import { AlertTriangle } from '@/lib/icons'
 import { slug } from '@/lib/sanitize'
 import type { ProfileInfo } from '@/types/hermes'
@@ -47,6 +48,11 @@ export function CreateProfileDialog({
   const [soul, setSoul] = useState('')
   const [status, setStatus] = useState<'done' | 'idle' | 'saving'>('idle')
   const [error, setError] = useState<null | string>(null)
+
+  // The success state shows briefly before the dialog closes; a dialog that unmounts first must not
+  // call back into a page that is gone.
+  const closing = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(closing.current), [])
 
   useEffect(() => {
     if (!open) {
@@ -89,7 +95,7 @@ export function CreateProfileDialog({
 
       await onCreated?.(trimmed)
       setStatus('done')
-      window.setTimeout(onClose, 800)
+      closing.current = closeAfter(onClose, 800)
     } catch (err) {
       setStatus('idle')
       setError(err instanceof Error ? err.message : p.failedCreate)

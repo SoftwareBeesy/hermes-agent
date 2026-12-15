@@ -16,11 +16,10 @@
  */
 
 import type * as HermesSdk from '@hermes/plugin-sdk'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BotRow, GroupRow } from './bot-row'
-import { $groupChats } from './group-chat'
 import { translateBotsIn } from './i18n-test-helper'
 import type { RosterRow } from './types'
 
@@ -76,26 +75,12 @@ beforeEach(() => {
   )
 })
 
-describe('group-turn presence', () => {
-  it('updates only the exact member face and clears it when the room stops', () => {
-    const local: RosterRow = { name: 'default', connectionId: 'local' }
-    const remote: RosterRow = { name: 'default', connectionId: 'remote', remoteSource: true }
+describe('the row leads with status, not a face', () => {
+  it('keeps the full bot name and draws no avatar face', () => {
+    const row = renderRow({ name: 'revisor-framework-v5' } as RosterRow)
 
-    const { container } = render(
-      <>
-        {[local, remote].map(bot => (
-          <BotRow bot={bot} key={bot.connectionId} onDelete={noop} onEdit={noop} onGroup={noop} onNewSection={noop} />
-        ))}
-      </>
-    )
-
-    const moods = () => [...container.querySelectorAll('[data-hb-mood]')].map(el => el.getAttribute('data-hb-mood'))
-    act(() => $groupChats.set({ Room: { log: [], watermarks: {}, running: true, turn: remote } }))
-    expect(moods()).toEqual(['idle', 'think'])
-    act(() => $groupChats.set({ Room: { log: [], watermarks: {}, running: true, turn: local } }))
-    expect(moods()).toEqual(['think', 'idle'])
-    act(() => $groupChats.set({}))
-    expect(moods()).toEqual(['idle', 'idle'])
+    expect(row.querySelector('[data-hb-mood]')).toBeNull()
+    expect(row.textContent).toContain('Revisor Framework V5')
   })
 })
 
@@ -173,7 +158,7 @@ describe('the menu opens the same forever-chat a row click does', () => {
     const bot = { name: 'alpha' } as RosterRow
 
     fireEvent.contextMenu(renderRow(bot))
-    fireEvent.click(await screen.findByText('Open bot chat'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: translateBotsIn('en')('bot.openBotChat') }))
 
     expect(openRosterBot.mock.calls).toEqual([[bot]])
   })
@@ -182,7 +167,7 @@ describe('the menu opens the same forever-chat a row click does', () => {
     const bot = { name: 'alpha' } as RosterRow
 
     fireEvent.contextMenu(renderRow(bot))
-    fireEvent.click(await screen.findByText('Open bot chat in new tab'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: translateBotsIn('en')('bot.openBotChatInNewTab') }))
 
     expect(openRosterBot.mock.calls).toEqual([[bot, { intent: 'tab' }]])
   })
