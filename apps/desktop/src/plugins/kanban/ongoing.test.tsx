@@ -1,9 +1,54 @@
-import { describe, expect, it } from 'vitest'
+import type * as HermesSdk from '@hermes/plugin-sdk'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { OngoingPayload, OngoingRow } from './api'
-import { blockedAgeLabel, buildBotOngoing, needsYou, ongoingTone } from './ongoing'
+import { en } from './i18n'
+import type * as KanbanI18n from './i18n'
+import { blockedAgeLabel, buildBotOngoing, needsYou, OngoingPane, ongoingTone } from './ongoing'
 
 const NOW = 1_700_000_000
+
+const mocks = vi.hoisted(() => ({
+  fetchOngoing: vi.fn(),
+  focusedProfile: null as null | {
+    get: () => string
+    listen: (listener: () => void) => () => void
+    set: (value: string) => void
+  }
+}))
+
+vi.mock('@hermes/plugin-sdk', async importOriginal => {
+  const original = await importOriginal<typeof HermesSdk>()
+  const { atom } = await import('nanostores')
+  const focusedProfile = atom('')
+
+  mocks.focusedProfile = focusedProfile
+
+  return {
+    ...original,
+    host: { ...original.host, state: { ...original.host.state, focusedSessionProfile: focusedProfile } }
+  }
+})
+
+// The pane's render tree is exercised below; the REST door and the shared UI
+// bundle are the only boundaries mocked away.
+vi.mock('./api', async () => {
+  const { atom } = await import('nanostores')
+
+  return {
+    $pendingOpenTask: atom(null),
+    fetchOngoing: mocks.fetchOngoing,
+    ongoingKey: (scope: string, profile: string) => ['kanban', 'ongoing', scope, profile],
+    useKanbanScope: () => 'local'
+  }
+})
+vi.mock('./ui', async () => {
+  const { en } = await vi.importActual<typeof KanbanI18n>('./i18n')
+
+  return { useKanban: () => en }
+})
 
 const row = (over: Partial<OngoingRow> & { id: string }): OngoingRow => ({
   title: over.id,
@@ -124,5 +169,83 @@ describe('blockedAgeLabel', () => {
     expect(blockedAgeLabel(NOW - (2 * 86400 + 3 * 3600), NOW)).toBe('2 d 3 h')
     expect(blockedAgeLabel(null, NOW)).toBe('')
     expect(blockedAgeLabel(undefined, NOW)).toBe('')
+  })
+})
+
+describe('the Em andamento row age', () => {
+  beforeEach(() => {
+    mocks.fetchOngoing.mockReset()
+    mocks.focusedProfile?.set('')
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  function renderPane(data: OngoingPayload) {
+    mocks.fetchOngoing.mockResolvedValue(data)
+    mocks.focusedProfile!.set('bee-dev')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    return render(
+      <QueryClientProvider client={client}>
+        <OngoingPane />
+      </QueryClientProvider>
+    )
+  }
+
+  it('shows a running row’s age from created_at', async () => {
+    renderPane(
+      payload({
+        running: [row({ id: 'r1', title: 'Running work', status: 'running', created_at: NOW - (2 * 3600 + 10 * 60) })]
+      })
+    )
+
+    expect(await screen.findByText('for 2 h 10')).toBeTruthy()
+  })
+
+  it('shows a queued row’s age from created_at', async () => {
+    renderPane(
+      payload({
+        queue: [row({ id: 'q1', title: 'Scheduled work', status: 'scheduled', created_at: NOW - 14 * 60 })]
+      })
+    )
+
+    expect(await screen.findByText('for 14 min')).toBeTruthy()
+  })
+
+  it('ages a blocked row from blocked_at, never created_at', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({
+            id: 'b1',
+            title: 'Blocked work',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            created_at: NOW - 3 * 86400,
+            blocked_at: NOW - 14 * 60
+          })
+        ]
+      })
+    )
+
+    expect(await screen.findByText('for 14 min')).toBeTruthy()
+    expect(screen.queryByText('for 3 d 0 h')).toBeNull()
+  })
+
+  it('renders the waiting banner without any icon', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({ id: 'b1', title: 'Needs you', status: 'blocked', block_kind: 'needs_input', blocked_at: NOW - 60 })
+        ]
+      })
+    )
+
+    const banner = await screen.findByTestId('ongoing-waiting-banner')
+
+    expect(banner.textContent).toContain(en.ongoing.waiting(1))
+    expect(banner.querySelector('svg, .codicon')).toBeNull()
   })
 })

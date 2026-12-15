@@ -13,7 +13,7 @@
  * the drawer, so a cross-board row lands on its own board.
  */
 
-import { cn, Codicon, host, useQuery, useValue } from '@hermes/plugin-sdk'
+import { cn, host, useQuery, useValue } from '@hermes/plugin-sdk'
 import { useMemo } from 'react'
 
 import {
@@ -174,7 +174,9 @@ function StatusTag({ task }: { task: KanbanTask }) {
 function BotRow({ now, row }: { now: number; row: OngoingRow }) {
   const k = useKanban()
   const tone = ongoingTone(row)
-  const age = row.status === 'blocked' ? blockedAgeLabel(row.blocked_at, now) : ''
+  // Every line carries an age: a blocked card counts from when it blocked,
+  // every other live card from when it was created.
+  const age = blockedAgeLabel(row.status === 'blocked' ? row.blocked_at : row.created_at, now)
 
   const open = () => {
     $pendingOpenTask.set({ board: row.board, id: row.id })
@@ -288,9 +290,9 @@ export function OngoingPane() {
       ) : model.counts.waiting > 0 ? (
         <div
           className="mb-2 flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1.5 text-[0.6875rem] font-medium"
+          data-testid="ongoing-waiting-banner"
           style={{ backgroundColor: '#3a2a12', borderColor: '#FFA426', color: '#FFA426' }}
         >
-          <Codicon name="warning" size="0.8rem" />
           <span>{k.ongoing.waiting(model.counts.waiting)}</span>
         </div>
       ) : null}
