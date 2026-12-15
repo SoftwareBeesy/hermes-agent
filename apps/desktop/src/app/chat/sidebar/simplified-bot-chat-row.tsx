@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react'
 import { type ReactNode, useId } from 'react'
 
-import { AgentOrb } from '@/components/ui/agent-orb'
+import { PortalRowMark } from '@/app/chat/sidebar/portal/portal-live-mark'
 import { Codicon } from '@/components/ui/codicon'
 import { RowButton } from '@/components/ui/row-button'
 import { OverflowTip, Tip } from '@/components/ui/tooltip'
@@ -12,9 +12,11 @@ import { CANONICAL_CHAT_TITLE } from '@/plugins/hermes-bots/canonical-chat'
 import { $lastRoster, botRosterKey } from '@/plugins/hermes-bots/data'
 import { openRosterBot } from '@/plugins/hermes-bots/roster-actions'
 import { botWorkspaceOwnerKey } from '@/plugins/hermes-bots/routing'
+import { botCanonicalSessionId } from '@/plugins/hermes-bots/row-helpers'
 import { ID as BOT_MODE_ID } from '@/plugins/hermes-bots/shared'
 import type { RosterRow } from '@/plugins/hermes-bots/types'
 import { recordIaAction } from '@/store/ia-metrics'
+import { $sessionDotStateById } from '@/store/session-dot-state'
 import { $focusedStoredSessionId } from '@/store/session-focus'
 import { $sessionTiles } from '@/store/session-states'
 
@@ -64,7 +66,15 @@ export function SimplifiedBotChatRow({
   }
 
   const key = botRosterKey(bot)
-  const description = roster.find(row => botRosterKey(row) === key)?.description
+  const rosterRow = roster.find(row => botRosterKey(row) === key)
+  const description = rosterRow?.description
+
+  // The dot must describe the same canonical chat the row opens.
+  const canonicalSessionId = botCanonicalSessionId(rosterRow)
+
+  const dotState = useStoreSelector($sessionDotStateById, states =>
+    canonicalSessionId ? (states[canonicalSessionId] ?? 'idle') : 'idle'
+  )
   const subtitle = summary || (appearance === 'card' ? description || fallbackSummary : undefined)
   const loading = pending?.key === key
 
@@ -107,7 +117,9 @@ export function SimplifiedBotChatRow({
               <Codicon className="animate-spin" name="loading" />
             </span>
           ) : (
-            <AgentOrb className="portal-agent-avatar" connectionId={agent.connectionId} profile={agent.profile} />
+            <span className="portal-agent-avatar">
+              <PortalRowMark slot="session-status" state={dotState} />
+            </span>
           ))}
         <span className="portal-agent-text">
           <OverflowTip label={appearance === 'hidden' ? undefined : agent.label}>

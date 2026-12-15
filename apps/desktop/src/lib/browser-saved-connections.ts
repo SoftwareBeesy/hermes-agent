@@ -156,7 +156,7 @@ export function createBrowserSavedConnections({
     const pending = api<DesktopConnectionsRegistry | null>({ path: ROUTE })
       .then(read => {
         if (!Array.isArray(read?.connections)) {
-          throw new Error('Hermes did not return the saved connections')
+          throw new Error('bee.bot did not return the saved connections')
         }
 
         return publish(read)
@@ -204,7 +204,7 @@ export function createBrowserSavedConnections({
     const ticket = String(minted?.ticket || '').trim()
 
     if (!ticket) {
-      throw new Error('Hermes did not return a relay ticket')
+      throw new Error('bee.bot did not return a relay ticket')
     }
 
     const url = new URL(websocketUrl(relayed.basePath, path, {}, profile))

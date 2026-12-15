@@ -133,10 +133,10 @@ export interface FirstTimeCopy {
 
 const en: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: 'Welcome to Hermes',
+    eyebrow: 'bee.bot',
+    title: 'Welcome to bee.bot',
     subtitle: 'Give it a task. It learns how you work and keeps going while you’re away.',
-    listLabel: 'What Hermes does',
+    listLabel: 'What bee.bot does',
     placeNames: { connections: 'Connections' },
     lines: {
       chats: {
@@ -148,7 +148,7 @@ const en: FirstTimeCopy = {
         example: 'e.g. a research agent that knows your industry'
       },
       routines: {
-        line: 'Set it once. Hermes keeps checking.',
+        line: 'Set it once. bee.bot keeps checking.',
         example: 'e.g. a table for 2 opening up, a sold-out item back in stock'
       },
       connections: {
@@ -158,11 +158,11 @@ const en: FirstTimeCopy = {
     },
     style: {
       title: 'Select your style',
-      line: 'Theme and choose your Hermes artwork.',
+      line: 'Theme and choose your bee.bot artwork.',
       action: 'Make it yours'
     },
     theme: {
-      eyebrow: 'Your Hermes',
+      eyebrow: 'Your bee.bot',
       title: 'Make it yours',
       subtitle: 'Give it a task. It learns how you work and keeps going while you’re away.',
       back: 'Back',
@@ -206,25 +206,25 @@ const en: FirstTimeCopy = {
   tray: {
     signUp: {
       title: 'Ready to get started?',
-      description: 'Your own Hermes, set up in about a minute.',
+      description: 'Your own bee.bot, set up in about a minute.',
       action: 'Sign up to start'
     },
     meet: {
-      title: 'Meet Hermes',
+      title: 'Meet bee.bot',
       description: 'See what your agent can do.',
       action: 'Open'
     },
     checkIn: {
-      title: 'How’s Hermes going so far?',
+      title: 'How’s bee.bot going so far?',
       description: 'Keep going with what works, or try something new.',
       action: 'Open'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: 'Welcome to Hermes',
+    eyebrowPortal: 'bee.bot Portal',
+    title: 'Welcome to bee.bot',
     signUp: 'Sign up to start',
-    placeholderIdeas: 'Give Hermes a task',
+    placeholderIdeas: 'Give bee.bot a task',
     placeholderRetired: 'Give your agent a task',
     back: 'Welcome back.',
     subtitleRetired: 'What would you like your agent to work on?',
@@ -237,7 +237,7 @@ const en: FirstTimeCopy = {
   },
   held: {
     you: 'You',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: 'Just now',
     title: 'I can do that',
     body: 'Sign up and I’ll start on it right away. Your own agent will be ready in about a minute.',
@@ -250,11 +250,11 @@ const en: FirstTimeCopy = {
     subtitle: 'The sign-in window closed before we could finish.',
     listLabel: 'Where signing in stands',
     account: 'Your account',
-    accountLine: 'One account for Hermes and Nous',
+    accountLine: 'One account for bee.bot and Nous',
     unverified: 'Unverified',
     request: 'Your request',
     saved: 'Saved',
-    opening: 'Opening Hermes',
+    opening: 'Opening bee.bot',
     openingLine: 'This should only take a moment',
     waiting: 'Waiting',
     tryAgain: 'Try again',
@@ -264,7 +264,7 @@ const en: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: 'Return visit / Check in',
-    title: 'How’s Hermes going so far?',
+    title: 'How’s bee.bot going so far?',
     subtitle: 'Keep going with what works, or try something new.',
     listLabel: 'Things to try',
     video: 'Turn a video into a page',
@@ -293,10 +293,10 @@ const en: FirstTimeCopy = {
 
 const fr: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: 'Bienvenue dans Hermes',
+    eyebrow: 'bee.bot',
+    title: 'Bienvenue dans bee.bot',
     subtitle: 'Confiez-lui une tâche. Il apprend votre façon de travailler et continue pendant votre absence.',
-    listLabel: 'Ce que fait Hermes',
+    listLabel: 'Ce que fait bee.bot',
     placeNames: { connections: 'Connexions' },
     lines: {
       chats: {
@@ -308,7 +308,7 @@ const fr: FirstTimeCopy = {
         example: 'ex. un agent recherche qui connaît votre secteur'
       },
       routines: {
-        line: 'Réglez-la une fois. Hermes continue de vérifier.',
+        line: 'Réglez-la une fois. bee.bot continue de vérifier.',
         example: 'ex. une table pour 2 qui se libère, un article épuisé de nouveau en stock'
       },
       connections: {
@@ -318,11 +318,11 @@ const fr: FirstTimeCopy = {
     },
     style: {
       title: 'Choisissez votre style',
-      line: 'Thème et illustration de votre Hermes.',
+      line: 'Thème et illustration de votre bee.bot.',
       action: 'À votre image'
     },
     theme: {
-      eyebrow: 'Votre Hermes',
+      eyebrow: 'Votre bee.bot',
       title: 'À votre image',
       subtitle: 'Confiez-lui une tâche. Il apprend votre façon de travailler et continue pendant votre absence.',
       back: 'Retour',
@@ -366,25 +366,25 @@ const fr: FirstTimeCopy = {
   tray: {
     signUp: {
       title: 'Prêt à commencer ?',
-      description: 'Votre propre Hermes, prêt en une minute environ.',
+      description: 'Votre propre bee.bot, prêt en une minute environ.',
       action: 'S’inscrire pour commencer'
     },
     meet: {
-      title: 'Découvrir Hermes',
+      title: 'Découvrir bee.bot',
       description: 'Voyez ce que votre agent sait faire.',
       action: 'Ouvrir'
     },
     checkIn: {
-      title: 'Comment se passe Hermes jusqu’ici ?',
+      title: 'Comment se passe bee.bot jusqu’ici ?',
       description: 'Continuez ce qui marche, ou essayez autre chose.',
       action: 'Ouvrir'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: 'Bienvenue dans Hermes',
+    eyebrowPortal: 'bee.bot Portal',
+    title: 'Bienvenue dans bee.bot',
     signUp: 'S’inscrire pour commencer',
-    placeholderIdeas: 'Confiez une tâche à Hermes',
+    placeholderIdeas: 'Confiez une tâche à bee.bot',
     placeholderRetired: 'Confiez une tâche à votre agent',
     back: 'Bon retour.',
     subtitleRetired: 'Sur quoi votre agent doit-il travailler ?',
@@ -397,7 +397,7 @@ const fr: FirstTimeCopy = {
   },
   held: {
     you: 'Vous',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: 'À l’instant',
     title: 'Je peux m’en charger',
     body: 'Inscrivez-vous et je m’y mets tout de suite. Votre propre agent sera prêt en une minute environ.',
@@ -410,11 +410,11 @@ const fr: FirstTimeCopy = {
     subtitle: 'La fenêtre de connexion s’est fermée avant la fin.',
     listLabel: 'Où en est la connexion',
     account: 'Votre compte',
-    accountLine: 'Un seul compte pour Hermes et Nous',
+    accountLine: 'Un seul compte pour bee.bot et Nous',
     unverified: 'Non vérifié',
     request: 'Votre demande',
     saved: 'Enregistrée',
-    opening: 'Ouverture de Hermes',
+    opening: 'Ouverture de bee.bot',
     openingLine: 'Cela ne devrait prendre qu’un instant',
     waiting: 'En attente',
     tryAgain: 'Réessayer',
@@ -424,7 +424,7 @@ const fr: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: 'Retour / Point d’étape',
-    title: 'Comment se passe Hermes jusqu’ici ?',
+    title: 'Comment se passe bee.bot jusqu’ici ?',
     subtitle: 'Continuez ce qui marche, ou essayez autre chose.',
     listLabel: 'Idées à essayer',
     video: 'Transformer une vidéo en page',
@@ -453,10 +453,10 @@ const fr: FirstTimeCopy = {
 
 const de: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: 'Willkommen bei Hermes',
+    eyebrow: 'bee.bot',
+    title: 'Willkommen bei bee.bot',
     subtitle: 'Gib ihm eine Aufgabe. Er lernt, wie du arbeitest, und macht weiter, während du weg bist.',
-    listLabel: 'Was Hermes kann',
+    listLabel: 'Was bee.bot kann',
     placeNames: { connections: 'Verbindungen' },
     lines: {
       chats: {
@@ -468,7 +468,7 @@ const de: FirstTimeCopy = {
         example: 'z. B. ein Rechercheagent, der deine Branche kennt'
       },
       routines: {
-        line: 'Einmal einrichten. Hermes prüft weiter.',
+        line: 'Einmal einrichten. bee.bot prüft weiter.',
         example: 'z. B. ein Tisch für 2, der frei wird, ein ausverkaufter Artikel wieder auf Lager'
       },
       connections: {
@@ -478,11 +478,11 @@ const de: FirstTimeCopy = {
     },
     style: {
       title: 'Wähle deinen Stil',
-      line: 'Design und Hermes-Artwork auswählen.',
+      line: 'Design und bee.bot-Artwork auswählen.',
       action: 'Mach es zu deinem'
     },
     theme: {
-      eyebrow: 'Dein Hermes',
+      eyebrow: 'Dein bee.bot',
       title: 'Mach es zu deinem',
       subtitle: 'Gib ihm eine Aufgabe. Er lernt, wie du arbeitest, und macht weiter, während du weg bist.',
       back: 'Zurück',
@@ -526,25 +526,25 @@ const de: FirstTimeCopy = {
   tray: {
     signUp: {
       title: 'Bereit loszulegen?',
-      description: 'Dein eigenes Hermes, in etwa einer Minute eingerichtet.',
+      description: 'Dein eigenes bee.bot, in etwa einer Minute eingerichtet.',
       action: 'Registrieren und loslegen'
     },
     meet: {
-      title: 'Hermes kennenlernen',
+      title: 'bee.bot kennenlernen',
       description: 'Sieh dir an, was dein Agent kann.',
       action: 'Öffnen'
     },
     checkIn: {
-      title: 'Wie läuft es bisher mit Hermes?',
+      title: 'Wie läuft es bisher mit bee.bot?',
       description: 'Mach weiter mit dem, was funktioniert, oder probier etwas Neues.',
       action: 'Öffnen'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: 'Willkommen bei Hermes',
+    eyebrowPortal: 'bee.bot Portal',
+    title: 'Willkommen bei bee.bot',
     signUp: 'Registrieren und loslegen',
-    placeholderIdeas: 'Gib Hermes eine Aufgabe',
+    placeholderIdeas: 'Gib bee.bot eine Aufgabe',
     placeholderRetired: 'Gib deinem Agenten eine Aufgabe',
     back: 'Willkommen zurück.',
     subtitleRetired: 'Woran soll dein Agent arbeiten?',
@@ -557,7 +557,7 @@ const de: FirstTimeCopy = {
   },
   held: {
     you: 'Du',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: 'Gerade eben',
     title: 'Das kann ich erledigen',
     body: 'Registriere dich und ich lege sofort los. Dein eigener Agent ist in etwa einer Minute bereit.',
@@ -571,11 +571,11 @@ const de: FirstTimeCopy = {
     subtitle: 'Das Anmeldefenster wurde geschlossen, bevor wir fertig waren.',
     listLabel: 'Stand der Anmeldung',
     account: 'Dein Konto',
-    accountLine: 'Ein Konto für Hermes und Nous',
+    accountLine: 'Ein Konto für bee.bot und Nous',
     unverified: 'Nicht bestätigt',
     request: 'Deine Anfrage',
     saved: 'Gespeichert',
-    opening: 'Hermes wird geöffnet',
+    opening: 'bee.bot wird geöffnet',
     openingLine: 'Das dauert nur einen Moment',
     waiting: 'Wartet',
     tryAgain: 'Erneut versuchen',
@@ -585,7 +585,7 @@ const de: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: 'Wiederbesuch / Rückfrage',
-    title: 'Wie läuft es bisher mit Hermes?',
+    title: 'Wie läuft es bisher mit bee.bot?',
     subtitle: 'Mach weiter mit dem, was funktioniert, oder probier etwas Neues.',
     listLabel: 'Zum Ausprobieren',
     video: 'Ein Video in eine Seite verwandeln',
@@ -614,10 +614,10 @@ const de: FirstTimeCopy = {
 
 const es: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: 'Te damos la bienvenida a Hermes',
+    eyebrow: 'bee.bot',
+    title: 'Te damos la bienvenida a bee.bot',
     subtitle: 'Dale una tarea. Aprende cómo trabajas y sigue mientras no estás.',
-    listLabel: 'Qué hace Hermes',
+    listLabel: 'Qué hace bee.bot',
     placeNames: { connections: 'Conexiones' },
     lines: {
       chats: {
@@ -629,7 +629,7 @@ const es: FirstTimeCopy = {
         example: 'p. ej. un agente de investigación que conoce tu sector'
       },
       routines: {
-        line: 'Configúrala una vez. Hermes sigue comprobando.',
+        line: 'Configúrala una vez. bee.bot sigue comprobando.',
         example: 'p. ej. una mesa para 2 que se libera, un artículo agotado que vuelve a estar disponible'
       },
       connections: {
@@ -639,11 +639,11 @@ const es: FirstTimeCopy = {
     },
     style: {
       title: 'Elige tu estilo',
-      line: 'Tema e ilustración de tu Hermes.',
+      line: 'Tema e ilustración de tu bee.bot.',
       action: 'Hazlo tuyo'
     },
     theme: {
-      eyebrow: 'Tu Hermes',
+      eyebrow: 'Tu bee.bot',
       title: 'Hazlo tuyo',
       subtitle: 'Dale una tarea. Aprende cómo trabajas y sigue mientras no estás.',
       back: 'Atrás',
@@ -687,25 +687,25 @@ const es: FirstTimeCopy = {
   tray: {
     signUp: {
       title: '¿Listo para empezar?',
-      description: 'Tu propio Hermes, listo en un minuto aproximadamente.',
+      description: 'Tu propio bee.bot, listo en un minuto aproximadamente.',
       action: 'Regístrate para empezar'
     },
     meet: {
-      title: 'Conoce Hermes',
+      title: 'Conoce bee.bot',
       description: 'Mira lo que puede hacer tu agente.',
       action: 'Abrir'
     },
     checkIn: {
-      title: '¿Qué tal te va con Hermes?',
+      title: '¿Qué tal te va con bee.bot?',
       description: 'Sigue con lo que funciona o prueba algo nuevo.',
       action: 'Abrir'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: 'Te damos la bienvenida a Hermes',
+    eyebrowPortal: 'bee.bot Portal',
+    title: 'Te damos la bienvenida a bee.bot',
     signUp: 'Regístrate para empezar',
-    placeholderIdeas: 'Dale una tarea a Hermes',
+    placeholderIdeas: 'Dale una tarea a bee.bot',
     placeholderRetired: 'Dale una tarea a tu agente',
     back: 'Hola de nuevo.',
     subtitleRetired: '¿En qué quieres que trabaje tu agente?',
@@ -718,7 +718,7 @@ const es: FirstTimeCopy = {
   },
   held: {
     you: 'Tú',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: 'Justo ahora',
     title: 'Puedo hacerlo',
     body: 'Regístrate y empiezo ahora mismo. Tu propio agente estará listo en un minuto aproximadamente.',
@@ -731,11 +731,11 @@ const es: FirstTimeCopy = {
     subtitle: 'La ventana de inicio de sesión se cerró antes de terminar.',
     listLabel: 'Estado del inicio de sesión',
     account: 'Tu cuenta',
-    accountLine: 'Una cuenta para Hermes y Nous',
+    accountLine: 'Una cuenta para bee.bot y Nous',
     unverified: 'Sin verificar',
     request: 'Tu petición',
     saved: 'Guardada',
-    opening: 'Abriendo Hermes',
+    opening: 'Abriendo bee.bot',
     openingLine: 'Solo tardará un momento',
     waiting: 'En espera',
     tryAgain: 'Reintentar',
@@ -745,7 +745,7 @@ const es: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: 'Regreso / Consulta',
-    title: '¿Qué tal te va con Hermes?',
+    title: '¿Qué tal te va con bee.bot?',
     subtitle: 'Sigue con lo que funciona o prueba algo nuevo.',
     listLabel: 'Cosas para probar',
     video: 'Convertir un vídeo en una página',
@@ -774,10 +774,10 @@ const es: FirstTimeCopy = {
 
 const ja: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: 'Hermes へようこそ',
+    eyebrow: 'bee.bot',
+    title: 'bee.bot へようこそ',
     subtitle: 'タスクを任せてください。あなたの働き方を学び、留守の間も進め続けます。',
-    listLabel: 'Hermes にできること',
+    listLabel: 'bee.bot にできること',
     placeNames: { connections: '接続' },
     lines: {
       chats: {
@@ -789,7 +789,7 @@ const ja: FirstTimeCopy = {
         example: '例：業界を知っているリサーチエージェント'
       },
       routines: {
-        line: '一度設定すれば、Hermes が確認し続けます。',
+        line: '一度設定すれば、bee.bot が確認し続けます。',
         example: '例：2 名の席が空いたとき、売り切れ商品が再入荷したとき'
       },
       connections: {
@@ -799,11 +799,11 @@ const ja: FirstTimeCopy = {
     },
     style: {
       title: 'スタイルを選ぶ',
-      line: 'テーマと Hermes のアートワークを選びます。',
+      line: 'テーマと bee.bot のアートワークを選びます。',
       action: '自分好みに'
     },
     theme: {
-      eyebrow: 'あなたの Hermes',
+      eyebrow: 'あなたの bee.bot',
       title: '自分好みに',
       subtitle: 'タスクを任せてください。あなたの働き方を学び、留守の間も進め続けます。',
       back: '戻る',
@@ -847,25 +847,25 @@ const ja: FirstTimeCopy = {
   tray: {
     signUp: {
       title: 'さっそく始めますか？',
-      description: 'あなた専用の Hermes を、1 分ほどで準備します。',
+      description: 'あなた専用の bee.bot を、1 分ほどで準備します。',
       action: '登録して始める'
     },
     meet: {
-      title: 'Hermes について',
+      title: 'bee.bot について',
       description: 'エージェントにできることを見てみましょう。',
       action: '開く'
     },
     checkIn: {
-      title: 'Hermes の使い心地はいかがですか？',
+      title: 'bee.bot の使い心地はいかがですか？',
       description: 'うまくいっていることを続けるか、新しいことを試しましょう。',
       action: '開く'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: 'Hermes へようこそ',
+    eyebrowPortal: 'bee.bot Portal',
+    title: 'bee.bot へようこそ',
     signUp: '登録して始める',
-    placeholderIdeas: 'Hermes にタスクを任せる',
+    placeholderIdeas: 'bee.bot にタスクを任せる',
     placeholderRetired: 'エージェントにタスクを任せる',
     back: 'おかえりなさい。',
     subtitleRetired: 'エージェントに何を任せますか？',
@@ -878,7 +878,7 @@ const ja: FirstTimeCopy = {
   },
   held: {
     you: 'あなた',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: 'たった今',
     title: 'お任せください',
     body: '登録すれば、すぐに取りかかります。あなた専用のエージェントは 1 分ほどで準備できます。',
@@ -891,11 +891,11 @@ const ja: FirstTimeCopy = {
     subtitle: '完了する前にサインイン画面が閉じました。',
     listLabel: 'サインインの状況',
     account: 'アカウント',
-    accountLine: 'Hermes と Nous で共通のアカウント',
+    accountLine: 'bee.bot と Nous で共通のアカウント',
     unverified: '未確認',
     request: 'リクエスト',
     saved: '保存済み',
-    opening: 'Hermes を開いています',
+    opening: 'bee.bot を開いています',
     openingLine: 'すぐに終わります',
     waiting: '待機中',
     tryAgain: 'もう一度試す',
@@ -905,7 +905,7 @@ const ja: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: '再訪 / チェックイン',
-    title: 'Hermes の使い心地はいかがですか？',
+    title: 'bee.bot の使い心地はいかがですか？',
     subtitle: 'うまくいっていることを続けるか、新しいことを試しましょう。',
     listLabel: '試してみること',
     video: '動画をページにまとめる',
@@ -934,10 +934,10 @@ const ja: FirstTimeCopy = {
 
 const zh: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: '欢迎使用 Hermes',
+    eyebrow: 'bee.bot',
+    title: '欢迎使用 bee.bot',
     subtitle: '交给它一个任务。它会了解你的工作方式，并在你离开时继续推进。',
-    listLabel: 'Hermes 能做什么',
+    listLabel: 'bee.bot 能做什么',
     placeNames: { connections: '连接' },
     lines: {
       chats: {
@@ -949,7 +949,7 @@ const zh: FirstTimeCopy = {
         example: '例如：了解你所在行业的研究智能体'
       },
       routines: {
-        line: '设置一次，Hermes 会持续检查。',
+        line: '设置一次，bee.bot 会持续检查。',
         example: '例如：有 2 人桌空出来时、售罄商品重新到货时'
       },
       connections: {
@@ -959,11 +959,11 @@ const zh: FirstTimeCopy = {
     },
     style: {
       title: '选择你的风格',
-      line: '选择主题和你的 Hermes 插画。',
+      line: '选择主题和你的 bee.bot 插画。',
       action: '打造你的风格'
     },
     theme: {
-      eyebrow: '你的 Hermes',
+      eyebrow: '你的 bee.bot',
       title: '打造你的风格',
       subtitle: '交给它一个任务。它会了解你的工作方式，并在你离开时继续推进。',
       back: '返回',
@@ -1007,25 +1007,25 @@ const zh: FirstTimeCopy = {
   tray: {
     signUp: {
       title: '准备好开始了吗？',
-      description: '你自己的 Hermes，大约一分钟即可设置好。',
+      description: '你自己的 bee.bot，大约一分钟即可设置好。',
       action: '注册并开始'
     },
     meet: {
-      title: '认识 Hermes',
+      title: '认识 bee.bot',
       description: '看看你的智能体能做什么。',
       action: '打开'
     },
     checkIn: {
-      title: 'Hermes 用得怎么样？',
+      title: 'bee.bot 用得怎么样？',
       description: '继续用顺手的，或者试试新东西。',
       action: '打开'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: '欢迎使用 Hermes',
+    eyebrowPortal: 'bee.bot Portal',
+    title: '欢迎使用 bee.bot',
     signUp: '注册并开始',
-    placeholderIdeas: '给 Hermes 布置任务',
+    placeholderIdeas: '给 bee.bot 布置任务',
     placeholderRetired: '给你的智能体布置任务',
     back: '欢迎回来。',
     subtitleRetired: '你想让智能体做些什么？',
@@ -1038,7 +1038,7 @@ const zh: FirstTimeCopy = {
   },
   held: {
     you: '你',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: '刚刚',
     title: '这个我能做',
     body: '注册后我会立刻开始。你自己的智能体大约一分钟就能准备好。',
@@ -1051,11 +1051,11 @@ const zh: FirstTimeCopy = {
     subtitle: '登录窗口在完成前关闭了。',
     listLabel: '登录进度',
     account: '你的账户',
-    accountLine: 'Hermes 与 Nous 共用一个账户',
+    accountLine: 'bee.bot 与 Nous 共用一个账户',
     unverified: '未验证',
     request: '你的请求',
     saved: '已保存',
-    opening: '正在打开 Hermes',
+    opening: '正在打开 bee.bot',
     openingLine: '马上就好',
     waiting: '等待中',
     tryAgain: '重试',
@@ -1065,7 +1065,7 @@ const zh: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: '回访 / 问候',
-    title: 'Hermes 用得怎么样？',
+    title: 'bee.bot 用得怎么样？',
     subtitle: '继续用顺手的，或者试试新东西。',
     listLabel: '可以试试',
     video: '把视频变成一页',
@@ -1094,10 +1094,10 @@ const zh: FirstTimeCopy = {
 
 const zhHant: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: '歡迎使用 Hermes',
+    eyebrow: 'bee.bot',
+    title: '歡迎使用 bee.bot',
     subtitle: '交給它一項任務。它會了解你的工作方式，並在你離開時繼續進行。',
-    listLabel: 'Hermes 能做什麼',
+    listLabel: 'bee.bot 能做什麼',
     placeNames: { connections: '連線' },
     lines: {
       chats: {
@@ -1109,7 +1109,7 @@ const zhHant: FirstTimeCopy = {
         example: '例如：了解你所在產業的研究代理'
       },
       routines: {
-        line: '設定一次，Hermes 會持續檢查。',
+        line: '設定一次，bee.bot 會持續檢查。',
         example: '例如：有 2 人桌空出來時、售完的商品重新到貨時'
       },
       connections: {
@@ -1119,11 +1119,11 @@ const zhHant: FirstTimeCopy = {
     },
     style: {
       title: '選擇你的風格',
-      line: '選擇主題和你的 Hermes 插畫。',
+      line: '選擇主題和你的 bee.bot 插畫。',
       action: '打造你的風格'
     },
     theme: {
-      eyebrow: '你的 Hermes',
+      eyebrow: '你的 bee.bot',
       title: '打造你的風格',
       subtitle: '交給它一項任務。它會了解你的工作方式，並在你離開時繼續進行。',
       back: '返回',
@@ -1167,25 +1167,25 @@ const zhHant: FirstTimeCopy = {
   tray: {
     signUp: {
       title: '準備好開始了嗎？',
-      description: '你自己的 Hermes，大約一分鐘即可設定好。',
+      description: '你自己的 bee.bot，大約一分鐘即可設定好。',
       action: '註冊並開始'
     },
     meet: {
-      title: '認識 Hermes',
+      title: '認識 bee.bot',
       description: '看看你的代理能做什麼。',
       action: '開啟'
     },
     checkIn: {
-      title: 'Hermes 用得怎麼樣？',
+      title: 'bee.bot 用得怎麼樣？',
       description: '繼續用順手的，或者試試新東西。',
       action: '開啟'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: '歡迎使用 Hermes',
+    eyebrowPortal: 'bee.bot Portal',
+    title: '歡迎使用 bee.bot',
     signUp: '註冊並開始',
-    placeholderIdeas: '交辦任務給 Hermes',
+    placeholderIdeas: '交辦任務給 bee.bot',
     placeholderRetired: '交辦任務給你的代理',
     back: '歡迎回來。',
     subtitleRetired: '你想讓代理做些什麼？',
@@ -1198,7 +1198,7 @@ const zhHant: FirstTimeCopy = {
   },
   held: {
     you: '你',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: '剛剛',
     title: '這個我能做',
     body: '註冊後我會馬上開始。你自己的代理大約一分鐘就能準備好。',
@@ -1211,11 +1211,11 @@ const zhHant: FirstTimeCopy = {
     subtitle: '登入視窗在完成前關閉了。',
     listLabel: '登入進度',
     account: '你的帳戶',
-    accountLine: 'Hermes 與 Nous 共用一個帳戶',
+    accountLine: 'bee.bot 與 Nous 共用一個帳戶',
     unverified: '未驗證',
     request: '你的請求',
     saved: '已儲存',
-    opening: '正在開啟 Hermes',
+    opening: '正在開啟 bee.bot',
     openingLine: '馬上就好',
     waiting: '等待中',
     tryAgain: '再試一次',
@@ -1225,7 +1225,7 @@ const zhHant: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: '回訪 / 問候',
-    title: 'Hermes 用得怎麼樣？',
+    title: 'bee.bot 用得怎麼樣？',
     subtitle: '繼續用順手的，或者試試新東西。',
     listLabel: '可以試試',
     video: '把影片變成一頁',
@@ -1254,10 +1254,10 @@ const zhHant: FirstTimeCopy = {
 
 const ru: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: 'Добро пожаловать в Hermes',
-    subtitle: 'Дайте задачу. Hermes изучит, как вы работаете, и продолжит, пока вас нет.',
-    listLabel: 'Что умеет Hermes',
+    eyebrow: 'bee.bot',
+    title: 'Добро пожаловать в bee.bot',
+    subtitle: 'Дайте задачу. bee.bot изучит, как вы работаете, и продолжит, пока вас нет.',
+    listLabel: 'Что умеет bee.bot',
     placeNames: { connections: 'Подключения' },
     lines: {
       chats: {
@@ -1269,7 +1269,7 @@ const ru: FirstTimeCopy = {
         example: 'напр. исследовательский агент, знающий вашу отрасль'
       },
       routines: {
-        line: 'Настройте один раз. Hermes продолжит проверять.',
+        line: 'Настройте один раз. bee.bot продолжит проверять.',
         example: 'напр. освободился столик на двоих, распроданный товар снова в наличии'
       },
       connections: {
@@ -1279,13 +1279,13 @@ const ru: FirstTimeCopy = {
     },
     style: {
       title: 'Выберите стиль',
-      line: 'Тема и иллюстрация вашего Hermes.',
+      line: 'Тема и иллюстрация вашего bee.bot.',
       action: 'Под себя'
     },
     theme: {
-      eyebrow: 'Ваш Hermes',
+      eyebrow: 'Ваш bee.bot',
       title: 'Под себя',
-      subtitle: 'Дайте задачу. Hermes изучит, как вы работаете, и продолжит, пока вас нет.',
+      subtitle: 'Дайте задачу. bee.bot изучит, как вы работаете, и продолжит, пока вас нет.',
       back: 'Назад',
       mode: 'Светлая или тёмная',
       light: 'Светлая',
@@ -1327,25 +1327,25 @@ const ru: FirstTimeCopy = {
   tray: {
     signUp: {
       title: 'Готовы начать?',
-      description: 'Ваш собственный Hermes, готов примерно за минуту.',
+      description: 'Ваш собственный bee.bot, готов примерно за минуту.',
       action: 'Зарегистрироваться'
     },
     meet: {
-      title: 'Знакомство с Hermes',
+      title: 'Знакомство с bee.bot',
       description: 'Посмотрите, что умеет ваш агент.',
       action: 'Открыть'
     },
     checkIn: {
-      title: 'Как вам Hermes?',
+      title: 'Как вам bee.bot?',
       description: 'Продолжайте то, что работает, или попробуйте новое.',
       action: 'Открыть'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: 'Добро пожаловать в Hermes',
+    eyebrowPortal: 'bee.bot Portal',
+    title: 'Добро пожаловать в bee.bot',
     signUp: 'Зарегистрироваться',
-    placeholderIdeas: 'Дайте Hermes задачу',
+    placeholderIdeas: 'Дайте bee.bot задачу',
     placeholderRetired: 'Дайте агенту задачу',
     back: 'С возвращением.',
     subtitleRetired: 'Над чем поработать вашему агенту?',
@@ -1358,7 +1358,7 @@ const ru: FirstTimeCopy = {
   },
   held: {
     you: 'Вы',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: 'Только что',
     title: 'Я могу это сделать',
     body: 'Зарегистрируйтесь, и я сразу начну. Ваш собственный агент будет готов примерно за минуту.',
@@ -1371,11 +1371,11 @@ const ru: FirstTimeCopy = {
     subtitle: 'Окно входа закрылось раньше, чем мы закончили.',
     listLabel: 'Как идёт вход',
     account: 'Ваш аккаунт',
-    accountLine: 'Один аккаунт для Hermes и Nous',
+    accountLine: 'Один аккаунт для bee.bot и Nous',
     unverified: 'Не подтверждён',
     request: 'Ваш запрос',
     saved: 'Сохранён',
-    opening: 'Открываем Hermes',
+    opening: 'Открываем bee.bot',
     openingLine: 'Это займёт всего момент',
     waiting: 'Ожидание',
     tryAgain: 'Попробовать снова',
@@ -1385,7 +1385,7 @@ const ru: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: 'Возвращение / Как дела',
-    title: 'Как вам Hermes?',
+    title: 'Как вам bee.bot?',
     subtitle: 'Продолжайте то, что работает, или попробуйте новое.',
     listLabel: 'Что попробовать',
     video: 'Превратить видео в страницу',
@@ -1414,10 +1414,10 @@ const ru: FirstTimeCopy = {
 
 const ar: FirstTimeCopy = {
   splash: {
-    eyebrow: 'Hermes Agent',
-    title: 'مرحبًا بك في Hermes',
+    eyebrow: 'bee.bot',
+    title: 'مرحبًا بك في bee.bot',
     subtitle: 'أعطه مهمة. يتعلّم طريقة عملك ويواصل أثناء غيابك.',
-    listLabel: 'ما يفعله Hermes',
+    listLabel: 'ما يفعله bee.bot',
     placeNames: { connections: 'الاتصالات' },
     lines: {
       chats: {
@@ -1429,7 +1429,7 @@ const ar: FirstTimeCopy = {
         example: 'مثلًا: وكيل بحث يعرف مجال عملك'
       },
       routines: {
-        line: 'اضبطه مرة واحدة. يواصل Hermes التحقق.',
+        line: 'اضبطه مرة واحدة. يواصل bee.bot التحقق.',
         example: 'مثلًا: طاولة لشخصين أصبحت متاحة، منتج نفد عاد إلى المخزون'
       },
       connections: {
@@ -1439,11 +1439,11 @@ const ar: FirstTimeCopy = {
     },
     style: {
       title: 'اختر أسلوبك',
-      line: 'السمة والعمل الفني لـ Hermes الخاص بك.',
+      line: 'السمة والعمل الفني لـ bee.bot الخاص بك.',
       action: 'اجعله على ذوقك'
     },
     theme: {
-      eyebrow: 'Hermes الخاص بك',
+      eyebrow: 'bee.bot الخاص بك',
       title: 'اجعله على ذوقك',
       subtitle: 'أعطه مهمة. يتعلّم طريقة عملك ويواصل أثناء غيابك.',
       back: 'رجوع',
@@ -1487,25 +1487,25 @@ const ar: FirstTimeCopy = {
   tray: {
     signUp: {
       title: 'هل أنت مستعد للبدء؟',
-      description: 'نسختك الخاصة من Hermes، جاهزة في نحو دقيقة.',
+      description: 'نسختك الخاصة من bee.bot، جاهزة في نحو دقيقة.',
       action: 'سجّل للبدء'
     },
     meet: {
-      title: 'تعرّف على Hermes',
+      title: 'تعرّف على bee.bot',
       description: 'اكتشف ما يستطيع وكيلك فعله.',
       action: 'فتح'
     },
     checkIn: {
-      title: 'كيف تجد Hermes حتى الآن؟',
+      title: 'كيف تجد bee.bot حتى الآن؟',
       description: 'واصل ما ينجح، أو جرّب شيئًا جديدًا.',
       action: 'فتح'
     }
   },
   landing: {
-    eyebrowPortal: 'Hermes Portal',
-    title: 'مرحبًا بك في Hermes',
+    eyebrowPortal: 'bee.bot Portal',
+    title: 'مرحبًا بك في bee.bot',
     signUp: 'سجّل للبدء',
-    placeholderIdeas: 'أعطِ Hermes مهمة',
+    placeholderIdeas: 'أعطِ bee.bot مهمة',
     placeholderRetired: 'أعطِ وكيلك مهمة',
     back: 'مرحبًا بعودتك.',
     subtitleRetired: 'على ماذا تريد أن يعمل وكيلك؟',
@@ -1518,7 +1518,7 @@ const ar: FirstTimeCopy = {
   },
   held: {
     you: 'أنت',
-    hermes: 'Hermes',
+    hermes: 'bee.bot',
     justNow: 'الآن',
     title: 'يمكنني فعل ذلك',
     body: 'سجّل وسأبدأ عليه فورًا. سيكون وكيلك الخاص جاهزًا في نحو دقيقة.',
@@ -1531,11 +1531,11 @@ const ar: FirstTimeCopy = {
     subtitle: 'أُغلقت نافذة تسجيل الدخول قبل أن ننتهي.',
     listLabel: 'حالة تسجيل الدخول',
     account: 'حسابك',
-    accountLine: 'حساب واحد لـ Hermes و Nous',
+    accountLine: 'حساب واحد لـ bee.bot و Nous',
     unverified: 'غير مُتحقَّق',
     request: 'طلبك',
     saved: 'محفوظ',
-    opening: 'جارٍ فتح Hermes',
+    opening: 'جارٍ فتح bee.bot',
     openingLine: 'لن يستغرق ذلك سوى لحظة',
     waiting: 'في الانتظار',
     tryAgain: 'حاول مرة أخرى',
@@ -1545,7 +1545,7 @@ const ar: FirstTimeCopy = {
   },
   checkIn: {
     eyebrow: 'زيارة مجددة / اطمئنان',
-    title: 'كيف تجد Hermes حتى الآن؟',
+    title: 'كيف تجد bee.bot حتى الآن؟',
     subtitle: 'واصل ما ينجح، أو جرّب شيئًا جديدًا.',
     listLabel: 'أشياء لتجربتها',
     video: 'حوّل مقطع فيديو إلى صفحة',

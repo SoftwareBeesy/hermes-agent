@@ -84,7 +84,9 @@ describe('the @handle a bot answers to', () => {
 
 describe('renamed bots stay taggable', () => {
   it('drops reserved tokens so a rename cannot hijack a built-in tag', () => {
-    expect(mentionNameForms('Hermes')).toEqual([])
+    // The primary profile's reserved @handle is `hermes`, so a bot renamed to it
+    // must stay untaggable.
+    expect(mentionNameForms('hermes')).toEqual([])
     expect(mentionNameForms('@everyone')).toEqual([])
     expect(mentionNameForms('')).toEqual([])
   })

@@ -1,0 +1,40 @@
+/* bee.bot bridge: the app's theme roles under the names its existing token system already reads.
+   beebot-tokens.css keys its dark theme off [data-theme="dark"]; the app toggles the `.dark` class,
+   so the dark roles are mirrored here. Unlayered on purpose: it must win over styles.css and the
+   package's own `:root` rules. Imported after styles.css and beebot-tokens.css (tokens/index.css). */
+:root {
+  --theme-foreground: var(--bb-gray-950);
+  --theme-primary: var(--bb-teal-700);
+  --theme-midground: var(--bb-teal-700);
+  --theme-secondary: color-mix(in srgb, var(--bb-teal-700) 7%, var(--bb-gray-0));
+  --theme-accent-soft: color-mix(in srgb, var(--bb-teal-700) 10%, var(--bb-gray-0));
+  --theme-background-seed: var(--bb-gray-50);
+  --theme-sidebar-seed: var(--bb-gray-50);
+  --theme-card-seed: var(--bb-gray-0);
+  --theme-elevated-seed: var(--bb-gray-0);
+  --theme-bubble-seed: var(--bb-teal-50);
+  --theme-neutral-chrome: var(--bb-gray-100);
+  --theme-neutral-sidebar: var(--bb-gray-100);
+  --theme-neutral-card: var(--bb-gray-0);
+  --ui-blue: var(--bb-teal-700);
+  --ui-cyan: var(--bb-teal-400);
+  --dt-font-sans: 'Figtree', var(--bb-font-ui), system-ui, sans-serif;
+}
+
+:root.dark {
+  --theme-foreground: var(--bb-gray-50);
+  --theme-primary: var(--bb-teal-300);
+  --theme-midground: var(--bb-teal-300);
+  --theme-secondary: color-mix(in srgb, var(--bb-teal-300) 12%, var(--bb-gray-900));
+  --theme-accent-soft: color-mix(in srgb, var(--bb-teal-300) 16%, var(--bb-gray-900));
+  --theme-background-seed: var(--bb-gray-950);
+  --theme-sidebar-seed: var(--bb-gray-950);
+  --theme-card-seed: var(--bb-gray-900);
+  --theme-elevated-seed: var(--bb-gray-900);
+  --theme-bubble-seed: var(--bb-teal-950);
+  --theme-neutral-chrome: var(--bb-gray-900);
+  --theme-neutral-sidebar: var(--bb-gray-900);
+  --theme-neutral-card: var(--bb-gray-900);
+  --ui-blue: var(--bb-teal-300);
+  --ui-cyan: var(--bb-teal-400);
+}

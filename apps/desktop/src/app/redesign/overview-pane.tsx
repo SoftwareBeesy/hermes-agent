@@ -295,7 +295,7 @@ export function OverviewPane() {
   const status = useAgentStatus(owner.connectionId, runtimeId, focusedId, needs.length > 0)
   const { pending, toggle } = useRoutineToggle(owner.connectionId, owner.profile)
   const profile = owner.profile ?? ambientProfile
-  const name = !profile || profile === 'default' ? 'Hermes' : agentLabel(profile)
+  const name = !profile || profile === 'default' ? 'bee.bot' : agentLabel(profile)
 
   const openRoutine = (job: (typeof routines)[number]) => {
     selectRoutine(refOf({ ...job, profile: job.profile ?? profile ?? 'default' }))

@@ -286,7 +286,7 @@ describe('Portal sidebar', () => {
     $selectedStoredSessionId.set('pinned')
     mount()
     const research = screen.getByRole('group', { name: /^Research ·/ })
-    const defaultAgent = screen.getByRole('group', { name: /^Hermes ·/ })
+    const defaultAgent = screen.getByRole('group', { name: /^bee\.bot ·/ })
     expect(research.getAttribute('aria-current')).toBe('true')
     expect(defaultAgent.hasAttribute('aria-current')).toBe(false)
 
@@ -307,14 +307,14 @@ describe('Portal sidebar', () => {
     fireEvent.click(within(screen.getByRole('region', { name: 'Pinned' })).getByText('Pinned plan'))
     expect(resume).toHaveBeenCalledWith('pinned', expect.objectContaining({ profile: 'research' }))
 
-    const agentGroup = screen.getByRole('group', { name: /^Hermes ·/ })
+    const agentGroup = screen.getByRole('group', { name: /^bee\.bot ·/ })
 
-    expect(within(agentGroup).getAllByRole('button', { name: 'Hermes' })).toHaveLength(1)
+    expect(within(agentGroup).getAllByRole('button', { name: 'bee.bot' })).toHaveLength(1)
     expect(within(research).getAllByRole('button', { name: 'Research' })).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Bot Chat' })).toBeNull()
     expect(within(agentGroup).queryByText('Pinned plan')).toBeNull()
     expect(screen.queryByText('Chats', { exact: true })).toBeNull()
-    expect(within(agentGroup).queryByLabelText('Agents: Hermes')).toBeNull()
+    expect(within(agentGroup).queryByLabelText('Agents: bee.bot')).toBeNull()
     expect(screen.getByLabelText('Agents: research')).toBeTruthy()
     fireEvent.click(screen.getByText('Regular chat'))
     expect(resume).toHaveBeenCalledWith('regular', expect.objectContaining({ profile: 'default' }))
@@ -378,7 +378,7 @@ describe('Portal sidebar', () => {
     expect(within(idle).queryByRole('button', { name: /^(Collapse|Expand): Idle$/ })).toBeNull()
     // Research's only chat is pinned (lives in Pinned), so it shows no dead fold chevron either.
     expect(screen.queryByRole('button', { name: /^(Collapse|Expand): Research$/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Collapse: Hermes' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Collapse: bee.bot' })).toBeTruthy()
 
     act(() => $sessions.set([...$sessions.get(), makeSessionInfo({ id: 'first', title: 'First chat', profile: 'idle' })]))
     expect(within(idle).getByRole('button', { name: 'Collapse: Idle' })).toBeTruthy()
@@ -827,7 +827,7 @@ describe('Portal sidebar', () => {
     $sessions.set([...$sessions.get(), makeSessionInfo({ id: 'research-side', title: 'Research side', profile: 'research' })])
     mount()
     const research = screen.getByRole('button', { name: 'Collapse: Research', expanded: true })
-    const defaultAgent = screen.getByRole('button', { name: 'Collapse: Hermes', expanded: true })
+    const defaultAgent = screen.getByRole('button', { name: 'Collapse: bee.bot', expanded: true })
     fireEvent.click(research)
     fireEvent.click(screen.getByText('Regular chat'))
     act(() => {
@@ -937,11 +937,11 @@ describe('Portal sidebar', () => {
     })
     mount()
 
-    const agent = screen.getByRole('group', { name: 'Hermes · Alpha' })
+    const agent = screen.getByRole('group', { name: 'bee.bot · Alpha' })
     expect(within(agent).getByText('Served chat')).toBeTruthy()
     expect(screen.getAllByRole('group', { name: / · Alpha$/ })).toHaveLength(1)
 
-    fireEvent.click(within(agent).getByRole('button', { name: 'Collapse: Hermes' }))
+    fireEvent.click(within(agent).getByRole('button', { name: 'Collapse: bee.bot' }))
     expect($sidebarAgentExpanded.get()).toEqual({ [agentSidebarKey({ connectionId: 'alpha', profile: 'research' })]: false })
   })
 
@@ -1038,7 +1038,7 @@ describe('Portal sidebar', () => {
     mount()
 
     const pins = within(screen.getByRole('region', { name: 'Pinned' }))
-    const agent = within(screen.getByRole('group', { name: /^Hermes ·/ }))
+    const agent = within(screen.getByRole('group', { name: /^bee\.bot ·/ }))
 
     // Pinned owns all four; the agent lists none of them, and still states all nine chats as its own.
     expect(pins.getAllByText(/^Pinned \d$/)).toHaveLength(4)
@@ -1097,7 +1097,7 @@ describe('Portal sidebar', () => {
     vi.spyOn(apiClient, 'hermesApi').mockResolvedValue({ results: [] })
     mount()
 
-    const agent = within(screen.getByRole('group', { name: /^Hermes ·/ }))
+    const agent = within(screen.getByRole('group', { name: /^bee\.bot ·/ }))
     const pins = within(screen.getByRole('region', { name: 'Pinned' }))
 
     // Routine runs neither render nor spend the agent's rows: two chats, no folded "Show more".
@@ -1127,7 +1127,7 @@ describe('Portal sidebar', () => {
     vi.spyOn(apiClient, 'hermesApi').mockImplementation(() => new Promise<never>(() => {}))
     mount()
 
-    const agent = within(screen.getByRole('group', { name: /^Hermes ·/ }))
+    const agent = within(screen.getByRole('group', { name: /^bee\.bot ·/ }))
     expect(agent.getByText('Archived chat')).toBeTruthy()
   })
 
@@ -1225,7 +1225,7 @@ describe('Portal sidebar', () => {
         .closest<HTMLElement>('[data-session-key]')!
 
     expect(within(row(/^Research ·/, 'Research note')).getByRole('status', { name: 'Finished — unread' })).toBeTruthy()
-    expect(within(row(/^Hermes ·/, 'Regular chat')).queryByRole('status')).toBeNull()
+    expect(within(row(/^bee\.bot ·/, 'Regular chat')).queryByRole('status')).toBeNull()
   })
 
   it('walks sidebar rows with arrow, Home and End keys', () => {
