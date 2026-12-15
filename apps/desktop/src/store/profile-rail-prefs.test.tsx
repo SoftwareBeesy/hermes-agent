@@ -15,10 +15,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 // Switching profiles has exactly one door at a time: the rail at the sidebar
 // foot, or the statusbar picker beside the gateway switcher when the user hides
-// the rail. The Webapp (browser-hosted Desktop) always draws the rail as its
-// dropdown, never the squares; native Desktop keeps the squares until the
-// dropdown threshold. The host is fixed per page load, so each case loads a
-// fresh module graph after declaring its host.
+// the rail. The rail always draws itself as the named dropdown now (the square
+// strip is off behind ALWAYS_CONDENSED), on the Webapp and native Desktop alike.
+// The host is fixed per page load, so each case loads a fresh module graph
+// after declaring its host.
 
 type SurfaceWindow = Window & { __HERMES_UI_SURFACE__?: string }
 
@@ -110,7 +110,7 @@ function renderDoors({ $layoutTree, ChatSidebar, group, SidebarProvider, useStat
 
 describe.each([
   { host: 'Webapp', webapp: true, dropdown: true },
-  { host: 'native Desktop', webapp: false, dropdown: false }
+  { host: 'native Desktop', webapp: false, dropdown: true }
 ])('$host', ({ dropdown, webapp }) => {
   let host: HostModules
 
@@ -123,7 +123,7 @@ describe.each([
     vi.resetModules()
   })
 
-  it('keeps exactly one profile door, the Webapp as a dropdown', () => {
+  it('keeps exactly one profile door, always as a dropdown', () => {
     const doors = renderDoors(host)
 
     // The rail stays at the sidebar foot whether or not the statusbar is shown.

@@ -22,6 +22,9 @@ vi.mock('@/i18n', () => ({
       profiles: {
         actions: 'Actions',
         allProfiles: 'All profiles',
+        defaultProfile: 'Default profile',
+        openInNewWindow: 'Open in new window',
+        setAsDefault: 'Set as default',
         color: 'Color…',
         colorFor: 'Color',
         connectGateway: 'Manage gateways…',
@@ -132,28 +135,39 @@ function renderRail() {
   render(<ProfileRail />)
 }
 
+function openRailMenu() {
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Profiles' }), { button: 0, ctrlKey: false })
+}
+
+function openRowMenu(name: string) {
+  fireEvent.contextMenu(screen.getByRole('menuitemradio', { name }))
+}
+
 describe('ProfileRail sandboxed profiles', () => {
   it('labels a launched profile Sandboxed and a remote one by its host', () => {
     renderRail()
+    openRailMenu()
 
-    const work = screen.getByRole('button', { name: 'work — Sandboxed' })
+    const work = screen.getByRole('menuitemradio', { name: 'work — Sandboxed' })
 
     expect(work.querySelector('[data-slot="profile-sandboxed-badge"]')).not.toBeNull()
     expect(work.querySelector('[data-slot="profile-remote-badge"]')).toBeNull()
-    expect(screen.getByRole('button', { name: 'research — Runs on box.example:9119' })).toBeTruthy()
+    expect(screen.getByRole('menuitemradio', { name: 'research — Runs on box.example:9119' })).toBeTruthy()
     expect(screen.queryByText(/127\.0\.0\.1/)).toBeNull()
   })
 
-  it('offers the remote-host dialog on a remote profile but not on a sandboxed one', async () => {
+  it('offers the remote-host dialog on a remote profile but not on a sandboxed one', () => {
     renderRail()
+    openRailMenu()
 
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'research — Runs on box.example:9119' }))
-    expect(await screen.findByText('Runs on box.example:9119')).toBeTruthy()
+    openRowMenu('research — Runs on box.example:9119')
+    expect(screen.getByText('Runs on box.example:9119')).toBeTruthy()
     cleanup()
 
     renderRail()
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'work — Sandboxed' }))
-    expect(await screen.findByText('Rename…')).toBeTruthy()
+    openRailMenu()
+    openRowMenu('work — Sandboxed')
+    expect(screen.getByText('Set as default')).toBeTruthy()
     expect(screen.queryByText('Connect to a remote host…')).toBeNull()
     expect(screen.queryByText('Sandboxed')).toBeNull()
   })
@@ -168,8 +182,9 @@ describe('ProfileRail sandboxed profiles', () => {
 
     try {
       renderRail()
-      fireEvent.contextMenu(screen.getByRole('button', { name: 'work — Sandboxed' }))
-      expect(await screen.findByText('Rename…')).toBeTruthy()
+      openRailMenu()
+      openRowMenu('work — Sandboxed')
+      expect(screen.getByText('Set as default')).toBeTruthy()
 
       const items = screen.getAllByRole('menuitem').map(item => item.textContent ?? '')
 
@@ -198,8 +213,9 @@ describe('ProfileRail sandboxed profiles', () => {
 
     try {
       renderRail()
-      fireEvent.contextMenu(screen.getByRole('button', { name: 'work — Sandboxed' }))
-      fireEvent.click(await screen.findByText('Run on this computer…'))
+      openRailMenu()
+      openRowMenu('work — Sandboxed')
+      fireEvent.click(screen.getByText('Run on this computer…'))
 
       // Without a grant: the main process asks the person itself before it changes anything.
       await vi.waitFor(() => expect(bridge.clearProfileBackend).toHaveBeenCalledTimes(1))
@@ -210,18 +226,20 @@ describe('ProfileRail sandboxed profiles', () => {
     }
   })
 
-  it('a profile whose plugin is loaded has no such entry: the plugin page stays the way to switch', async () => {
+  it('a profile whose plugin is loaded has no such entry: the plugin page stays the way to switch', () => {
     $pluginRecords.set({ [PLUGIN]: { id: PLUGIN, kind: 'disk', name: 'Sandbox', status: 'loaded' } })
     renderRail()
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'work — Sandboxed' }))
-    expect(await screen.findByText('Rename…')).toBeTruthy()
+    openRailMenu()
+    openRowMenu('work — Sandboxed')
+    expect(screen.getByText('Set as default')).toBeTruthy()
     expect(screen.queryByText('Run on this computer…')).toBeNull()
 
     // A plugin that failed to load, or is switched off, is not running the profile's page either.
     cleanup()
     $pluginRecords.set({ [PLUGIN]: { id: PLUGIN, kind: 'disk', name: 'Sandbox', status: 'error' } })
     renderRail()
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'work — Sandboxed' }))
-    expect(await screen.findByText('Run on this computer…')).toBeTruthy()
+    openRailMenu()
+    openRowMenu('work — Sandboxed')
+    expect(screen.getByText('Run on this computer…')).toBeTruthy()
   })
 })

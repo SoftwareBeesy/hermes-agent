@@ -30,6 +30,29 @@ import { useKanban } from './ui'
 
 export type OngoingTone = 'dependency' | 'done' | 'needs' | 'queue' | 'running' | 'stuck'
 
+/** An older bee.bot backend does not serve `GET /ongoing` (JSON-RPC `-32601`
+ *  or a plain 404). Mirrors `hermes-bots/rpc-errors.ts` — plugins share no
+ *  code — plus the REST 404 rung this route answers with. Never let the
+ *  resulting failure fall through to "nothing in progress": the bot may well
+ *  be busy, we simply cannot see it. */
+function ongoingEndpointMissing(error: unknown): boolean {
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
+
+  if (typeof code === 'number') {
+    return code === -32601 || code === 404
+  }
+
+  const status = error && typeof error === 'object' ? (error as { status?: unknown }).status : undefined
+
+  if (typeof status === 'number' && status === 404) {
+    return true
+  }
+
+  return /method not found|-32601|unknown method|no such method|not found/i.test(
+    error instanceof Error ? error.message : String(error)
+  )
+}
+
 const TONE_COLOR: Record<OngoingTone, string> = {
   needs: '#FFA426',
   stuck: 'var(--destructive, #E04F5F)',
@@ -260,7 +283,7 @@ export function OngoingPane() {
 
   // One bot's readout over every board; the profile is the whole query key, so a
   // focus change is a clean cache miss (never another bot's rows).
-  const { data } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryFn: () => fetchOngoing(profile),
     queryKey: ongoingKey(scope, profile),
     enabled: Boolean(profile),
@@ -270,6 +293,10 @@ export function OngoingPane() {
   const model = useMemo(() => buildBotOngoing(data), [data])
   const now = model.now
   const empty = !data || model.total === 0
+  // Only a first read (no data yet) turns into the error state; a failed
+  // background refresh keeps the last honest readout on screen.
+  const failure = !data && error ? error : null
+  const missing = failure ? ongoingEndpointMissing(failure) : false
 
   return (
     <div className="flex h-full flex-col overflow-auto px-3 py-3 text-foreground">
@@ -287,6 +314,22 @@ export function OngoingPane() {
 
       {!profile ? (
         <p className="text-[0.6875rem] text-(--ui-text-tertiary)">{k.ongoing.pickBot}</p>
+      ) : failure ? (
+        <div
+          className="mb-2 flex shrink-0 flex-col items-start gap-1.5 rounded-md border px-2 py-1.5 text-[0.6875rem]"
+          data-testid="ongoing-error"
+          role="alert"
+          style={{ borderColor: 'var(--destructive, #E04F5F)' }}
+        >
+          <span>{missing ? k.ongoing.unavailable : k.ongoing.loadFailed}</span>
+          <button
+            className="rounded border border-(--ui-stroke-tertiary) px-1.5 py-0.5 text-[0.625rem] font-medium transition-colors hover:bg-(--chrome-action-hover)"
+            onClick={() => void refetch()}
+            type="button"
+          >
+            {k.ongoing.retry}
+          </button>
+        </div>
       ) : model.counts.waiting > 0 ? (
         <div
           className="mb-2 flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1.5 text-[0.6875rem] font-medium"
@@ -297,7 +340,7 @@ export function OngoingPane() {
         </div>
       ) : null}
 
-      {!profile ? null : empty ? (
+      {!profile || failure ? null : empty ? (
         <p className="text-[0.6875rem] text-(--ui-text-tertiary)">{k.ongoing.empty}</p>
       ) : (
         <div className="min-h-0 flex-1">

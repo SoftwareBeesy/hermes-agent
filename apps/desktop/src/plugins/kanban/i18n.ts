@@ -233,6 +233,12 @@ type KanbanMessages = {
     subtitle: (profile: string, time: string) => string
     pickBot: string
     empty: string
+    /** Backend predates `GET /ongoing` (`-32601`/404) — not an empty readout.
+     *  Optional: locales that have not translated it fall back to `en`. */
+    unavailable?: string
+    /** Any other failed read — never disguised as "nothing in progress". */
+    loadFailed?: string
+    retry?: string
     groupRunning: string
     groupBlocked: string
     groupQueue: string
@@ -479,6 +485,9 @@ export const en: KanbanMessages = {
     subtitle: (profile, time) => `bot ${profile} · live kanban data, measured at ${time}`,
     pickBot: 'Focus a bot chat to see what it is working on.',
     empty: 'This bot has nothing in progress.',
+    unavailable: 'This bot has no progress data — the bee.bot backend is out of date.',
+    loadFailed: 'Could not load this bot’s progress.',
+    retry: 'Try again',
     groupRunning: 'Running',
     groupBlocked: 'Blocked',
     groupQueue: 'Queued',
@@ -1219,8 +1228,21 @@ const zhHant: KanbanMessages = {
   }
 }
 
+// pt-BR rides the en bundle except for the strings this brief ships: an old
+// bee.bot backend answers `-32601`/404 to `GET /ongoing`, and "nothing in
+// progress" would be a lie — the bot may well be busy, we cannot see it.
+const pt: KanbanMessages = {
+  ...en,
+  ongoing: {
+    ...en.ongoing,
+    unavailable: 'Este bot não tem dados de andamento — o backend do bee.bot está desatualizado.',
+    loadFailed: 'Não foi possível carregar o andamento deste bot.',
+    retry: 'Tentar de novo'
+  }
+}
+
 /** Registered via `ctx.i18n.register` at plugin load (disposer tracked). */
-export const KANBAN_LOCALES: PluginLocaleBundles = { en, ja, zh, 'zh-hant': zhHant }
+export const KANBAN_LOCALES: PluginLocaleBundles = { en, ja, zh, 'zh-hant': zhHant, pt }
 
 // Bind the message SHAPE to a plugin translator: string leaves resolve now,
 // function leaves forward their args through t(path, …). One tiny generic

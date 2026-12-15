@@ -249,154 +249,70 @@ afterEach(() => {
   delete (window as { hermesDesktop?: unknown }).hermesDesktop
 })
 
-describe('ProfileRail overflow', () => {
-  // jsdom drops valid gradient values containing calc(); observe the real DOM
-  // style assignment instead. Actual layout, resize and painting run in Chromium.
-  const observeMask = () => vi.spyOn(Object.getPrototypeOf(document.createElement('div').style), 'maskImage', 'set')
-  let mask: ReturnType<typeof observeMask>
+// Scroll-edge mask, drag reorder and long-press recolor are square-path gestures,
+// off behind ALWAYS_CONDENSED: the rail only renders the named dropdown now.
+function openRailMenu() {
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Profiles' }), { button: 0, ctrlKey: false })
+}
 
-  beforeEach(() => {
-    mask = observeMask()
-  })
-
-  it('marks only clipped edges and leaves create/import outside the scrolling profiles', () => {
-    profiles.set(
-      Array.from({ length: 8 }, (_, index) => ({ is_default: index === 0, name: index ? `agent${index}` : 'default' }))
-    )
-    const { container } = render(<ProfileRail />)
-    const square = screen.getByRole('button', { name: 'agent1' })
-    const scroller = square.closest('.overflow-x-auto') as HTMLDivElement
-    expect(scroller).not.toBeNull()
-    Object.defineProperties(scroller, {
-      clientWidth: { configurable: true, value: 100 },
-      scrollWidth: { configurable: true, value: 200 }
-    })
-    fireEvent.scroll(scroller)
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('to right, black,')
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('transparent)')
-    expect(scroller.contains(screen.getByRole('button', { name: 'New profile' }))).toBe(false)
-    expect(scroller.contains(screen.getByRole('button', { name: 'Import profile…' }))).toBe(false)
-
-    scroller.scrollLeft = 50
-    fireEvent.scroll(scroller)
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('to right, transparent,')
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('transparent)')
-    scroller.scrollLeft = 100
-    fireEvent.scroll(scroller)
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('to right, transparent,')
-    expect(mask.mock.calls.at(-1)?.[0]).toMatch(/, black\)$/)
-
-    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 300 })
-    scroller.scrollLeft = 0
-    fireEvent.scroll(scroller)
-    expect(mask.mock.calls.at(-1)?.[0]).toBe('')
-    expect(container.querySelector('[data-slot="profile-dropdown"]')).toBeNull()
-  })
-
-  it('maps negative RTL offsets to physical clipped edges and scrolls toward hidden profiles', () => {
-    profiles.set(
-      Array.from({ length: 8 }, (_, index) => ({ is_default: index === 0, name: index ? `agent${index}` : 'default' }))
-    )
-    render(<ProfileRail />)
-    const scroller = screen.getByRole('button', { name: 'agent1' }).closest('.overflow-x-auto') as HTMLDivElement
-    scroller.style.direction = 'rtl'
-    Object.defineProperties(scroller, {
-      clientWidth: { configurable: true, value: 100 },
-      scrollWidth: { configurable: true, value: 200 }
-    })
-    fireEvent.scroll(scroller)
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('to right, transparent,')
-    expect(mask.mock.calls.at(-1)?.[0]).toMatch(/, black\)$/)
-    scroller.dispatchEvent(new WheelEvent('wheel', { cancelable: true, deltaY: 30 }))
-    expect(scroller.scrollLeft).toBe(-30)
-    scroller.scrollLeft = -100
-    fireEvent.scroll(scroller)
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('to right, black,')
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('transparent)')
-  })
-
-  it('restores wheel navigation and edge feedback after leaving the condensed menu', () => {
-    profiles.set(
-      Array.from({ length: 14 }, (_, index) => ({ is_default: index === 0, name: index ? `agent${index}` : 'default' }))
-    )
-    const { container } = render(<ProfileRail />)
-    expect(container.querySelector('[data-slot="profile-dropdown"]')).not.toBeNull()
-    act(() => profiles.set(profiles.get().slice(0, 8)))
-    const scroller = screen.getByRole('button', { name: 'agent1' }).closest('.overflow-x-auto') as HTMLDivElement
-    Object.defineProperties(scroller, {
-      clientWidth: { configurable: true, value: 100 },
-      scrollWidth: { configurable: true, value: 200 }
-    })
-    const wheel = new WheelEvent('wheel', { cancelable: true, deltaY: 30 })
-    scroller.dispatchEvent(wheel)
-    expect(wheel.defaultPrevented).toBe(true)
-    expect(scroller.scrollLeft).toBe(30)
-    fireEvent.scroll(scroller)
-    expect(mask.mock.calls.at(-1)?.[0]).toContain('transparent')
-    fireEvent.click(screen.getByRole('button', { name: 'agent1' }))
-    expect(selectProfile).toHaveBeenCalledWith('agent1')
-  })
-})
+function gatewayMenuGroup(connectionId: string) {
+  // The dropdown portals to body, outside the render container.
+  return document.querySelector(
+    `[data-slot="profile-dropdown-gateway"][data-connection-id="${connectionId}"]`
+  ) as HTMLElement
+}
 
 describe('ProfileRail local profile switch', () => {
-  it('marks the picked square busy while it activates, then failed when the switch rejects', () => {
+  it('marks the picked row busy while it activates, then failed when the switch rejects', () => {
     profiles.set([
       { is_default: true, name: 'default' },
       { is_default: false, name: 'ops' }
     ])
     render(<ProfileRail />)
-    const square = () => screen.getByRole('button', { name: /^ops/ })
+    openRailMenu()
+    const row = () => screen.getByRole('menuitemradio', { name: /^ops/ })
 
     act(() => $profileSwitchPending.set('ops'))
-    expect(square().getAttribute('aria-busy')).toBe('true')
+    expect(row().getAttribute('aria-busy')).toBe('true')
 
     act(() => {
       $profileSwitchPending.set(null)
       $profileSwitchFailure.set({ profile: 'ops', retry: vi.fn() })
     })
-    expect(square().getAttribute('aria-busy')).toBeNull()
-    expect(square().getAttribute('aria-label')).toContain('Couldn’t switch to ops')
+    expect(row().getAttribute('aria-busy')).toBeNull()
+    expect(row().textContent).toContain('Couldn’t switch to ops')
 
     act(() => $profileSwitchFailure.set(null))
-    expect(square().getAttribute('aria-label')).toBe('ops')
+    expect(screen.getByRole('menuitemradio', { name: 'ops' })).toBeTruthy()
   })
 })
 
 describe('ProfileRail fleet mode', () => {
-  it.each([false, true])(
-    'keeps right-click launch routes exact without selecting a profile (condensed=%s)',
-    async condensed => {
-      armFleet()
-      activeConnectionId.set('local')
-      profiles.set([
-        { is_default: true, name: 'default' },
-        { is_default: false, name: 'builder' },
-        ...(condensed ? Array.from({ length: 12 }, (_, index) => ({ is_default: false, name: `p${index}` })) : [])
-      ])
-      await renderFleet()
+  it('keeps right-click launch routes exact without selecting a profile', async () => {
+    armFleet()
+    activeConnectionId.set('local')
+    profiles.set([
+      { is_default: true, name: 'default' },
+      { is_default: false, name: 'builder' }
+    ])
+    await renderFleet()
 
-      for (const target of [
-        { label: 'builder', connectionId: null, profile: 'builder' },
-        { label: 'scout · Gateway A', connectionId: 'gateway-a', profile: 'scout' },
-        { label: 'default · Gateway A', connectionId: 'gateway-a', profile: 'default' }
-      ]) {
-        if (condensed) {
-          fireEvent.pointerDown(screen.getByRole('button', { name: 'Profiles' }), { button: 0, ctrlKey: false })
-        }
-
-        fireEvent.contextMenu(
-          screen.getByRole(condensed ? (target.connectionId ? 'menuitem' : 'menuitemradio') : 'button', {
-            name: target.label
-          })
-        )
-        await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Open in new window' })))
-        expect(openWindow).toHaveBeenLastCalledWith({ connectionId: target.connectionId, profile: target.profile })
-        expect(selectProfile).not.toHaveBeenCalled()
-        expect(selectConnection).not.toHaveBeenCalled()
-        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-      }
+    for (const target of [
+      { label: 'builder', connectionId: null, profile: 'builder' },
+      { label: 'scout · Gateway A', connectionId: 'gateway-a', profile: 'scout' },
+      { label: 'default · Gateway A', connectionId: 'gateway-a', profile: 'default' }
+    ]) {
+      openRailMenu()
+      fireEvent.contextMenu(
+        screen.getByRole(target.connectionId ? 'menuitem' : 'menuitemradio', { name: target.label })
+      )
+      await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Open in new window' })))
+      expect(openWindow).toHaveBeenLastCalledWith({ connectionId: target.connectionId, profile: target.profile })
+      expect(selectProfile).not.toHaveBeenCalled()
+      expect(selectConnection).not.toHaveBeenCalled()
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     }
-  )
+  })
 
   it('keeps the custom named-profile order when a source becomes inactive', async () => {
     armFleet()
@@ -415,12 +331,16 @@ describe('ProfileRail fleet mode', () => {
       ]
     })
     $profileOrder.set(['scout', 'editor'])
-    const container = await renderFleet()
+    await renderFleet()
+    openRailMenu()
 
     const labels = () =>
       Array.from(
-        container.querySelectorAll('[data-connection-id="gateway-a"][data-slot="profile-rail-gateway"] button')
-      ).map(button => button.getAttribute('aria-label')?.split(' · ')[0])
+        document.querySelectorAll(
+          '[data-slot="profile-dropdown-gateway"][data-connection-id="gateway-a"] [role="menuitem"], ' +
+            '[role="menuitemradio"]'
+        )
+      ).map(node => (node.textContent ?? '').split(' · ')[0].trim())
 
     const activeOrder = labels()
 
@@ -429,22 +349,26 @@ describe('ProfileRail fleet mode', () => {
       profiles.set([])
     })
 
+    // Active gateway-a radios (default, scout, editor) become its at-rest menu
+    // rows in the same custom order.
     expect(labels()).toEqual(activeOrder)
   })
 
-  it('never renders the outgoing source’s squares under an incoming source whose profile read failed', async () => {
+  it('never renders the outgoing source’s rows under an incoming source whose profile read failed', async () => {
     armFleet()
-    const container = await renderFleet()
+    await renderFleet()
+    openRailMenu()
 
     await act(async () => {
       activeConnectionId.set('local')
       profiles.set([]) // No successful REST result on the incoming source (e.g. 401).
     })
 
-    const active = container.querySelector('[data-active="true"][data-connection-id="local"]') as HTMLElement
-    expect(within(active).queryByRole('button', { name: /scout/ })).toBeNull()
-    // The outgoing gateway keeps its own roster squares, at rest.
-    expect(screen.getByRole('button', { name: 'scout · Gateway A' })).toBeTruthy()
+    expect(within(screen.getByRole('menu')).queryByRole('menuitemradio', { name: /scout/ })).toBeNull()
+    // The outgoing gateway keeps its own roster rows, at rest.
+    expect(
+      within(gatewayMenuGroup('gateway-a')).getByRole('menuitem', { name: 'scout · Gateway A' })
+    ).toBeTruthy()
   })
 
   it('stays on the single-gateway path with one registered gateway', async () => {
@@ -456,109 +380,99 @@ describe('ProfileRail fleet mode', () => {
     expect(screen.getByRole('button', { name: 'Manage gateways…' })).toBeTruthy()
   })
 
-  it('lays every other gateway on the strip as an at-rest group, in switcher order', async () => {
+  it('lays every other gateway in the menu as an at-rest group, in switcher order', async () => {
     armFleet()
-    const container = await renderFleet()
+    await renderFleet()
+
+    // Fleet pill: "all on this gateway" replaces the default↔all toggle.
+    expect(screen.getByRole('button', { name: 'All profiles on this gateway' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Manage gateways…' })).toBeNull()
+
+    openRailMenu()
 
     expect(getAgentRoster).toHaveBeenCalledTimes(1)
 
-    const groups = Array.from(container.querySelectorAll('[data-slot="profile-rail-gateway"]')).map(node => [
-      node.getAttribute('data-connection-id'),
-      node.getAttribute('data-active') === 'true'
-    ])
-
-    // Registry order for the whole strip — This device first (switcher
-    // order), then by label — with the active gateway (Gateway A) in ITS slot,
-    // never pulled to the front.
-    expect(groups).toEqual([
-      ['local', false],
-      ['gateway-a', true],
-      ['gateway-b', false]
-    ])
-
-    // Every group is headed by its kind glyph; hairlines only between groups.
-    const dividers = Array.from(container.querySelectorAll('[data-slot="profile-rail-divider"]')).map(node =>
+    const groups = Array.from(document.querySelectorAll('[data-slot="profile-dropdown-gateway"]')).map(node =>
       node.getAttribute('data-connection-id')
     )
 
-    expect(dividers).toEqual(['local', 'gateway-a', 'gateway-b'])
+    // Registry order for the rest groups — This device first (switcher
+    // order), then by label — with the active gateway (Gateway A) as radio
+    // rows above them, never pulled into the at-rest list.
+    expect(groups).toEqual(['local', 'gateway-b'])
 
-    const local = screen.getByRole('group', { name: 'Profiles on This device' })
+    // Every group is headed by its kind glyph.
+    const local = gatewayMenuGroup('local')
 
-    const localDevice = within(local).getByRole('button', {
+    expect(within(local).getByText('This device')).toBeTruthy()
+
+    const localDevice = within(local).getByRole('menuitem', {
       name: 'This device (local backend — installs bee.bot if missing, otherwise opens a fresh session)'
     })
 
-    expect(within(local).getByRole('button', { name: 'builder · This device' })).toBeTruthy()
+    expect(within(local).getByRole('menuitem', { name: 'builder · This device' })).toBeTruthy()
 
     // This device is a backend switch that may install (#102826), so its
     // default pill must not share the home glyph other gateways' defaults use.
     expect(localDevice.querySelector('.codicon-device-desktop')).toBeTruthy()
     expect(localDevice.querySelector('.codicon-home')).toBeNull()
 
-    const gatewayB = container.querySelector(
-      '[data-slot="profile-rail-gateway"][data-connection-id="gateway-b"]'
-    ) as HTMLElement
+    const gatewayB = gatewayMenuGroup('gateway-b')
 
-    const gatewayBHome = within(gatewayB).getByRole('button', { name: 'default · Gateway B' })
+    expect(within(gatewayB).getByText('Gateway B')).toBeTruthy()
+
+    const gatewayBHome = within(gatewayB).getByRole('menuitem', { name: 'default · Gateway B' })
     expect(gatewayBHome.querySelector('.codicon-home')).toBeTruthy()
 
-    // The active gateway's own squares are unchanged and unqualified.
-    expect(screen.getByRole('button', { name: 'scout' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'default' })).toBeTruthy()
-
-    // Fleet pill: "all on this gateway" replaces the default↔all toggle.
-    expect(screen.getByRole('button', { name: 'All profiles on this gateway' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Manage gateways…' })).toBeNull()
+    // The active gateway's own rows are unchanged and unqualified.
+    expect(screen.getByRole('menuitemradio', { name: 'scout' })).toBeTruthy()
+    expect(screen.getByRole('menuitemradio', { name: 'default' })).toBeTruthy()
   })
 
   it('marks an unreachable gateway but never hides it', async () => {
     armFleet()
-    const container = await renderFleet()
+    await renderFleet()
+    openRailMenu()
 
-    const gatewayB = container.querySelector('[data-slot="profile-rail-gateway"][data-connection-id="gateway-b"]')
-    expect(gatewayB?.getAttribute('data-reachable')).toBe('false')
-    expect(
-      container.querySelector(
-        '[data-slot="profile-rail-divider"][data-connection-id="gateway-b"] [data-slot="profile-rail-unreachable"]'
-      )
-    ).toBeTruthy()
-    expect(within(gatewayB as HTMLElement).getByRole('button', { name: 'default · Gateway B' })).toBeTruthy()
+    const gatewayB = gatewayMenuGroup('gateway-b')
+    // The menu group carries no data-reachable slot; its header paints the
+    // amber dot instead (menu-group.tsx is outside this change).
+    expect(gatewayB.querySelector('.bg-amber-500')).toBeTruthy()
+    expect(within(gatewayB).getByRole('menuitem', { name: 'default · Gateway B' })).toBeTruthy()
   })
 
-  it('re-homes onto the exact (gateway, profile) when an at-rest square is clicked', async () => {
+  it('re-homes onto the exact (gateway, profile) when an at-rest row is clicked', async () => {
     armFleet()
     await renderFleet()
+    openRailMenu()
 
     let settle: () => void = () => undefined
     selectConnection.mockImplementationOnce(() => new Promise<void>(resolve => (settle = resolve)))
 
-    const builder = screen.getByRole('button', { name: 'builder · This device' })
-    fireEvent.click(builder)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'builder · This device' }))
 
     await act(async () => {
       await Promise.resolve()
     })
 
+    // The menu closes on select, so the busy spinner lives only inside the
+    // detached menu; the route is the contract here.
     expect(selectConnection).toHaveBeenCalledWith('local', { profile: 'builder' })
     expect(selectProfile).not.toHaveBeenCalled()
-    // The dial spinner sits on the clicked square, not in the statusbar.
-    expect(builder.getAttribute('aria-busy')).toBe('true')
 
     await act(async () => {
       settle()
       await Promise.resolve()
     })
-
-    expect(builder.getAttribute('aria-busy')).toBeNull()
   })
 
   it('opens an installed This device with no prompt', async () => {
     armFleet()
     await renderFleet()
+    openRailMenu()
 
     fireEvent.click(
-      screen.getByRole('button', {
+      screen.getByRole('menuitem', {
         name: 'This device (local backend — installs bee.bot if missing, otherwise opens a fresh session)'
       })
     )
@@ -571,9 +485,10 @@ describe('ProfileRail fleet mode', () => {
     armFleet()
     probeLocalBackend.mockResolvedValue({ bootstrapNeeded: true })
     await renderFleet()
+    openRailMenu()
 
     fireEvent.click(
-      screen.getByRole('button', {
+      screen.getByRole('menuitem', {
         name: 'This device (local backend — installs bee.bot if missing, otherwise opens a fresh session)'
       })
     )
@@ -594,8 +509,9 @@ describe('ProfileRail fleet mode', () => {
   it('keeps the active gateway click on the plain profile path', async () => {
     armFleet()
     await renderFleet()
+    openRailMenu()
 
-    fireEvent.click(screen.getByRole('button', { name: 'scout' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'scout' }))
 
     expect(selectProfile).toHaveBeenCalledWith('scout')
     expect(selectConnection).not.toHaveBeenCalled()
@@ -608,20 +524,18 @@ describe('ProfileRail fleet mode', () => {
       { is_default: true, name: 'default' },
       { is_default: false, name: 'builder' }
     ])
-    const container = await renderFleet()
+    await renderFleet()
+    openRailMenu()
 
-    const groups = Array.from(container.querySelectorAll('[data-slot="profile-rail-gateway"]')).map(node => [
-      node.getAttribute('data-connection-id'),
-      node.getAttribute('data-active') === 'true'
-    ])
+    const groups = Array.from(document.querySelectorAll('[data-slot="profile-dropdown-gateway"]')).map(node =>
+      node.getAttribute('data-connection-id')
+    )
 
-    expect(groups).toEqual([
-      ['local', true],
-      ['gateway-a', false],
-      ['gateway-b', false]
-    ])
-    expect(screen.getByRole('button', { name: 'scout · Gateway A' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'builder' })).toBeTruthy()
+    expect(groups).toEqual(['gateway-a', 'gateway-b'])
+    expect(
+      within(gatewayMenuGroup('gateway-a')).getByRole('menuitem', { name: 'scout · Gateway A' })
+    ).toBeTruthy()
+    expect(screen.getByRole('menuitemradio', { name: 'builder' })).toBeTruthy()
   })
 
   it('counts the whole fleet toward the condensed threshold and sections the menu by gateway', async () => {
@@ -697,22 +611,20 @@ describe('ProfileRail: the active default is always one click away', () => {
   const named = (count: number) =>
     Array.from({ length: count }, (_, index) => ({ is_default: false, name: `p${index + 1}` }))
 
-  // Profile counts sit either side of the condensed threshold (13), counting
-  // the fleet's at-rest squares: 3 on the other gateways in armFleet's roster.
+  // The rail always condenses now (ALWAYS_CONDENSED), so every layout reaches
+  // its active default through the named dropdown; the square-strip layouts
+  // stay covered by the dropdown doing so on both single and fleet gateways.
   const layouts = [
-    { fleet: false, condensed: false, active: null, count: 2 },
-    { fleet: false, condensed: true, active: null, count: 13 },
-    { fleet: true, condensed: false, active: 'local', count: 2 },
-    { fleet: true, condensed: true, active: 'local', count: 11 },
-    { fleet: true, condensed: false, active: 'gateway-a', count: 2 },
-    { fleet: true, condensed: true, active: 'gateway-a', count: 11 }
+    { fleet: false, active: null, count: 2 },
+    { fleet: true, active: 'local', count: 11 },
+    { fleet: true, active: 'gateway-a', count: 11 }
   ] as const
 
   const cases = layouts.flatMap(layout => (['named', 'all'] as const).map(from => ({ ...layout, from })))
 
   it.each(cases)(
-    'fleet=$fleet condensed=$condensed active=$active, from $from',
-    async ({ active, condensed, count, fleet, from }) => {
+    'fleet=$fleet active=$active, from $from',
+    async ({ active, count, fleet, from }) => {
       if (fleet) {
         armFleet()
         activeConnectionId.set(active)
@@ -723,9 +635,9 @@ describe('ProfileRail: the active default is always one click away', () => {
       profileScope.set(from === 'all' ? '*' : 'p1')
       await renderFleet()
 
-      expect(Boolean(screen.queryByRole('button', { name: 'Profiles' })), 'layout under test').toBe(condensed)
+      expect(Boolean(screen.queryByRole('button', { name: 'Profiles' })), 'layout under test').toBe(true)
 
-      // A visible control named for the default (home pill / home square)…
+      // A visible control named for the default (home pill)…
       const pill = screen
         .queryAllByRole('button')
         .find(button => /\bArya\b/.test(button.getAttribute('aria-label') ?? ''))
@@ -734,7 +646,7 @@ describe('ProfileRail: the active default is always one click away', () => {
         fireEvent.click(pill)
       } else {
         // …or its row in the condensed menu.
-        fireEvent.pointerDown(screen.getByRole('button', { name: 'Profiles' }), { button: 0, ctrlKey: false })
+        openRailMenu()
         fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Arya' }))
       }
 
