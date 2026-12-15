@@ -3,7 +3,7 @@ import type { TranslationOverrides } from './define-locale'
 // The boot screen's copy, composed by ru.ts.
 export const ruBoot = {
   boot: {
-    ready: 'bee.bot готов',
+    ready: 'bee.bot Desktop готов',
     desktopBootFailedWithMessage: message => `Не удалось запустить приложение: ${message}`,
     steps: {
       connectingGateway: 'Подключение к шлюзу',
@@ -11,7 +11,7 @@ export const ruBoot = {
       loadingSessions: 'Загрузка последних сеансов',
       retryingRemoteBackend: 'Переподключение к удалённому бэкенду bee.bot…',
       startingDesktopConnection: 'Запуск подключения приложения',
-      startingHermesDesktop: 'Запуск bee.bot…'
+      startingHermesDesktop: 'Запуск bee.bot Desktop…'
     },
     // Тексты запуска Webapp: вкладка браузера не называет десктопное приложение (lib/boot-copy).
     webapp: {
