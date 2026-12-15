@@ -172,7 +172,7 @@ const en: BotsMessages = {
     rename: 'Rename…',
     moveUp: 'Move up',
     moveDown: 'Move down',
-    unassigned: 'Unassigned',
+    unassigned: 'Sem suíte',
     options: name => `${name} section options`,
     headingTip: 'Drop bots here · double-click to rename',
     emptyHint: 'Drag bots here',
@@ -182,7 +182,7 @@ const en: BotsMessages = {
     deleted: (name, count) =>
       count === 0
         ? `Deleted “${name}”`
-        : `Deleted “${name}” — ${count} ${count === 1 ? 'bot' : 'bots'} moved to Unassigned`,
+        : `Deleted “${name}” — ${count} ${count === 1 ? 'bot' : 'bots'} moved to “Sem suíte”`,
     undo: 'Undo'
   },
   bot: {
@@ -1777,7 +1777,10 @@ export type BotsText = Bound<BotsMessages>
  *  bundle (not JSX) so a pt-BR language pack only needs `display.language: pt`
  *  to surface them; every missing key falls back to English. */
 export const BOTS_PT_OVERLAY: PluginLocaleBundles = {
-  pt: { bot: { chatEmpty: 'Diga algo para começar' } }
+  pt: {
+    bot: { chatEmpty: 'Diga algo para começar' },
+    sections: { unassigned: 'Sem suíte' }
+  }
 }
 
 /** The Bot Mode strings for the active locale — one hook every component reads. */
