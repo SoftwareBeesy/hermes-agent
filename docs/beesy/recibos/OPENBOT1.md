@@ -141,3 +141,100 @@ $ sqlite3 <board>/kanban.db "select status, count(*) from tasks where assignee='
   ordem, idade e vazio foram portados para `ongoing.test.tsx`.
 - Mantidos o registro do painel, `ONGOING_ID`, `KanbanCount`, a marca/tema e o recorte por
   `paneVisibility('hermes-bots:pane')`.
+
+## Ressalvas fechadas (OPENBOT1F)
+
+Fecha os três pontos do parecer sobre o head `2d08fb8f`, sem tocar no painel aprovado nem no
+backend/rota `GET /ongoing`.
+
+### 1) Idade em toda linha
+
+`apps/desktop/src/plugins/kanban/ongoing.tsx` (`BotRow`): a idade deixou de ser exclusiva do
+bloqueado. Agora `blocked` usa `blocked_at` (como antes) e `running`/`review`/`queue` usam
+`created_at`; o formato do rótulo (`for 2 h 10`, `for 1 d 6 h`) e o `now` do payload continuam os
+mesmos. Toda linha ativa do painel passa a mostrar idade.
+
+Testes em `ongoing.test.tsx` (render real do `OngoingPane`): (a) `running` → idade de `created_at`;
+(b) fila (`scheduled`) → idade; (c) `blocked` com `created_at` e `blocked_at` diferentes →
+assere o rótulo do `blocked_at` e a ausência do rótulo do `created_at`.
+
+Prova por mutação do (a) — voltar ao comportamento antigo deixa o teste VERMELHO:
+
+```
+$ pnpm exec vitest run --project ui src/plugins/kanban/ongoing.test.tsx -t "running row"
+ ❯ src/plugins/kanban/ongoing.test.tsx:204:25
+    204|     expect(await screen.findByText('for 2 h 10')).toBeTruthy()
+ Test Files  1 failed (1)
+      Tests  1 failed | 11 skipped (12)
+EXIT=1
+```
+
+Reproduzido no host da rodada OPENBOT1F2 (mesmo comando, mesma saída, `EXIT=1`). Mutação desfeita
+com `git checkout -- ongoing.tsx`; o arquivo voltou a `blocked ? blocked_at : created_at` e os 12
+testes passam.
+
+### 2) R1 — banner âmbar sem ícone
+
+Removido `<Codicon name="warning" size="0.8rem" />` do banner de `waiting`; texto, layout e
+destaque por cor (`#FFA426`) preservados, nenhum outro ícone introduzido. O banner ganhou
+`data-testid="ongoing-waiting-banner"` só para a asserção.
+Teste em `ongoing.test.tsx` (d): o banner renderiza o texto `waiting(n)` e não contém `svg` nem
+`.codicon`.
+
+### 3) R2 — adoção cross-board com teste
+
+O consumo de `$pendingOpenTask` foi extraído para `takePendingOpenTask()` em
+`apps/desktop/src/plugins/kanban/board.tsx`: troca `$boardSlug` quando o quadro difere, limpa o
+átomo uma única vez e devolve `{board, id}` (ou `null`). O `useEffect` da página apenas chama a
+função e faz `setOpenId(taken.id)` — comportamento observável idêntico.
+Testes em `pending-open-task.test.ts`: ida-e-volta (segunda chamada devolve `null`), quadro
+diferente troca o slug, quadro igual não troca, e `null` não navega nem mexe no slug.
+
+### Gates
+
+Node do host é 22.x (engine do desktop pede >=26), por isso `--config.engine-strict=false`.
+O pytest de `tests/plugins/test_kanban_ongoing_bot.py` é dominado por setup (import de
+`hermes_cli`/`plugin_api`) e varia de 30 s a >300 s conforme a carga do host; rodado com
+`HERMES_TEST_FILE_TIMEOUT=900` para não ser morto pelo teto de 300 s do runner.
+
+```
+$ cd apps/desktop
+$ pnpm install --frozen-lockfile --config.engine-strict=false
+Done in 8.6s using pnpm v12.15.0
+EXIT=0
+
+$ pnpm run typecheck
+EXIT=0
+
+$ pnpm run lint
+✖ 395 problems (0 errors, 395 warnings)
+EXIT=0
+
+$ pnpm exec vitest run --project ui src/plugins/kanban
+ Test Files  13 passed (13)
+      Tests  107 passed (107)
+EXIT=0
+
+$ pnpm run i18n:keys
+$ node scripts/i18n-keys.mjs
+wrote .../locales/_keys.desktop.json
+EXIT=0
+
+$ HERMES_TEST_FILE_TIMEOUT=900 scripts/run_tests.sh tests/plugins/test_kanban_ongoing_bot.py
+=== Summary: 1 files, 5 tests passed, 0 failed (100% complete) in 81.0s (16 workers) ===
+EXIT=0
+```
+
+### `git status --porcelain`
+
+```
+M  apps/desktop/src/plugins/kanban/board.tsx
+M  apps/desktop/src/plugins/kanban/ongoing.test.tsx
+M  apps/desktop/src/plugins/kanban/ongoing.tsx
+A  apps/desktop/src/plugins/kanban/pending-open-task.test.ts
+M  docs/beesy/recibos/OPENBOT1.md
+```
+
+Só os arquivos esperados; `package.json`/lockfile intactos.
+
+Sem PNG nesta rodada (prova visual já no PR #77).
