@@ -49,7 +49,7 @@ afterEach(() => {
   document.documentElement.removeAttribute('data-hermes-desktop-host')
 })
 
-describe('update entry points under Hermes Cloud', () => {
+describe('update entry points under bee.bot Cloud', () => {
   it('a Webapp tab served by a Cloud agent checks, applies and opens nothing', async () => {
     document.documentElement.dataset.hermesDesktopHost = 'browser'
     vi.stubGlobal('location', new URL('https://lab--app.agents.nousresearch.com/'))

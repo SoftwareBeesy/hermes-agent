@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { ProfileScope } from '@/api/client'
 import { ActionStatus } from '@/components/ui/action-status'
@@ -15,6 +15,7 @@ import { Field, FieldHint } from '@/components/ui/field'
 import { SanitizedInput } from '@/components/ui/sanitized-input'
 import { renameProfile } from '@/hermes'
 import { useI18n } from '@/i18n'
+import { closeAfter } from '@/lib/close-after'
 import { AlertTriangle } from '@/lib/icons'
 import { slug } from '@/lib/sanitize'
 import { retireLocalProfileGateways } from '@/store/gateway'
@@ -51,6 +52,11 @@ export function RenameProfileDialog({
   const [name, setName] = useState(currentName)
   const [status, setStatus] = useState<'done' | 'idle' | 'saving'>('idle')
   const [error, setError] = useState<null | string>(null)
+
+  // The success state shows briefly before the dialog closes; a dialog that unmounts first must not
+  // call back into a page that is gone.
+  const closing = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(closing.current), [])
 
   useEffect(() => {
     if (!open) {
@@ -106,7 +112,7 @@ export function RenameProfileDialog({
 
       await onRenamed?.(trimmed)
       setStatus('done')
-      window.setTimeout(onClose, 800)
+      closing.current = closeAfter(onClose, 800)
     } catch (err) {
       setStatus('idle')
       setError(err instanceof Error ? err.message : p.failedRename)

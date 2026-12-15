@@ -373,7 +373,7 @@ export async function transferAgent(
   const status = await request<null | { import_keep_host?: number }>(target, { path: '/api/status' })
 
   if (!status?.import_keep_host) {
-    throw new Error('This cloud agent needs a Hermes update before it can receive a transfer.')
+    throw new Error('This cloud agent needs a bee.bot update before it can receive a transfer.')
   }
 
   onProgress({ phase: 'backup' })

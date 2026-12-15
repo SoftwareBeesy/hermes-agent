@@ -1,6 +1,6 @@
 import type * as ProfileId from '@hermes/shared/profile-id'
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { browserDefaultProjectDirKey } from '@/lib/browser-settings'
@@ -89,5 +89,48 @@ it('does not let a new browser profile inherit the prefs a deleted one left unde
     localStorage.clear()
     delete window.document.documentElement.dataset.hermesDesktopHost
     delete win.__HERMES_BASE_PATH__
+  }
+})
+
+it('closes itself shortly after a create, but never calls back once it has unmounted', async () => {
+  const stays = vi.fn()
+  const first = render(<CreateProfileDialog onClose={stays} onCreated={vi.fn()} open />)
+  fireEvent.change(screen.getByPlaceholderText('my-profile'), { target: { value: 'kept' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create profile' }))
+  await waitFor(() => expect(stays).toHaveBeenCalledOnce(), { timeout: 2000 })
+  first.unmount()
+
+  const gone = vi.fn()
+  const created = vi.fn()
+  const second = render(<CreateProfileDialog onClose={gone} onCreated={created} open />)
+  fireEvent.change(screen.getByPlaceholderText('my-profile'), { target: { value: 'left' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create profile' }))
+  await waitFor(() => expect(created).toHaveBeenCalledWith('left'))
+  second.unmount()
+  await new Promise(resolve => setTimeout(resolve, 1000))
+
+  expect(gone).not.toHaveBeenCalled()
+})
+
+it('does not close into a dead window when the close timer outlives jsdom', async () => {
+  vi.useFakeTimers()
+  const onClose = vi.fn()
+  const created = vi.fn()
+
+  render(<CreateProfileDialog onClose={onClose} onCreated={created} open />)
+  fireEvent.change(screen.getByPlaceholderText('my-profile'), { target: { value: 'dead-window' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create profile' }))
+  await act(async () => {})
+
+  expect(created).toHaveBeenCalledWith('dead-window')
+  vi.advanceTimersByTime(0)
+  vi.stubGlobal('window', undefined)
+
+  try {
+    vi.advanceTimersByTime(1000)
+    expect(onClose).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
   }
 })

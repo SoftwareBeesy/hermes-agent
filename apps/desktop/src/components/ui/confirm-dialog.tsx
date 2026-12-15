@@ -12,6 +12,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n'
+import { closeAfter } from '@/lib/close-after'
 import { AlertTriangle } from '@/lib/icons'
 
 interface ConfirmDialogProps {
@@ -129,7 +130,11 @@ export function ConfirmDialog({
       }
 
       setStatus('done')
-      closeTimerRef.current = window.setTimeout(() => {
+      // closeAfter guards at the fire point: a jsdom torn down without unmounting
+      // React lets the timer come due with no `window`, and onClose would then
+      // dispatch an update that reads it (ReferenceError). The unmount cleanup
+      // above still owns clearing the handle.
+      closeTimerRef.current = closeAfter(() => {
         closeTimerRef.current = null
         onClose()
       }, 600)
