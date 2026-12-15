@@ -159,6 +159,23 @@ Before changing the app, read:
 - [`DESIGN.md`](./DESIGN.md): visual system, information architecture, motion,
   direct manipulation, and keyboard behavior.
 
+### Product identity and variants
+
+`bee.bot` is the Beesy product and lives in the default variant; `light` and `bundled` are internal/upstream build targets and keep the upstream Hermes identity on purpose.
+
+| variant        | displayName    | appId                             | channel  | published             |
+| -------------- | -------------- | --------------------------------- | -------- | --------------------- |
+| default (`""`) | `bee.bot`      | `br.com.beesy.beebot`             | `latest` | yes                   |
+| `bundled`      | `Hermes Agent` | `com.nousresearch.hermes-bundled` | `latest` | no                    |
+| `light`        | `Hermes Light` | `com.nousresearch.hermes-light`   | `light`  | no                    |
+| `store`        | `Hermes Agent` | `com.nousresearch.hermes-bundled` | `null`   | Store submission only |
+
+`light` and `bundled` are not renamed to `bee.bot` because their `appId`, update feed (`light.yml`/`hermes.yml`) and MSIX identity (`NousResearch.*`) belong to the upstream release line; renaming them would break updates of existing installs and the upstream release pipeline without any gain, since neither is distributed as `bee.bot`.
+
+The default variant's `pascal` name stays `Hermes` on purpose: it determines the Electron `userData` directory (`~/.config/Hermes`, `bots/sessions`), and renaming the folder would need a migration. It is not a screen-facing brand and does not change with the display name.
+
+The guard for this boundary lives in `electron/product-identity.test.ts`: the test that names the split goes red if anyone changes the brand on either side — the default losing `bee.bot`, or `light`/`bundled` being renamed to it.
+
 ### Connections, projects, and switching
 
 Desktop supports a managed local backend, explicit remote gateways, and Hermes
@@ -231,6 +248,9 @@ pnpm run test:desktop:platforms
 
 Run `pnpm run test:desktop:all` for install, boot, update, packaging, or other
 release-path changes.
+
+Identity changes also require the focused guard beyond the normal battery:
+`pnpm exec vitest run --project electron electron/product-identity.test.ts`.
 
 ### Troubleshooting
 

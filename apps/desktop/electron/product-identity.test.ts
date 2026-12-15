@@ -119,8 +119,8 @@ test('nonstable runtime pins userData before the app name can change', async ():
 
 test.each([
   [undefined, 'bee.bot', 'hermes', 'latest', 'canary'],
-  ['bundled', 'bee.bot', 'hermes', 'latest', 'canary'],
-  ['light', 'bee.bot Light', 'hermes-light', 'light', 'light-canary']
+  ['bundled', 'Hermes Agent', 'hermes', 'latest', 'canary'],
+  ['light', 'Hermes Light', 'hermes-light', 'light', 'light-canary']
 ] as const)(
   '%s separates stable, canary and independent commits',
   async (
@@ -180,6 +180,20 @@ test.each([
     assert.deepEqual(await identityForVariant(variant), stable)
   }
 )
+
+test('only the default product variant carries the bee.bot brand; light and bundled keep the upstream Hermes identity', async (): Promise<void> => {
+  const product: ProductIdentity = await identityForVariant(undefined)
+  assert.equal(product.displayName, 'bee.bot')
+  assert.equal(product.appId, 'br.com.beesy.beebot')
+  assert.equal(product.windowsExecutableName, 'bee.bot')
+
+  for (const variant of ['bundled', 'light'] as const) {
+    const internal: ProductIdentity = await identityForVariant(variant)
+    assert.match(internal.displayName, /^Hermes/)
+    assert.equal(internal.displayName.includes('bee.bot'), false)
+    assert.match(internal.appId, /^com\.nousresearch\./)
+  }
+})
 
 test('light and bundled retain distinct OS markers from the full client', async (): Promise<void> => {
   const full: ProductIdentity = await identityForVariant(undefined)

@@ -1,6 +1,15 @@
 // The desktop product identity — THE single source for every name-shaped
-// value a variant owns. The default variant builds "bee.bot";
-// HERMES_DESKTOP_VARIANT=light builds "Hermes Light", the remote-only client.
+// value a variant owns.
+//
+// bee.bot is the Beesy product: the default variant is the one we ship, and it
+// is the only variant that carries the bee.bot brand. `light` (remote-only
+// client) and `bundled` (payload-carrying release artifact) are internal build
+// targets inherited from upstream Nous Research: they are not published as
+// bee.bot and keep the upstream Hermes identity on purpose, because their
+// appId, update feed and MSIX identity belong to that release line. Renaming
+// them would break updates of existing installs without any product gain.
+// `store` is a packaging identity layered on `bundled` (same app, MSIX re-signed
+// on submission).
 //
 // Consumed at build time by electron-builder.config.cjs (packaging
 // identity). electron/product-identity.ts is the typed runtime accessor.
@@ -13,6 +22,7 @@ const variants = {
   // pascal stays 'Hermes' so the installed app keeps its hermes userData
   // (~/.config/Hermes, bots/sessions); renaming the folder needs a migration.
   '': { display: 'bee.bot', kebab: 'beebot', pascal: 'Hermes', appId: 'br.com.beesy.beebot' },
+  // internal/upstream identity — not the bee.bot product (see header)
   light: {
     display: 'Hermes Light',
     kebab: 'hermes-light',
