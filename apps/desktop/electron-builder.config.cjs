@@ -37,6 +37,11 @@ const {
 /** @type {NonNullable<typeof storeMsix> | undefined} */
 const storeMsixWhenStore = storeMsix
 const releaseBuild = Boolean(process.env.HERMES_PAYLOAD_TAG)
+// The Linux package/launcher description; one source for the deb synopsis and
+// the .desktop Comment.
+const linuxSynopsis = light
+  ? 'Remote-only desktop client for bee.bot.'
+  : 'Native desktop shell for bee.bot.'
 
 /**
  * The store MSIX packaging identity. Callers must only invoke this when
@@ -106,6 +111,8 @@ module.exports = {
     // shipped stable default, but isolate nonstable userData from first access.
     // A stable-branded channel has no token and keeps stable's userData.
     ...((channelRequest && token) || appNamePascal !== artifactNamePascal ? { productName: displayName } : {}),
+    // Linux .desktop filename and Electron's app_id/WM_CLASS both derive from
+    // desktopName; v27 reads it from package metadata, not from linux.*.
     desktopName: appId
   },
   directories: {
@@ -283,10 +290,18 @@ module.exports = {
   },
   linux: {
     category: 'Development',
-    maintainer: 'Nous Research <support@nousresearch.com>',
-    synopsis: light
-      ? 'Remote-only desktop client for Hermes Agent.'
-      : 'Native desktop shell for Hermes Agent.',
+    maintainer: 'Beesy',
+    synopsis: linuxSynopsis,
+    // The menu entry. StartupWMClass must match desktopName (appId) above, which
+    // is the app_id Electron reports, or the window will not join its icon.
+    desktop: {
+      entry: {
+        Name: displayName,
+        GenericName: 'bee.bot',
+        StartupWMClass: appId,
+        Comment: linuxSynopsis
+      }
+    },
     target: ['AppImage']
   }
 }
