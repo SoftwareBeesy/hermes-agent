@@ -385,6 +385,103 @@ async def get_board_endpoint(
     )
 
 
+# --- GET /ongoing -----------------------------------------------------------
+
+# The statuses that still count as in-flight for a bot. ``done``/``archived`` are
+# history and never enter the pane.
+_ONGOING_RUNNING = ("running", "review")
+_ONGOING_BLOCKED = ("blocked",)
+_ONGOING_QUEUE = ("ready", "todo", "triage", "scheduled")
+_ONGOING_LIVE = frozenset(_ONGOING_RUNNING + _ONGOING_BLOCKED + _ONGOING_QUEUE)
+_ONGOING_RUNNING_RANK = {"running": 0, "review": 1}
+
+
+def _blocked_rank(block_kind: Optional[str]) -> int:
+    """A human decision first, a generic stall next, a dependency (other work,
+    not you) last — the same order the old front view used."""
+    if block_kind in ("needs_input", "capability"):
+        return 0
+    return 2 if block_kind == "dependency" else 1
+
+
+def _ongoing_bucket(status: str) -> str:
+    if status in _ONGOING_RUNNING:
+        return "running"
+    if status in _ONGOING_BLOCKED:
+        return "blocked"
+    return "queue"
+
+
+def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
+    """Group one bot's live tasks across every board (or one, when ``board`` is
+    given). Each board gets its own short-lived connection; nothing is written."""
+    if board:
+        metas = [kanban_db.read_board_metadata(_resolve_board(board))]
+    else:
+        metas = kanban_db.list_boards(include_archived=False)
+
+    boards: list[dict[str, str]] = []
+    groups: dict[str, list[dict[str, Any]]] = {"running": [], "blocked": [], "queue": []}
+
+    for meta in metas:
+        slug = meta.get("slug") or kanban_db.DEFAULT_BOARD
+        name = meta.get("name") or slug
+        boards.append({"slug": slug, "name": name})
+        with closing(_conn(board=slug)) as conn:
+            live = [task for task in kanban_db.list_tasks(conn, assignee=assignee) if task.status in _ONGOING_LIVE]
+            if not live:
+                continue
+            run_starts = kanban_db.current_run_started_ats(conn, [task.id for task in live])
+            blocked_ids = [task.id for task in live if task.status == "blocked"]
+            blocked_at: dict[str, int] = {}
+            if blocked_ids:
+                blocked_at = {
+                    row["task_id"]: row["ts"]
+                    for row in conn.execute(
+                        "SELECT task_id, MAX(created_at) AS ts FROM task_events "
+                        f"WHERE kind = 'blocked' AND task_id IN ({_placeholders(blocked_ids)}) "
+                        "GROUP BY task_id",
+                        tuple(blocked_ids),
+                    ).fetchall()
+                }
+            for task in live:
+                row = _task_dict(task, current_run_started_at=run_starts.get(task.id))
+                row["board"] = slug
+                row["board_name"] = name
+                if task.status == "blocked":
+                    row["blocked_at"] = blocked_at.get(task.id)
+                groups[_ongoing_bucket(task.status)].append(row)
+
+    # Urgency order across boards. Running before review; blocked by kind with the
+    # oldest first; the queue keeps list_tasks' dispatch order (priority DESC,
+    # created_at ASC) per board.
+    groups["running"].sort(
+        key=lambda d: (_ONGOING_RUNNING_RANK.get(d["status"], 9), d.get("created_at") or 0, d["id"]))
+    groups["blocked"].sort(
+        key=lambda d: (_blocked_rank(d.get("block_kind")), d.get("created_at") or 0, d["id"]))
+
+    counts = {
+        "running": len(groups["running"]),
+        "blocked": len(groups["blocked"]),
+        "queue": len(groups["queue"]),
+        "waiting": sum(1 for d in groups["blocked"] if d.get("block_kind") != "dependency"),
+    }
+    return {"now": int(time.time()), "assignee": assignee, "boards": boards, "groups": groups, "counts": counts}
+
+
+@router.get("/ongoing")
+def get_ongoing(
+    assignee: Optional[str] = Query(None, description="Hermes profile whose activities to list"),
+    board: Optional[str] = _BOARD_Q,
+):
+    """One bot's in-flight activities across every board; ``board`` narrows it."""
+    assignee = (assignee or "").strip()
+    if not assignee:
+        raise HTTPException(status_code=400, detail="assignee is required")
+    with _errors_to_500("ongoing failed"):
+        return _collect_ongoing(assignee, board)
+
+
 # --- GET /tasks/:id ---------------------------------------------------------
 
 @router.get("/tasks/{task_id}")

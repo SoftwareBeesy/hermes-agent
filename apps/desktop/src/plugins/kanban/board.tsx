@@ -67,6 +67,7 @@ import {
   $collapsedLanes,
   $introDismissed,
   $lanesByProfile,
+  $pendingOpenTask,
   boardKey,
   boardKeyPrefix,
   boardsKey,
@@ -1099,6 +1100,26 @@ function SelectionBar({
 
 // ── page ─────────────────────────────────────────────────────────────────────
 
+/** Consume the "open this card" request the ongoing pane parks in
+ *  `$pendingOpenTask`. Adopts the row's board first when it differs from the
+ *  focused one, then clears the atom so a remount can't reopen a card the user
+ *  already closed. Returns null when nothing is pending. */
+export function takePendingOpenTask(): null | { board: string; id: string } {
+  const pending = $pendingOpenTask.get()
+
+  if (!pending) {
+    return null
+  }
+
+  if (pending.board && pending.board !== $boardSlug.get()) {
+    $boardSlug.set(pending.board)
+  }
+
+  $pendingOpenTask.set(null)
+
+  return pending
+}
+
 export function KanbanBoardPage() {
   const k = useKanban()
   const qc = useQueryClient()
@@ -1136,6 +1157,23 @@ export function KanbanBoardPage() {
     setAddStatus(requestedLane)
     $newTaskLane.set(null)
   }, [requestedLane])
+
+  // A row clicked in the ongoing pane can live on ANOTHER board: adopt that
+  // board first, then open the drawer. Consumed once so a remount can't reopen
+  // a card the user already closed.
+  const pendingOpenTask = useValue($pendingOpenTask)
+
+  useEffect(() => {
+    if (!pendingOpenTask) {
+      return
+    }
+
+    const taken = takePendingOpenTask()
+
+    if (taken) {
+      setOpenId(taken.id)
+    }
+  }, [pendingOpenTask])
 
   const toggleSelect = (id: string) => {
     setSelected(prev => {

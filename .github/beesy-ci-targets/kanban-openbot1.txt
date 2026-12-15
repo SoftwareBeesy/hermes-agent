@@ -1,0 +1,3 @@
+# OPENBOT1 — painel "Em andamento" lista as atividades do bot focado em todos os quadros.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/plugins/test_kanban_ongoing_bot.py

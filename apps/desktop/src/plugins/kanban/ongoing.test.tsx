@@ -1,133 +1,164 @@
-import { describe, expect, it } from 'vitest'
+import type * as HermesSdk from '@hermes/plugin-sdk'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { blockedAgeLabel, buildOngoing, needsYou, ongoingTone } from './ongoing'
-import type { KanbanBoard, KanbanTask } from './types'
+import type { OngoingPayload, OngoingRow } from './api'
+import { en } from './i18n'
+import type * as KanbanI18n from './i18n'
+import { blockedAgeLabel, buildBotOngoing, needsYou, OngoingPane, ongoingTone } from './ongoing'
 
 const NOW = 1_700_000_000
 
-const task = (over: Partial<KanbanTask> & { id: string }): KanbanTask => ({
+const mocks = vi.hoisted(() => ({
+  fetchOngoing: vi.fn(),
+  focusedProfile: null as null | {
+    get: () => string
+    listen: (listener: () => void) => () => void
+    set: (value: string) => void
+  }
+}))
+
+vi.mock('@hermes/plugin-sdk', async importOriginal => {
+  const original = await importOriginal<typeof HermesSdk>()
+  const { atom } = await import('nanostores')
+  const focusedProfile = atom('')
+
+  mocks.focusedProfile = focusedProfile
+
+  return {
+    ...original,
+    host: { ...original.host, state: { ...original.host.state, focusedSessionProfile: focusedProfile } }
+  }
+})
+
+// The pane's render tree is exercised below; the REST door and the shared UI
+// bundle are the only boundaries mocked away.
+vi.mock('./api', async () => {
+  const { atom } = await import('nanostores')
+
+  return {
+    $pendingOpenTask: atom(null),
+    fetchOngoing: mocks.fetchOngoing,
+    ongoingKey: (scope: string, profile: string) => ['kanban', 'ongoing', scope, profile],
+    useKanbanScope: () => 'local'
+  }
+})
+vi.mock('./ui', async () => {
+  const { en } = await vi.importActual<typeof KanbanI18n>('./i18n')
+
+  return { useKanban: () => en }
+})
+
+const row = (over: Partial<OngoingRow> & { id: string }): OngoingRow => ({
   title: over.id,
   status: 'ready',
+  board: 'default',
+  board_name: 'Default',
   ...over
 })
 
-/** Group tasks into the board's column shape (what the pane actually reads). */
-const board = (tasks: KanbanTask[], links?: Record<string, string[]>): KanbanBoard => {
-  const byStatus = new Map<string, KanbanTask[]>()
+const payload = (
+  groups: Partial<OngoingPayload['groups']>,
+  over: Partial<OngoingPayload> = {}
+): OngoingPayload => ({
+  now: NOW,
+  assignee: 'bee-dev',
+  boards: [{ slug: 'default', name: 'Default' }],
+  groups: { blocked: [], queue: [], running: [], ...groups },
+  counts: { blocked: 0, queue: 0, running: 0, waiting: 0 },
+  ...over
+})
 
-  for (const t of tasks) {
-    byStatus.set(t.status, [...(byStatus.get(t.status) ?? []), t])
-  }
-
-  return {
-    columns: [...byStatus].map(([name, list]) => ({ name, tasks: list })),
-    tenants: [],
-    assignees: [],
-    latest_event_id: 0,
-    now: NOW,
-    links
-  }
-}
-
-describe('buildOngoing', () => {
-  it('groups a parent’s children into one front, loose cards aside', () => {
-    const p = task({ id: 'p', title: 'Front P' })
-    const a = task({ id: 'a', status: 'running' })
-    const b = task({ id: 'b', status: 'done' })
-    const solo = task({ id: 'solo', title: 'Solo' })
-
-    const model = buildOngoing(board([p, a, b, solo], { p: ['b', 'a'] }), 'alpha')
-
-    expect(model.fronts).toHaveLength(1)
-    expect(model.fronts[0]!.parent.id).toBe('p')
-    expect(model.fronts[0]!.children.map(c => c.id)).toEqual(['a', 'b'])
-    expect(model.fronts[0]!.done).toBe(1)
-    expect(model.fronts[0]!.total).toBe(2)
-    expect(model.loose.map(t => t.id)).toEqual(['solo'])
-  })
-
-  it('orders children running → human-blocked → dependency → done', () => {
-    const p = task({ id: 'p' })
-    const running = task({ id: 'running', status: 'running' })
-    const needs = task({ id: 'needs', status: 'blocked', block_kind: 'needs_input' })
-    const dep = task({ id: 'dep', status: 'blocked', block_kind: 'dependency' })
-    const done = task({ id: 'done', status: 'done' })
-
-    const model = buildOngoing(board([p, done, dep, needs, running], { p: ['done', 'dep', 'needs', 'running'] }), '')
-
-    expect(model.fronts[0]!.children.map(c => c.id)).toEqual(['running', 'needs', 'dep', 'done'])
-  })
-
-  it('counts only human-blocked children this profile owns, and flags the front', () => {
-    const p = task({ id: 'p' })
-    const mine = task({ id: 'mine', status: 'blocked', block_kind: 'needs_input', assignee: 'alpha' })
-    const theirs = task({ id: 'theirs', status: 'blocked', block_kind: 'needs_input', assignee: 'beta' })
-    const unowned = task({ id: 'unowned', status: 'blocked', block_kind: 'capability' })
-    const dep = task({ id: 'dep', status: 'blocked', block_kind: 'dependency' })
-
-    const model = buildOngoing(
-      board([p, mine, theirs, unowned, dep], { p: ['mine', 'theirs', 'unowned', 'dep'] }),
-      'alpha'
+describe('buildBotOngoing', () => {
+  it('orders running before review and the oldest first', () => {
+    const model = buildBotOngoing(
+      payload({
+        running: [
+          row({ id: 'rev', status: 'review', created_at: 100 }),
+          row({ id: 'run-new', status: 'running', created_at: 300 }),
+          row({ id: 'run-old', status: 'running', created_at: 100 })
+        ]
+      })
     )
 
-    // mine + unowned are the human waits this profile sees; theirs is another
-    // profile's, dep is waiting on work — neither counts.
-    expect(model.fronts[0]!.waiting).toBe(2)
-    expect(model.waitingFronts).toBe(1)
+    expect(model.running.map(t => t.id)).toEqual(['run-old', 'run-new', 'rev'])
   })
 
-  it('sorts waiting fronts first and complete fronts last', () => {
-    const p1 = task({ id: 'p1', title: 'Waiting' })
-    const p2 = task({ id: 'p2', title: 'Active' })
-    const p3 = task({ id: 'p3', title: 'Complete' })
+  it('orders blocked: human decision, then a generic stall, dependency last — oldest first', () => {
+    const model = buildBotOngoing(
+      payload({
+        blocked: [
+          row({ id: 'dep', status: 'blocked', block_kind: 'dependency', created_at: 10 }),
+          row({ id: 'stall', status: 'blocked', block_kind: null, created_at: 50 }),
+          row({ id: 'needs', status: 'blocked', block_kind: 'needs_input', created_at: 200 }),
+          row({ id: 'cap', status: 'blocked', block_kind: 'capability', created_at: 100 })
+        ]
+      })
+    )
 
-    const model = buildOngoing(
-      board(
-        [
-          p1,
-          task({ id: 'w', status: 'blocked', block_kind: 'needs_input' }),
-          p2,
-          task({ id: 'r', status: 'running' }),
-          p3,
-          task({ id: 'd', status: 'done' })
+    expect(model.blocked.map(t => t.id)).toEqual(['cap', 'needs', 'stall', 'dep'])
+  })
+
+  it('keeps the queue in the backend dispatch order (priority DESC, created_at ASC)', () => {
+    const model = buildBotOngoing(
+      payload({
+        queue: [
+          row({ id: 'p9', status: 'ready', priority: 9 }),
+          row({ id: 'p5', status: 'todo', priority: 5 }),
+          row({ id: 'p1', status: 'triage', priority: 1 })
+        ]
+      })
+    )
+
+    expect(model.queue.map(t => t.id)).toEqual(['p9', 'p5', 'p1'])
+  })
+
+  it('counts waiting only for human blocks and totals every live row', () => {
+    const model = buildBotOngoing(
+      payload({
+        running: [row({ id: 'r', status: 'running' })],
+        blocked: [
+          row({ id: 'needs', status: 'blocked', block_kind: 'needs_input' }),
+          row({ id: 'stall', status: 'blocked', block_kind: null }),
+          row({ id: 'dep', status: 'blocked', block_kind: 'dependency' })
         ],
-        { p1: ['w'], p2: ['r'], p3: ['d'] }
-      ),
-      ''
+        queue: [row({ id: 'q', status: 'todo' })]
+      })
     )
 
-    expect(model.fronts.map(f => f.parent.id)).toEqual(['p1', 'p2', 'p3'])
-    expect(model.fronts[2]!.complete).toBe(true)
+    expect(model.counts).toEqual({ blocked: 3, queue: 1, running: 1, waiting: 2 })
+    expect(model.total).toBe(5)
   })
 
-  it('treats every card as loose on a backend without links', () => {
-    const tasks = [task({ id: 'a' }), task({ id: 'b', status: 'running' })]
+  it('is empty for a missing payload', () => {
+    const model = buildBotOngoing(null)
 
-    const model = buildOngoing(board(tasks), '')
-
-    expect(model.fronts).toHaveLength(0)
-    expect(model.loose.map(t => t.id)).toEqual(['b', 'a'])
-    expect(model.waitingFronts).toBe(0)
+    expect(model.total).toBe(0)
+    expect(model.boards).toEqual([])
+    expect(model.running).toEqual([])
+    expect(model.blocked).toEqual([])
+    expect(model.queue).toEqual([])
   })
 })
 
 describe('needsYou / ongoingTone', () => {
   it('separates human waits from dependency waits', () => {
-    expect(needsYou(task({ id: 'x', status: 'blocked', block_kind: 'needs_input' }))).toBe(true)
-    expect(needsYou(task({ id: 'x', status: 'blocked', block_kind: 'capability' }))).toBe(true)
-    expect(needsYou(task({ id: 'x', status: 'blocked', block_kind: null }))).toBe(true)
-    expect(needsYou(task({ id: 'x', status: 'blocked', block_kind: 'dependency' }))).toBe(false)
-    expect(needsYou(task({ id: 'x', status: 'running' }))).toBe(false)
+    expect(needsYou(row({ id: 'x', status: 'blocked', block_kind: 'needs_input' }))).toBe(true)
+    expect(needsYou(row({ id: 'x', status: 'blocked', block_kind: 'capability' }))).toBe(true)
+    expect(needsYou(row({ id: 'x', status: 'blocked', block_kind: null }))).toBe(true)
+    expect(needsYou(row({ id: 'x', status: 'blocked', block_kind: 'dependency' }))).toBe(false)
+    expect(needsYou(row({ id: 'x', status: 'running' }))).toBe(false)
   })
 
   it('maps status and block kind to a tone', () => {
-    expect(ongoingTone(task({ id: 'x', status: 'running' }))).toBe('running')
-    expect(ongoingTone(task({ id: 'x', status: 'review' }))).toBe('running')
-    expect(ongoingTone(task({ id: 'x', status: 'done' }))).toBe('done')
-    expect(ongoingTone(task({ id: 'x', status: 'blocked', block_kind: 'needs_input' }))).toBe('needs')
-    expect(ongoingTone(task({ id: 'x', status: 'blocked', block_kind: 'dependency' }))).toBe('dependency')
-    expect(ongoingTone(task({ id: 'x', status: 'blocked', block_kind: 'transient' }))).toBe('stuck')
-    expect(ongoingTone(task({ id: 'x', status: 'ready' }))).toBe('queue')
+    expect(ongoingTone(row({ id: 'x', status: 'running' }))).toBe('running')
+    expect(ongoingTone(row({ id: 'x', status: 'review' }))).toBe('running')
+    expect(ongoingTone(row({ id: 'x', status: 'done' }))).toBe('done')
+    expect(ongoingTone(row({ id: 'x', status: 'blocked', block_kind: 'needs_input' }))).toBe('needs')
+    expect(ongoingTone(row({ id: 'x', status: 'blocked', block_kind: 'dependency' }))).toBe('dependency')
+    expect(ongoingTone(row({ id: 'x', status: 'blocked', block_kind: 'transient' }))).toBe('stuck')
+    expect(ongoingTone(row({ id: 'x', status: 'ready' }))).toBe('queue')
   })
 })
 
@@ -138,5 +169,83 @@ describe('blockedAgeLabel', () => {
     expect(blockedAgeLabel(NOW - (2 * 86400 + 3 * 3600), NOW)).toBe('2 d 3 h')
     expect(blockedAgeLabel(null, NOW)).toBe('')
     expect(blockedAgeLabel(undefined, NOW)).toBe('')
+  })
+})
+
+describe('the Em andamento row age', () => {
+  beforeEach(() => {
+    mocks.fetchOngoing.mockReset()
+    mocks.focusedProfile?.set('')
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  function renderPane(data: OngoingPayload) {
+    mocks.fetchOngoing.mockResolvedValue(data)
+    mocks.focusedProfile!.set('bee-dev')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    return render(
+      <QueryClientProvider client={client}>
+        <OngoingPane />
+      </QueryClientProvider>
+    )
+  }
+
+  it('shows a running row’s age from created_at', async () => {
+    renderPane(
+      payload({
+        running: [row({ id: 'r1', title: 'Running work', status: 'running', created_at: NOW - (2 * 3600 + 10 * 60) })]
+      })
+    )
+
+    expect(await screen.findByText('for 2 h 10')).toBeTruthy()
+  })
+
+  it('shows a queued row’s age from created_at', async () => {
+    renderPane(
+      payload({
+        queue: [row({ id: 'q1', title: 'Scheduled work', status: 'scheduled', created_at: NOW - 14 * 60 })]
+      })
+    )
+
+    expect(await screen.findByText('for 14 min')).toBeTruthy()
+  })
+
+  it('ages a blocked row from blocked_at, never created_at', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({
+            id: 'b1',
+            title: 'Blocked work',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            created_at: NOW - 3 * 86400,
+            blocked_at: NOW - 14 * 60
+          })
+        ]
+      })
+    )
+
+    expect(await screen.findByText('for 14 min')).toBeTruthy()
+    expect(screen.queryByText('for 3 d 0 h')).toBeNull()
+  })
+
+  it('renders the waiting banner without any icon', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({ id: 'b1', title: 'Needs you', status: 'blocked', block_kind: 'needs_input', blocked_at: NOW - 60 })
+        ]
+      })
+    )
+
+    const banner = await screen.findByTestId('ongoing-waiting-banner')
+
+    expect(banner.textContent).toContain(en.ongoing.waiting(1))
+    expect(banner.querySelector('svg, .codicon')).toBeNull()
   })
 })
