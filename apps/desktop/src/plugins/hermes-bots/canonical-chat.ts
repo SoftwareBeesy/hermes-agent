@@ -119,7 +119,7 @@ async function openStoredBotChat(
   { background = false, intent = 'in-place' }: OpenStoredBotChatOptions = {}
 ): Promise<string> {
   if (!storedId || typeof host.openSession !== 'function') {
-    throw new Error('This Hermes Desktop version cannot open stored sessions')
+    throw new Error('This bee.bot version cannot open stored sessions')
   }
 
   const { bot, name, route } = botOwner(owner)
@@ -301,7 +301,7 @@ export function botOpenReason(error: unknown, bot: RosterRow, botName: string, s
   // answers code 4000, which other refusals share, so its own sentence is the only mark. A missing
   // method never reaches here: notifyBotOpenFailure answers that first.
   if (/out of sync \(different versions\)/i.test(text)) {
-    return b.openNeedsUpdateMessage(bot.connectionLabel || bot.connectionId || 'Hermes')
+    return b.openNeedsUpdateMessage(bot.connectionLabel || bot.connectionId || 'bee.bot')
   }
 
   // The RPC client's own deadline (`request timed out after Ns: method`) carries no code.
@@ -333,7 +333,7 @@ export function notifyBotOpenFailure(
   const reason = explain ? botOpenReason(error, bot, name, step) : null
 
   if (botModeGatewayNeedsUpdate(error)) {
-    const connectionLabel = bot.connectionLabel || bot.connectionId || 'Hermes'
+    const connectionLabel = bot.connectionLabel || bot.connectionId || 'bee.bot'
     host.notify?.({
       kind: 'error',
       title: b.openNeedsUpdateTitle,
@@ -918,7 +918,7 @@ export async function prepareBotSource(bot: RosterRow) {
   if (route && typeof host.requestProfile !== 'function') {
     throw new Error(
       getPluginCtx()?.i18n?.t('bot.remoteConnectionsUnsupported') ??
-        'Update Hermes Desktop to chat with bots on other connections.'
+        'Update bee.bot to chat with bots on other connections.'
     )
   }
 

@@ -40,7 +40,7 @@ interface Mounted {
 }
 
 /** The header for one listed machine, as the sidebar hands it over. */
-function Header({ connectionId = null, label = 'Hermes host', selected = true }: Mounted) {
+function Header({ connectionId = null, label = 'bee.bot host', selected = true }: Mounted) {
   const [machine] = useNewAgentOffers({
     agents: [{ connectionId, gateway: label, id: 'a', label: 'default', profile: 'default' }],
     owner: selected ? connectionId : 'another machine',
@@ -62,7 +62,7 @@ function mount(props: Mounted = {}) {
   )
 }
 
-const statusButton = (label = 'Hermes host', status = copy.connected) =>
+const statusButton = (label = 'bee.bot host', status = copy.connected) =>
   screen.getByRole('button', { name: copy.machineStatus(label, status) })
 
 const popover = () => screen.queryByRole('dialog')
@@ -92,7 +92,7 @@ describe('a machine row status', () => {
   it('starts a new agent on its own machine, without folding it', () => {
     mount()
 
-    fireEvent.click(screen.getByRole('button', { name: `${en.profiles.newProfile}: Hermes host` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.profiles.newProfile}: bee.bot host` }))
 
     expect(onNewAgent).toHaveBeenCalledWith({ connectionId: 'local', profile: 'default' })
     expect(onToggle).not.toHaveBeenCalled()
@@ -102,7 +102,7 @@ describe('a machine row status', () => {
     $gatewayState.set('closed')
     mount()
 
-    const button = screen.getByRole('button', { name: `${en.profiles.newProfile} · ${copy.offline}: Hermes host` })
+    const button = screen.getByRole('button', { name: `${en.profiles.newProfile} · ${copy.offline}: bee.bot host` })
     fireEvent.click(button)
 
     expect(button.getAttribute('aria-disabled')).toBe('true')
@@ -175,7 +175,7 @@ describe('a machine row status', () => {
   it('shows Offline: one Reconnect action, no platforms or activity', () => {
     $gatewayState.set('closed')
     mount()
-    fireEvent.click(statusButton('Hermes host', copy.offline))
+    fireEvent.click(statusButton('bee.bot host', copy.offline))
     expect(screen.getAllByText(copy.offline).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: copy.reconnectGateway })).toBeTruthy()
     expect(screen.queryByText('telegram')).toBeNull()

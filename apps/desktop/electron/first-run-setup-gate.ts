@@ -65,7 +65,7 @@ export function createFirstRunSetupGate({
   // never wait for setup or reuse consent from an earlier first-run install.
   const refuseReinstallAfterReady = (backend?: FirstRunSetupBackend | null, repairRequested = false) => {
     if (backend?.kind === 'bootstrap-needed' && localGatewayWasReady && !repairRequested) {
-      throw new Error('Could not verify the existing local Hermes installation. Retry the gateway connection.')
+      throw new Error('Could not verify the existing local bee.bot installation. Retry the gateway connection.')
     }
   }
 

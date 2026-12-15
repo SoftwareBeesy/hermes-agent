@@ -32,7 +32,7 @@ const STUDIO_AGENT: SimplifiedAgent = {
   connectionId: 'studio',
   gateway: 'Studio',
   id: JSON.stringify(['studio', 'default']),
-  label: 'Hermes',
+  label: 'bee.bot',
   profile: 'default'
 }
 

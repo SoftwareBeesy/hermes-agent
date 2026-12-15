@@ -53,11 +53,11 @@ it('keeps a roster label that names the machine rather than its address', () => 
   expect(result.current.agents[0].gateway).toBe('Studio Mac')
 })
 
-it('shows the untouched default agent as Hermes without changing its id', () => {
+it('shows the untouched default agent as bee.bot without changing its id', () => {
   const { result } = renderHook(() => useSimplifiedAgents([]))
 
   expect(result.current.agents[0].profile).toBe('default')
-  expect(result.current.agents[0].label).toBe('Hermes')
+  expect(result.current.agents[0].label).toBe('bee.bot')
 })
 
 it('keeps a custom display_name for the default agent', () => {
@@ -68,7 +68,7 @@ it('keeps a custom display_name for the default agent', () => {
   expect(result.current.agents[0].label).toBe('Home')
 })
 
-it('shows a roster agent on the default profile as Hermes', () => {
+it('shows a roster agent on the default profile as bee.bot', () => {
   $fleetRoster.set({
     ...roster([{ connectionId: 'remote-1', label: 'Homelab' }]),
     agents: [
@@ -83,10 +83,10 @@ it('shows a roster agent on the default profile as Hermes', () => {
 
   const { result } = renderHook(() => useSimplifiedAgents([]))
 
-  expect(result.current.agents.find(agent => agent.connectionId === 'remote-1')?.label).toBe('Hermes')
+  expect(result.current.agents.find(agent => agent.connectionId === 'remote-1')?.label).toBe('bee.bot')
 })
 
-it('labels a session-only default agent as Hermes before the profile list loads', () => {
+it('labels a session-only default agent as bee.bot before the profile list loads', () => {
   $profiles.set([])
 
   const { result } = renderHook(() =>
@@ -94,7 +94,7 @@ it('labels a session-only default agent as Hermes before the profile list loads'
   )
 
   expect(result.current.agents[0].profile).toBe('default')
-  expect(result.current.agents[0].label).toBe('Hermes')
+  expect(result.current.agents[0].label).toBe('bee.bot')
 })
 
 it('renders machines in the persisted custom order', () => {

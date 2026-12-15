@@ -720,7 +720,7 @@ describe('a write the old backend already received, cut off during a planned tra
   afterEach(() => $activeGatewayRoute.set('default'))
 
   const HEARTBEAT_CUT = 'WebSocket heartbeat acknowledgement timed out'
-  const CLOSED_CUT = 'Hermes gateway connection closed'
+  const CLOSED_CUT = 'bee.bot gateway connection closed'
 
   // The primary socket of a plugin-run profile. The first request reaches the backend the profile is
   // on now, which runs it; its answer is lost in the cut. Everything after reaches the backend the
@@ -865,7 +865,7 @@ describe('a write the old backend already received, cut off during a planned tra
 
       // The socket was already down: the request was refused before anything was written to it.
       primary.request
-        .mockRejectedValueOnce(new Error('Hermes gateway is not connected'))
+        .mockRejectedValueOnce(new Error('bee.bot gateway is not connected'))
         .mockResolvedValueOnce({ ok: true })
       $profileRemoteOverrides.set({
         work: { host: '127.0.0.1:47972', launcher: { plugin: 'some-plugin' }, url: 'http://127.0.0.1:47972' }

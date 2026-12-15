@@ -47,8 +47,11 @@ describe('Bot Mode wording per shell', () => {
         const sample = typeof value === 'function' ? [2, 3, 4] : []
         const text = translatePlugin(ID, 'en', `${namespace}.${key}`, sample, 'redesign')
 
-        // `[bot:<name>]` is the cron title tag syntax, not copy.
-        expect(text.replace(/\[bot:[^\]]*\]/g, ''), `${namespace}.${key}`).not.toMatch(/\bbots?\b/i)
+        // `[bot:<name>]` is the cron title tag syntax and `bee.bot` is the product name,
+        // not the classic noun this test guards against.
+        expect(text.replace(/\[bot:[^\]]*\]/g, '').replace(/bee\.bot/gi, ''), `${namespace}.${key}`).not.toMatch(
+          /\bbots?\b/i
+        )
       }
     }
   })

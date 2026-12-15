@@ -58,15 +58,27 @@
 .portal-sidebar-brand {
   display: flex;
   min-width: 0;
+  align-items: center;
+  flex-direction: row;
+  gap: 0.5rem;
+}
+
+.portal-sidebar-brand-icon {
+  flex-shrink: 0;
+}
+
+.portal-sidebar-brand-text {
+  display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: var(--portal-sidebar-wordmark-gap);
 }
 
 .portal-sidebar-wordmark {
   color: var(--ui-text-primary);
-  font-family: var(--portal-font-display);
+  font-family: var(--bb-font-ui);
   font-size: var(--portal-sidebar-wordmark-size);
-  font-weight: var(--portal-weight-light);
+  font-weight: 600;
   letter-spacing: var(--portal-sidebar-wordmark-tracking);
   line-height: var(--portal-sidebar-wordmark-line);
 }
@@ -1178,9 +1190,12 @@ button.portal-section-title:hover {
 }
 
 .portal-agent-avatar {
-  width: 1.25rem;
-  height: 1.25rem;
+  display: inline-flex;
+  width: 0.75rem;
+  height: 0.75rem;
   flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
   border-radius: var(--portal-radius-round);
 }
 

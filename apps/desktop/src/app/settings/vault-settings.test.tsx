@@ -75,7 +75,7 @@ describe('VaultSettings in the redesign while the gateway is closed', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByText('Hermes is offline. Saved credentials appear once it reconnects.')).toBeTruthy()
+    expect(screen.getByText('bee.bot is offline. Saved credentials appear once it reconnects.')).toBeTruthy()
     expect(screen.getByText('Advanced')).toBeTruthy()
     expect(requestGateway).not.toHaveBeenCalled()
   })

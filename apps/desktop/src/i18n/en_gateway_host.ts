@@ -3,10 +3,10 @@ import type { GatewayHostTranslations } from './types_gateway_host'
 // Settings → Gateways copy where the connection cannot change, spread into en.ts.
 export const enGatewayHost: GatewayHostTranslations = {
   unavailableTitle: 'Gateway settings unavailable',
-  unavailableDesc: 'Connection settings can only be changed from the Hermes Desktop app on the computer running it.',
-  webappHostTitle: 'Hermes host',
+  unavailableDesc: 'Connection settings can only be changed from the bee.bot app on the computer running it.',
+  webappHostTitle: 'bee.bot host',
   webappHostDesc:
-    'The Webapp always runs on the Hermes host that serves it. The saved connections below are this machine\'s list, shared with the Hermes Desktop app; other gateways are reached through this host.',
+    'The Webapp always runs on the bee.bot host that serves it. The saved connections below are this machine\'s list, shared with the bee.bot app; other gateways are reached through this host.',
   webappOauthPaste: {
     title: 'Finish signing in',
     description:
@@ -18,7 +18,7 @@ export const enGatewayHost: GatewayHostTranslations = {
   webAccess: {
     title: 'Web access',
     intro:
-      'Open Hermes on this computer from your phone or another computer, signed in with your Nous account. Whoever signs in can run commands on this computer.',
+      'Open bee.bot on this computer from your phone or another computer, signed in with your Nous account. Whoever signs in can run commands on this computer.',
     failed: "Couldn't change web access",
     running: 'Running',
     stopped: 'Stopped',
@@ -26,7 +26,7 @@ export const enGatewayHost: GatewayHostTranslations = {
     stopping: 'Stopping',
     restartNeeded: 'Restart needed',
     unavailable: 'Unavailable',
-    notRunningDetail: 'Start it to open Hermes from another device.',
+    notRunningDetail: 'Start it to open bee.bot from another device.',
     needsNous: 'Sign in to your Nous account under Providers first.',
     runningLan: 'Open this address on a device on the same network.',
     runningPublic: 'Served through your URL.',

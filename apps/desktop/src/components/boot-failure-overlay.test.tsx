@@ -17,7 +17,7 @@ import { BootFailureOverlay, StartupOverlay } from './boot-failure-overlay'
 
 function failBoot() {
   $desktopBoot.set({
-    error: 'Could not connect to Hermes gateway',
+    error: 'Could not connect to bee.bot gateway',
     fakeMode: false,
     message: 'boot failed',
     phase: 'renderer.error',
@@ -389,7 +389,7 @@ describe('BootFailureOverlay', () => {
     $desktopBoot.set({
       ...$desktopBoot.get(),
       error:
-        'This app bundles its own Hermes runtime, but the runtime files are missing or damaged. Reinstall Hermes Desktop to restore it.'
+        'This app bundles its own bee.bot runtime, but the runtime files are missing or damaged. Reinstall bee.bot to restore it.'
     })
 
     try {

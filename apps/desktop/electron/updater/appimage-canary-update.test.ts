@@ -76,7 +76,7 @@ function feedYaml(version: string): string {
 function makeUpdater(currentVersion: string, channel: 'canary' | 'stable' = 'canary'): RelaunchingAppImageUpdater {
   const app: AppAdapter = {
     version: currentVersion,
-    name: 'Hermes',
+    name: 'bee.bot',
     isPackaged: true,
     appUpdateConfigPath: path.join(dir, 'app-update.yml'),
     userDataPath: dir,

@@ -38,7 +38,7 @@ const remoteAgent = {
   gateway: 'ham.sdhost.cc',
   id: '["ham","default"]',
   isPrimary: false,
-  label: 'Hermes',
+  label: 'bee.bot',
   profile: 'default'
 } as unknown as SimplifiedAgent
 

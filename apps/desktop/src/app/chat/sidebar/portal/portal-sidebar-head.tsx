@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react'
 import { type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
 
+import brandIcon from '@/assets/brand/beebot-icon.png'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import { KbdCombo } from '@/components/ui/kbd'
@@ -17,7 +18,7 @@ import { ackAllSessionsRead } from '@/store/session-unread'
 
 import { PortalFilterMenu } from './portal-filter-menu'
 // Brand marks, never translated: the product's wordmark over its maker (Top 16292:15498).
-const WORDMARK = 'Hermes'
+const WORDMARK = 'bee.bot'
 const WORDMARK_CAPTION = '// Nous Research'
 
 interface PortalSidebarSearch {
@@ -72,8 +73,18 @@ export function PortalSidebarHead({ search }: { search: PortalSidebarSearch }) {
   return (
     <div className="portal-sidebar-head">
       <div aria-hidden className="portal-sidebar-brand">
-        <span className="portal-sidebar-wordmark">{WORDMARK}</span>
-        <span className="portal-sidebar-brand-caption">{WORDMARK_CAPTION}</span>
+        <img
+          alt=""
+          className="portal-sidebar-brand-icon"
+          draggable={false}
+          height={28}
+          src={brandIcon}
+          width={28}
+        />
+        <div className="portal-sidebar-brand-text">
+          <span className="portal-sidebar-wordmark">{WORDMARK}</span>
+          <span className="portal-sidebar-brand-caption">{WORDMARK_CAPTION}</span>
+        </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {hasUnread ? (

@@ -119,7 +119,7 @@ describe('requestGatewayForProfile', () => {
       // The target profile's backend never comes up.
       const getConnection = vi.fn(async (profile: null | string) => {
         if (profile === 'jody') {
-          throw new Error('Failed to connect to Hermes gateway')
+          throw new Error('Failed to connect to bee.bot gateway')
         }
 
         return { port: 4242, token: 'primary-token' }
@@ -164,7 +164,7 @@ describe('requestGatewayForProfile', () => {
       const getConnection = vi.fn(async (profile: null | string) => {
         if (profile === 'jody') {
           if (!jodyUp) {
-            throw new Error('Failed to connect to Hermes gateway')
+            throw new Error('Failed to connect to bee.bot gateway')
           }
 
           return { port: 5151, profile, token: 'secondary-token' }
@@ -894,9 +894,9 @@ describe('session-owner calls for a profile on the shared local host backend (#1
     setPrimaryGatewayConnection({ connectionId: 'local', mode: 'local' })
     const getConnectionFor = installLocalHost(profile => ({ profile, sharedPrimary: true }))
     await ensureGatewayForProfile('default')
-    getConnectionFor.mockRejectedValue(new Error('Hermes gateway did not start'))
+    getConnectionFor.mockRejectedValue(new Error('bee.bot gateway did not start'))
 
-    await expect(ensureGatewayForAgent('local', 'work')).rejects.toThrow('Hermes gateway did not start')
+    await expect(ensureGatewayForAgent('local', 'work')).rejects.toThrow('bee.bot gateway did not start')
 
     expect(getConnectionFor).toHaveBeenCalledOnce()
     expect(secondaryGateways).toHaveLength(0)
@@ -910,7 +910,7 @@ describe('session-owner calls for a profile on the shared local host backend (#1
       setPrimaryGateway(primary as never, 'default')
       setPrimaryGatewayConnection({ connectionId: 'local', mode: 'local' })
       const getConnectionFor = installLocalHost(profile => ({ profile, sharedPrimary: true }))
-      const unavailable = new Error('Hermes gateway did not start')
+      const unavailable = new Error('bee.bot gateway did not start')
       getConnectionFor.mockRejectedValue(unavailable)
       const poll = () => requestGatewayForAgent('local', 'work', 'session.control.read')
 

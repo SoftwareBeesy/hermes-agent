@@ -923,7 +923,7 @@ test('resolveReadableFileForIpc blocks common sensitive files', async () => {
   }
 })
 
-test('resolveReadableFileForIpc blocks Hermes credential stores in the home and every profile', async () => {
+test('resolveReadableFileForIpc blocks bee.bot credential stores in the home and every profile', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-desktop-creds-'))
   const hermesHome = path.join(tempDir, 'hermes-home')
 
@@ -983,7 +983,7 @@ function trySymlink(target: string, link: string, type?: 'dir' | 'file' | 'junct
   }
 }
 
-test('resolveReadableFileForIpc blocks a link outside the home that resolves to a Hermes store', async () => {
+test('resolveReadableFileForIpc blocks a link outside the home that resolves to a bee.bot store', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-desktop-creds-link-'))
   const hermesHome = path.join(tempDir, 'hermes-home')
 
@@ -1005,7 +1005,7 @@ test('resolveReadableFileForIpc blocks a link outside the home that resolves to 
   }
 })
 
-test('resolveReadableFileForIpc blocks relocated Hermes stores read through their real path', async () => {
+test('resolveReadableFileForIpc blocks relocated bee.bot stores read through their real path', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-desktop-creds-moved-'))
   const hermesHome = path.join(tempDir, 'hermes-home')
   const workHome = path.join(tempDir, 'data', 'work-home')
@@ -1056,7 +1056,7 @@ test('resolveReadableFileForIpc blocks relocated Hermes stores read through thei
   }
 })
 
-test('sensitiveFileBlockReason re-resolves relocated Hermes stores at most once per window', () => {
+test('sensitiveFileBlockReason re-resolves relocated bee.bot stores at most once per window', () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-desktop-creds-ttl-'))
   const hermesHome = path.join(tempDir, 'hermes-home')
   const vaultDir = path.join(tempDir, 'data', 'vault')

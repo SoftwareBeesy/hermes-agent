@@ -58,7 +58,7 @@ describe('a newcomer’s ideas state', () => {
     expect($landingMoment.get()).toBe('back')
   })
 
-  it('are not there for anyone who used Hermes before, whose finished tasks are not counted', () => {
+  it('are not there for anyone who used bee.bot before, whose finished tasks are not counted', () => {
     $guidanceLedger.set({ renameSplash: 'seen' })
 
     noteTaskFinished('chat-a')

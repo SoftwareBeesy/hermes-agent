@@ -70,7 +70,7 @@ describe('AppInstallerStrategy.apply', () => {
     const result = await new AppInstallerStrategy(deps).apply()
     expect(result.ok).toBe(true)
     expect(calls).toContain('quit')
-    expect(progress.some(message => message.includes('Reopen Hermes'))).toBe(true)
+    expect(progress.some(message => message.includes('Reopen bee.bot'))).toBe(true)
   })
 
   it('uses the package registered source when no feed override is configured', async () => {
@@ -377,7 +377,7 @@ it('pinned channel feeds skip pre-stop staging and preserve verified App Install
   expect(events).toEqual(['prepare', 'verify-prepared', 'teardown', 'open', 'quit'])
 })
 
-it('pre-stages MSIX in the background while Hermes runs so apply skips staging and restarts immediately', async (): Promise<void> => {
+it('pre-stages MSIX in the background while bee.bot runs so apply skips staging and restarts immediately', async (): Promise<void> => {
   const events: string[] = []
   let registeredHandoff: unknown
 
