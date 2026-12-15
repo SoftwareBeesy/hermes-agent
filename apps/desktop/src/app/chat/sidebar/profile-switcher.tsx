@@ -51,7 +51,6 @@ import { useResizeObserver } from '@/hooks/use-resize-observer'
 import { type Translations, useI18n } from '@/i18n'
 import { sortConnectionsForDisplay } from '@/lib/connection-display'
 import { triggerHaptic } from '@/lib/haptics'
-import { hostHas } from '@/lib/host-capabilities'
 import { Loader2 } from '@/lib/icons'
 import { PROFILE_SWATCHES, profileColorSoft, resolveProfileColor } from '@/lib/profile-color'
 import { profileShortLabel } from '@/lib/profile-short-label'
@@ -124,9 +123,11 @@ const RAIL_GAP = 4 // px — matches gap-1 between squares.
 // menu. Drag-reorder and long-press-recolor live only on the squares path.
 const PROFILE_DROPDOWN_THRESHOLD = 13
 
-// The Webapp always takes the dropdown: squares are a native-window gesture
-// surface (drag, hold-to-recolor), and in a browser tab they read as chrome.
-const ALWAYS_CONDENSED = !hostHas('profileRailSquares')
+// v1: the rail always takes the named dropdown. The square strip is a
+// native-window gesture surface (drag, hold-to-recolor) and stays in this file,
+// but a bare strip of squares carried no profile names, so the labelled menu is
+// the only path now. Re-enabling squares is a one-line revert here.
+const ALWAYS_CONDENSED = true
 
 // The home pill's profile when the multi-profile rail shows one: the default profile. A gateway that
 // does not serve default (one launched as another profile, in the Webapp) refuses the switch, so the
