@@ -573,7 +573,7 @@ export const deRedesign: RedesignOverlay = {
     },
     remoteOverride: {
       description:
-        'Chats mit diesem Agenten laufen auf dem von Ihnen festgelegten Remote-Hermes statt auf diesem Computer.',
+        'Chats mit diesem Agenten laufen auf dem von Ihnen festgelegten Remote-bee.bot statt auf diesem Computer.',
       collisionWarning: (label: string) =>
         `Ein Rechner mit dem Namen “${label}” existiert bereits in den Einstellungen. Diese Agenten-Verbindung ist davon getrennt und ändert ihn nicht.`,
       confirmTitle: 'Diesen Agenten mit einem Remote-Rechner verbinden?',
