@@ -53,7 +53,7 @@ const en: BotsMessages = {
   editor: {
     fullConfigHint: 'Full configuration needs a newer gateway (restart it after updating bee.bot).',
     liveCapabilities: 'Capabilities (applies immediately — skills, tools, MCP)',
-    editSoul: 'SOUL.md (persona + agent-messaging protocol)',
+    editSoul: 'SOUL.md (persona + bot-messaging protocol)',
     remoteCapabilitiesHint:
       'Remote capabilities require a newer desktop. Model and SOUL changes remain staged until you save.',
     skillsEnabled: (enabled, total) => `Skills (${enabled}/${total} enabled)`,
@@ -67,7 +67,7 @@ const en: BotsMessages = {
     gatewayDefault: 'gateway default',
     modelNameExample: 'e.g. model name',
     modelSwitchFailed: 'Model switch failed',
-    newDescription: 'A named teammate with its own memory, skills, and chat. It can message your other agents.',
+    newDescription: 'A named teammate with its own memory, skills, and chat. It can message your other bots.',
     name: 'Name',
     title: 'Title',
     description: 'Description',
@@ -111,11 +111,11 @@ const en: BotsMessages = {
     checkingImage: 'Checking image backend…',
     chooseImage: 'Choose an image…',
     editDescription: (name, profile) => `Appearance and role for ${name} (${profile}).`,
-    nameTaken: name => `An agent named "${name}" already exists.`,
-    nameTakenOn: (name, target) => `An agent named "${name}" already exists on ${target}.`,
+    nameTaken: name => `A bot named "${name}" already exists.`,
+    nameTakenOn: (name, target) => `A bot named "${name}" already exists on ${target}.`,
     currentConnection: name => `${name} (current)`,
     remoteHint: target =>
-      `The agent is created on ${target} and appears in the roster as a Connections bot. Chat routes to that machine.`,
+      `The bot is created on ${target} and appears in the roster as a Connections bot. Chat routes to that machine.`,
     cloneFromOn: target => `Clone from profile (on ${target})`,
     catalogHint: source => `Catalog from ${source} — unchecked skills are disabled after creation.`,
     sectionsFailed: sections => `Some sections failed: ${sections}`,
@@ -247,7 +247,7 @@ const en: BotsMessages = {
     removeImage: 'Remove image — use shape',
     removeBackToShape: 'Remove — back to shape avatar',
     describePlaceholder: 'Describe your avatar…',
-    describeHint: 'Leave blank to auto-generate from name/title/description + agent-messaging roster.',
+    describeHint: 'Leave blank to auto-generate from name/title/description + bot-messaging roster.',
     matchTheName: 'Match the name',
     pickPet: 'Pick a pet as this bot’s profile picture.',
     petLoadFailed: 'Could not load that pet — try another.',
@@ -1770,6 +1770,13 @@ export const BOTS_LOCALES: PluginLocaleBundles = {
 }
 
 export type BotsText = Bound<BotsMessages>
+
+/** Partial pt-BR overlay for strings Bot Mode owns. Delivered as an i18n
+ *  bundle (not JSX) so a pt-BR language pack only needs `display.language: pt`
+ *  to surface them; every missing key falls back to English. */
+export const BOTS_PT_OVERLAY: PluginLocaleBundles = {
+  pt: { bot: { chatEmpty: 'Diga algo para começar' } }
+}
 
 /** The Bot Mode strings for the active locale — one hook every component reads. */
 export function useBots(): BotsText {
