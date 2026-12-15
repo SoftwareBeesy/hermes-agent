@@ -1,20 +1,21 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 
+import { BOTS_LOCALES } from '@/plugins/hermes-bots/i18n'
 import { KANBAN_LOCALES } from '@/plugins/kanban/i18n'
 
-import { ar } from './ar'
+import { ar, arOverrides } from './ar'
 import { applyBotVocabulary, BOT_VOCABULARY, collectAgentNouns } from './bot-vocabulary'
 import { TRANSLATIONS } from './catalog'
-import { de } from './de'
+import { de, deOverrides } from './de'
 import { en } from './en'
-import { es } from './es'
-import { fr } from './fr'
-import { ja } from './ja'
-import { ru } from './ru'
+import { es, esOverrides } from './es'
+import { fr, frOverrides } from './fr'
+import { ja, jaOverrides } from './ja'
+import { ru, ruOverrides } from './ru'
 import type { BundledLocale } from './types'
-import { zh } from './zh'
-import { zhHant } from './zh-hant'
+import { zh, zhOverrides } from './zh'
+import { zhHant, zhHantOverrides } from './zh-hant'
 
 /** Every string a value renders: strings as-is, functions once per sample. */
 function strings(value: unknown, args: unknown[] = ['X', 'Y']): string[] {
@@ -72,6 +73,19 @@ const overrides = {
   ar
 } as const
 
+/** The locale's own override layer (before English is merged in) — a key that
+ *  only exists here is truly localized; one inherited from English is not. */
+const rawOverrides = {
+  de: deOverrides,
+  es: esOverrides,
+  fr: frOverrides,
+  ja: jaOverrides,
+  zh: zhOverrides,
+  'zh-hant': zhHantOverrides,
+  ru: ruOverrides,
+  ar: arOverrides
+} as const
+
 const paths = [
   'settings.plugins.installModal.desktopOnlyNote',
   'settings.plugins.installModal.enableAgent',
@@ -123,7 +137,7 @@ describe('bot vocabulary overlay', () => {
   it.each(Object.keys(overrides) as Exclude<BundledLocale, 'en'>[])(
     '%s only overrides keys its catalog already owns',
     locale => {
-      const raw = overrides[locale] as unknown
+      const raw = rawOverrides[locale] as unknown
 
       for (const path of paths) {
         const overlaid = readPath(BOT_VOCABULARY[locale], path)
@@ -134,7 +148,8 @@ describe('bot vocabulary overlay', () => {
 
         const source = readPath(raw, path)
 
-        expect(`${locale}.${path} must already be localized`).not.toEqual(source)
+        expect(source, `${locale}: ${path} must already be localized`).not.toBeUndefined()
+        expect(overlaid, `${locale}: ${path} must actually change the locale value`).not.toBe(source)
       }
     }
   )
@@ -196,6 +211,18 @@ describe('English bot-facing copy', () => {
         expect(value).not.toMatch(/\bagents?\b/i)
       }
     }
+  })
+})
+
+describe('hermes-bots EN bundle', () => {
+  it('carries no Portuguese leftover label', () => {
+    const enBots = (BOTS_LOCALES as Record<string, unknown>).en
+
+    for (const value of strings(enBots)) {
+      expect(value).not.toMatch(/suíte/i)
+    }
+
+    expect(read(enBots, 'sections.unassigned')).toBe('No suite')
   })
 })
 

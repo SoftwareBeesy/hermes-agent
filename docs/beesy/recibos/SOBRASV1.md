@@ -131,11 +131,11 @@ Restaurado para `Bot-Plugin nach der Installation aktivieren` → `40 passed (40
 
 ## Provas (comando + saída + exit code, HEAD `70bc73d1d1`)
 
-0. Ambiente: Node v22.23.5, pnpm 12.15.0, bun 1.4.4. O app pede `node >=26`.
-   `pnpm install --frozen-lockfile` →
-   `Error: ERR_PNPM_UNSUPPORTED_ENGINE … wanted {"node":">=26"} (current {"node":"22.23.5"})`, EXIT=1.
-   Para rodar as portas no host fornecido: `pnpm install --frozen-lockfile --config.engine-strict=false`
-   → `Done in 7.3s`, EXIT=0. Isso é workaround de ambiente (não commitado); não é "bateria verde".
+0. Ambiente (refeito no SOBRASV2): Node `v26.12.1` e pnpm `12.15.0` da toolchain pinada do host
+   (`/srv/bee-data/dev/tools/`), **sem** workaround de `engine-strict`.
+   `pnpm install --frozen-lockfile` (root) → `Done in 15.1s`, EXIT=0. A bateria do card (guard,
+   suíte de i18n/kanban/hermes-bots, typecheck e eslint) foi refeita sob essa toolchain — medidas em
+   `## SOBRASV2`.
 1. Guard: `pnpm -C apps/desktop exec vitest run src/i18n/bot-vocabulary.test.ts`
    → `Test Files 1 passed (1)`, `Tests 40 passed (40)`, EXIT=0.
 2. Mutação acima → EXIT=1; revertido → 40 passed, EXIT=0.
@@ -156,3 +156,77 @@ Restaurado para `Bot-Plugin nach der Installation aktivieren` → `40 passed (40
 - Não rodei `pnpm run build` nem a suíte e2e (fica com o coordenador).
 - Strings de marca/produto com "Hermes" e caminhos de código que usam `agent` como termo técnico
   interno (nomes de módulo/RPC) não foram tocados.
+
+## SOBRASV2
+
+Conserta duas fraquezas da guarda do SOBRASV1. Escopo: só `bot-vocabulary.test.ts` e este recibo
+(`git show --stat` = 2 arquivos; nenhum catálogo/tradução tocado).
+
+### (a) Defeito medido
+
+- **Asserção vacuosa (teste 2).** `'%s only overrides keys its catalog already owns'` comparava uma
+  string-mensagem com o valor do catálogo:
+  `expect(`${locale}.${path} …`).not.toEqual(source)` — nunca falha, o teste não morde. Pior: o
+  `source` vinha do catálogo **mesclado** (`ar = defineLocale(arOverrides)`), então uma chave apenas
+  herdada do EN aparecia "definida"; o teste não distinguia chave própria de herdada.
+- **Sem guarda do rótulo.** `sections.unassigned` do EN podia voltar a "Sem suíte" sem nenhum teste
+  vermelho: não havia guarda contra o literal PT no bundle EN.
+
+### (b) Correções
+
+1. Teste 2 agora lê a **camada própria** de cada locale (`arOverrides`, `deOverrides`, …), não o
+   catálogo mesclado, e usa asserções que falham de verdade:
+   ```ts
+   expect(source, `${locale}: ${path} must already be localized`).not.toBeUndefined()
+   expect(overlaid, `${locale}: ${path} must actually change the locale value`).not.toBe(source)
+   ```
+2. Nova guarda `describe('hermes-bots EN bundle')`: varre `strings(BOTS_LOCALES.en)`, proíbe
+   `/suíte/i` e fixa `sections.unassigned === 'No suite'`. `BOTS_PT_OVERLAY` fica fora da guarda.
+
+### (c) Prova de mutação (literal)
+
+A — `BOT_VOCABULARY.ar` + `webhooks: { fieldPromptPlaceholder: 'x' }` (chave que o `ar` só herda do EN):
+
+```
+× ar overrides speak its own bot loanword and no agent noun
+× ar only overrides keys its catalog already owns
+× resolved ar catalog carries the bot loanword on every overlaid key
+AssertionError: ar: webhooks.fieldPromptPlaceholder must already be localized: expected undefined not to be undefined
+Tests  3 failed | 38 passed (41)        EXIT=1
+```
+
+Revertido → `Tests 41 passed (41)`, EXIT=0.
+
+B — EN `sections.unassigned` de volta para `'Sem suíte'`:
+
+```
+× carries no Portuguese leftover label
+AssertionError: expected 'Sem suíte' not to match /suíte/i
+Tests  1 failed | 40 passed (41)        EXIT=1
+```
+
+Revertido → `Tests 41 passed (41)`, EXIT=0.
+
+### (d) Portas (Node 26 pinado, sem workaround)
+
+`node -v` → `v26.12.1`; `pnpm --version` → `12.15.0`.
+`pnpm install --frozen-lockfile` (root, sem `engine-strict=false`) → `Done in 15.1s`, EXIT=0.
+
+| porta | saída | EXIT |
+|---|---|---|
+| `vitest run src/i18n/bot-vocabulary.test.ts` | `Test Files 1 passed (1)`, `Tests 41 passed (41)` | 0 |
+| `vitest run src/i18n src/plugins/kanban src/plugins/hermes-bots` | `Test Files 190 passed (190)`, `Tests 1866 passed (1866)` | 0 |
+| `pnpm -C apps/desktop run typecheck` | 4 tsconfigs, sem erro | 0 |
+| `eslint` nos 9 arquivos do card | 0 problemas | 0 |
+
+### (e) HEAD
+
+HEAD durante as provas (mudanças no working tree): `61c31e0207e7f8fe3db330b804cc82325aaa2b45`,
+empilhado sobre `front/SOBRASV1-dev-70bc73d529b`. O commit desta rodada é o HEAD reportado no
+relatório final do runner.
+
+### Resíduo observado (fora do escopo rígido)
+
+`strings(BOTS_LOCALES.en)` ainda mostra `bot.chatEmpty = 'Diga algo para começar'` (português
+herdado da cópia pt-BR). A guarda pedida cobre só o rótulo `/suíte/i`, e `plugins/hermes-bots/i18n.ts`
+está fora do escopo deste item — registrado aqui, não corrigido.
