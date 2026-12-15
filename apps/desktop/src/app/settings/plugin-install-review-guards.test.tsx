@@ -182,7 +182,7 @@ describe('native Desktop on a remote backend: the desktop half cannot follow the
     fireEvent.click(installButton()!)
 
     // The agent half is in at V1, the desktop half is not: said so, never a clean "review again".
-    expect(await screen.findByText(new RegExp(`agent half is in at commit ${V1.slice(0, 12)}`))).toBeTruthy()
+    expect(await screen.findByText(new RegExp(`bot half is in at commit ${V1.slice(0, 12)}`))).toBeTruthy()
     await waitFor(() => expect(probePluginRepo).toHaveBeenCalledTimes(2))
     expect(installButton()?.disabled).toBe(true)
     fireEvent.click(installButton()!)

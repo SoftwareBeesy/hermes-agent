@@ -96,7 +96,7 @@ const identity = {
           // can never pass for a stable Partner Center submission.
           identityName: canary ? 'NousResearchInc.HermesAgentCanary' : 'NousResearchInc.HermesAgent',
           publisher: 'CN=EE6D86E4-606F-4E38-B940-AD7248C9D519',
-          publisherDisplayName: 'Nous Research Inc.'
+          publisherDisplayName: 'Beesy'
         }
       }
     : {})

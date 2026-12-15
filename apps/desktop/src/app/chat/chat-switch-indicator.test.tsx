@@ -39,7 +39,7 @@ describe('ChatSwitchIndicator', () => {
 
     act(() => vi.advanceTimersByTime(SWITCH_STALLED_MS - SWITCH_SLOW_MS))
     expect(indicator().getAttribute('data-switch-state')).toBe('stalled')
-    expect(screen.getByText(/will wait and go to this agent/)).toBeTruthy()
+    expect(screen.getByText(/will wait and go to this bot/)).toBeTruthy()
   })
 
   it('restarts the clock for a new target and goes idle when the switch settles', () => {
