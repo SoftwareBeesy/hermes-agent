@@ -303,3 +303,121 @@ Revertido → `Tests 42 passed (42)`, EXIT=0.
 Base do run: `059dc5a6dab11899bb15da14e8a646c85c29505a` (head do SOBRASV2, branch
 `front/SOBRASV2-dev-61c31e0906c`). O commit desta rodada é o HEAD reportado no relatório final do
 runner.
+
+## SOBRASV4
+
+Fecha o resíduo "agent" apontado na revisão do SOBRASVREV (R1 ~72 strings/15 famílias, R2 bundle
+CJK de `hermes-bots`, R3 8 resíduos EN, R4 2 literais no plugin) e troca o guard de vocabulário
+por uma varredura independente dos catálogos resolvidos, com `KEEPS` adjudicado e sem entradas
+mortas. Sem push/merge/rebase (runner).
+
+### (a) Defeito medido
+
+- **R1** — EN já dizia "bot", mas 8 locales ainda exibiam o substantivo "agent" nos mesmos
+  caminhos (herança do catálogo EN antigo + strings próprias): `statusStack`, `shell.statusbar`,
+  `keybinds.actions['nav.agents']`, `composer.commandDescs['/version'|'/browser'|'/agents']`,
+  `tips.items.messaging.text`, `settings.pluginPages.agentSettings`,
+  `settings.plugins.installModal.{partialInstall,agentLabel,agentSuccess,agentFailed}`,
+  `skills.plugins.{agentTitle,agentBlurb,pageBlurb,empty,loadFailed,halfAgent,halfAgentIn,kindAgent,kindBoth}`,
+  `agents.moreAgents`, `settings.gateway.{cloudSignedInDesc,cloudNoAgents}`, `install.settingUpTitle` (ar).
+- **R2** — `plugins/hermes-bots/i18n.ts` (ja/zh/zh-hant) usava エージェント / 智能体 / 智慧代理 e
+  `agent-messaging` em `editor.*`, `nameTaken*`, `remoteHint`, `avatar.describeHint`.
+- **R3** — `en.ts`/`en_catalog.ts` ainda diziam "agent" em 8 pontos (Agent settings, Agent plugin,
+  install success/failure, Agent plugins title/blurb, +N more agents, catálogo "other agencies").
+- **R4** — dois literais EN em `plugin.tsx:117` e `create-dialog.tsx:180`.
+
+### (b) Correções
+
+- **R3** — `en.ts`: `settings.pluginPages.agentSettings`→`Bot settings`;
+  `settings.plugins.installModal.agentLabel`→`Bot plugin`, `agentSuccess`→`Bot plugin ${name}
+  installed`, `agentFailed`→`Bot plugin install failed`; `skills.plugins.agentTitle`→`Bot
+  plugins`, `agentBlurb`→"Extend the bot…"; `agents.moreAgents`→`+${count} more bots`.
+  `en_catalog.ts`: blurb de `toolsets.themes.connect`→`Accounts, other bots, …`.
+- **R4** — `plugin.tsx`: "Bot Mode — a one-chat-per-bot roster…"; `create-dialog.tsx`: `Draft
+  bot "${draft}" discarded`.
+- **R2** — `hermes-bots/i18n.ts`: 36 linhas trocadas para ボット / 机器人 / 機器人;
+  `agent-messaging`→`bot-messaging`. `grep -nE "エージェント|智能体|智慧代理|agent-messaging"` → 0.
+- **R1** — `bot-vocabulary.ts`: overlay `BOT_VOCABULARY` estendido para os 8 locales. Cada chave
+  só existe se aquele locale já a sobrescrevia (invariante testada); locales que não sobrescrevem
+  herdam EN já limpo.
+
+### (c) Guard: varredura independente + KEEPS
+
+`bot-vocabulary.test.ts` passou a:
+- andar o EN por **arrays de chave** (não por path pontuado — `fieldDescriptions` é
+  `Record<string,string>` com chaves literais `'browser.useRealProfile'`, e há
+  `keybinds.actions['nav.agents']`, `commandDescs['/version']`);
+- para cada folha EN que contém `\bbots?\b`, ler o **catálogo resolvido** de cada locale (incluindo
+  `en`) pelo mesmo array e acusar qualquer substantivo de agente (`collectAgentNouns`);
+- falhar se um `KEEP` não for exercitado (entrada morta) e se um caminho não listado violar.
+
+`KEEPS` (16, adjudicados em §4 da revisão; nenhum é escape para drift):
+
+| caminho | por que o substantivo não é o worker |
+|---|---|
+| `messaging.relayLink.intro` | "shared bee.bot bot", depois "your agent" (dono da conta) |
+| `messaging.relayLink.linked` | "Message the bot to talk to your agent" |
+| `settings.backup.intro` | "this agent" é o próprio perfil levado ao bee.bot Cloud |
+| `settings.backup.transferHelp` | destino de transferência "bee.bot Cloud agent" |
+| `settings.connections.cloudAddHint` | "discovers your agents" = instâncias, não workers |
+| `settings.connections.headersDesc` | `代理` de proxy de rede, não o substantivo |
+| `settings.fieldDescriptions['browser.useRealProfile']` | "the agent opens…" = runtime |
+| `settings.gateway.intro` | prosa de conexão; `代理` proxy-like |
+| `settings.gateway.sshErrAuth` | `ssh-agent` é o programa SSH |
+| `settings.gateway.sshErrNotInstalled` | URL `hermes-agent.nousresearch.com` |
+| `settings.model.subagents.routing.blockedDetail` | `subagent` = delegação |
+| `settings.model.subagents.routing.blockedNotLoaded` | `Subagents` = modelo Advanced Delegation |
+| `settings.uninstallSection.options.full.consequence` | remove "the bee.bot agent" (runtime) |
+| `settings.uninstallSection.options.gui.description` | mantém "the bee.bot agent" (runtime) |
+| `settings.uninstallSection.options.lite.consequence` | remove "the bee.bot agent" |
+| `settings.uninstallSection.options.lite.description` | mantém "the bee.bot agent" |
+
+### (d) Prova de mutação (literal)
+
+M1 — locale drift: `bot-vocabulary.ts` `de.statusStack.agents` `'Bots'`→`'Agenten'`:
+
+```
+× de overrides speak its own bot loanword and no agent noun
+× resolved de catalog carries the bot loanword on every overlaid key
+× carries no agent noun on any bot-facing English path
+Tests  3 failed | 57 passed (60)        EXIT=1
+```
+
+Revertido → `Tests 60 passed (60)`, EXIT=0.
+
+M2 — regressão EN/R3: `en.ts` `installModal.agentLabel` `'Bot plugin'`→`'Agent plugin'`:
+
+```
+× settings.plugins.installModal.agentLabel names bots, never an agent
+Tests  1 failed | 59 passed (60)        EXIT=1
+```
+
+Revertido → `Tests 60 passed (60)`, EXIT=0.
+
+M3 — `KEEPS` load-bearing: removida a entrada `settings.gateway.sshErrAuth`:
+
+```
+× carries no agent noun on any bot-facing English path
+AssertionError: en/de/fr · settings.gateway.sshErrAuth: … ssh-agent …
+Tests  1 failed | 59 passed (60)        EXIT=1
+```
+
+Revertido → `Tests 60 passed (60)`, EXIT=0.
+
+### (e) Portas (Node 26 pinado, sem workaround)
+
+`node -v` → `v26.12.1`; `pnpm --version` → `12.15.0`.
+`pnpm install --frozen-lockfile` (root, sem `engine-strict=false`) → EXIT=0.
+
+| porta | saída | EXIT |
+|---|---|---|
+| `vitest run src/i18n/bot-vocabulary.test.ts` | `Test Files 1 passed (1)`, `Tests 60 passed (60)` | 0 |
+| `vitest run src/i18n src/plugins/hermes-bots src/plugins/kanban` | `Test Files 190 passed (190)`, `Tests 1885 passed (1885)` | 0 |
+| `pnpm -C apps/desktop run typecheck` | 4 tsconfigs, sem erro | 0 |
+| `eslint` nos 7 arquivos tocados | 0 problemas | 0 |
+
+### (f) HEAD
+
+Base do run: `45c699b7762ad1f92a1f32d1dc2f752778b3c8fd` (merge do SOBRASV2), branch
+`front/SOBRASV4-dev-45c699baaf3`. O commit desta rodada é o HEAD reportado no relatório final do
+runner.
