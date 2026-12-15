@@ -930,83 +930,124 @@ function ProfileDropdown({
 }) {
   const { t } = useI18n()
   const p = t.profiles
+  const remoteOverrides = useStore($profileRemoteOverrides)
+  const switchPending = useStore($profileSwitchPending)
+  const switchFailure = useStore($profileSwitchFailure)
 
   const value = activeKey ? (profiles.find(profile => normalizeProfileKey(profile.name) === activeKey)?.name ?? '') : ''
   const activeProfile = profiles.find(profile => profile.name === value)
+  const [rowMenu, setRowMenu] = useState<null | { connectionId: null | string; label: string; profile: string }>(null)
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          aria-label={p.title}
-          className="min-w-0 flex-1 justify-between overflow-hidden px-1 text-(--ui-text-secondary) data-[state=open]:bg-(--ui-control-active-background) data-[state=open]:text-foreground"
-          data-slot="profile-dropdown"
-          size="xs"
-          type="button"
-          variant="ghost"
-        >
-          <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-            {activeProfile ? (
-              <>
-                <ProfileGlyph
-                  aria-hidden="true"
-                  color={resolveProfileColor(activeProfile.name, colors)}
-                  isDefault={activeProfile.is_default}
-                  name={activeProfile.name}
-                />
-                <span className="truncate">{profileLabel(activeProfile)}</span>
-              </>
-            ) : (
-              <span className="truncate">{p.title}</span>
-            )}
+    <ContextMenu onOpenChange={open => !open && setRowMenu(null)} open={Boolean(rowMenu)}>
+      <DropdownMenu>
+        <ContextMenuTrigger asChild>
+          <span className="contents">
+            <DropdownMenuTrigger asChild>
+              <Button
+                aria-label={p.title}
+                className="min-w-0 flex-1 justify-between overflow-hidden px-1 text-(--ui-text-secondary) data-[state=open]:bg-(--ui-control-active-background) data-[state=open]:text-foreground"
+                data-slot="profile-dropdown"
+                size="xs"
+                type="button"
+                variant="ghost"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+                  {activeProfile ? (
+                    <>
+                      <ProfileGlyph
+                        aria-hidden="true"
+                        color={resolveProfileColor(activeProfile.name, colors)}
+                        isDefault={activeProfile.is_default}
+                        name={activeProfile.name}
+                      />
+                      <span className="truncate">{profileLabel(activeProfile)}</span>
+                    </>
+                  ) : (
+                    <span className="truncate">{p.title}</span>
+                  )}
+                </span>
+                <Codicon aria-hidden="true" className="shrink-0 opacity-60" name="chevron-down" size="0.875rem" />
+              </Button>
+            </DropdownMenuTrigger>
           </span>
-          <Codicon aria-hidden="true" className="shrink-0 opacity-60" name="chevron-down" size="0.875rem" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-48 max-w-72" collisionPadding={8} side="top">
-        <DropdownMenuItem onSelect={onCreate}>
-          <Codicon aria-hidden="true" name="add" size="0.875rem" />
-          <span className="truncate">{p.newProfile}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onImport}>
-          <Codicon aria-hidden="true" name="cloud-download" size="0.875rem" />
-          <span className="truncate">{p.importProfile}</span>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup onValueChange={name => name && onSelect(name)} value={value}>
-          {profiles.map(profile => (
-            <ProfileDropdownItem
-              color={resolveProfileColor(profile.name, colors)}
-              connectionId={profile.is_default ? homeConnectionId : connectionId}
-              hideStatus={profile.name === value}
-              isDefault={profile.is_default}
-              key={profile.name}
-              label={profileLabel(profile)}
-              name={profile.name}
-              unserved={unserved.has(normalizeProfileKey(profile.name))}
+        </ContextMenuTrigger>
+        <DropdownMenuContent align="start" className="min-w-48 max-w-72" collisionPadding={8} side="top">
+          <DropdownMenuItem onSelect={onCreate}>
+            <Codicon aria-hidden="true" name="add" size="0.875rem" />
+            <span className="truncate">{p.newProfile}</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onImport}>
+            <Codicon aria-hidden="true" name="cloud-download" size="0.875rem" />
+            <span className="truncate">{p.importProfile}</span>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuRadioGroup onValueChange={name => name && onSelect(name)} value={value}>
+            {profiles.map(profile => (
+              <ProfileDropdownItem
+                color={resolveProfileColor(profile.name, colors)}
+                connectionId={profile.is_default ? homeConnectionId : connectionId}
+                failed={switchFailure?.profile === normalizeProfileKey(profile.name)}
+                hideStatus={profile.name === value}
+                isDefault={profile.is_default}
+                key={profile.name}
+                label={profileLabel(profile)}
+                name={profile.name}
+                onRowContextMenu={setRowMenu}
+                pending={switchPending === normalizeProfileKey(profile.name)}
+                remoteHost={remoteOverrides[normalizeProfileKey(profile.name)]?.host ?? null}
+                sandboxed={Boolean(remoteOverrides[normalizeProfileKey(profile.name)]?.launcher)}
+                unserved={unserved.has(normalizeProfileKey(profile.name))}
+              />
+            ))}
+          </DropdownMenuRadioGroup>
+          {restGroups.map(group => (
+            <FleetGatewayMenuGroup
+              group={group}
+              key={group.connectionId}
+              onSelect={onSelectRest}
+              slot="profile-dropdown-gateway"
+              wrapRow={(row, agent, label) => (
+                <span
+                  className="contents"
+                  key={agent.profile}
+                  onContextMenu={event => {
+                    event.preventDefault()
+                    setRowMenu({ connectionId: agent.connectionId, label, profile: agent.profile })
+                  }}
+                >
+                  {row}
+                </span>
+              )}
             />
           ))}
-        </DropdownMenuRadioGroup>
-        {restGroups.map(group => (
-          <FleetGatewayMenuGroup
-            group={group}
-            key={group.connectionId}
-            onSelect={onSelectRest}
-            slot="profile-dropdown-gateway"
-            wrapRow={(row, agent, label) => (
-              <ProfileLaunchContextMenu
-                connectionId={agent.connectionId}
-                key={agent.profile}
-                label={label}
-                profile={agent.profile}
-              >
-                {row}
-              </ProfileLaunchContextMenu>
-            )}
-          />
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ContextMenuContent aria-label={p.actions} className="min-w-52" collisionPadding={8}>
+        {rowMenu && (
+          <DropdownRowMenuItems connectionId={rowMenu.connectionId} label={rowMenu.label} profile={rowMenu.profile} />
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+// The row context menu carries the launch actions the squares carry: open in a
+// window, choose the default, and the entry that changes where the profile runs.
+function DropdownRowMenuItems({ connectionId, label, profile }: { connectionId: null | string; label: string; profile: string }) {
+  const { t } = useI18n()
+  const routeEntry = useProfileRouteEntry(t.profiles, profile)
+
+  return (
+    <>
+      <ProfileLaunchMenuSection connectionId={connectionId} label={label} profile={profile} />
+      {routeEntry && (
+        <ContextMenuItem onSelect={routeEntry.run}>
+          <Codicon aria-hidden="true" name="globe" size="0.875rem" />
+          <span>{routeEntry.label}</span>
+        </ContextMenuItem>
+      )}
+    </>
   )
 }
 
@@ -1015,47 +1056,79 @@ function ProfileDropdown({
 function ProfileDropdownItem({
   color,
   connectionId,
+  failed,
   hideStatus,
   isDefault,
   label,
   name,
-  unserved
+  pending,
+  remoteHost,
+  sandboxed,
+  unserved,
+  onRowContextMenu
 }: {
   color: null | string
   connectionId: null | string
+  failed?: boolean
   /** The dropdown's own selected row: its sessions are on screen in the
    *  sidebar, so its rollup is suppressed like the active square (#91710). */
   hideStatus?: boolean
   isDefault: boolean
   label: string
   name: string
+  /** A rail pick of this profile is activating — same spinner as a square. */
+  pending?: boolean
+  /** The profile runs on a remote host, or in a plugin's sandbox. */
+  remoteHost: null | string
+  sandboxed: boolean
   unserved: boolean
+  onRowContextMenu: (route: { connectionId: null | string; label: string; profile: string }) => void
 }) {
   const { t } = useI18n()
   const p = t.profiles
   const { cancelPrewarm, notePointerMove, startPrewarm } = useProfilePrewarm(name, prewarmProfilePick)
   const summary = useProfileStatus(name, connectionId)
   const statusText = summary && !hideStatus ? profileStatusLabel(p, summary) : null
+  const runsWhere = profileRunsWhere(p, remoteHost, sandboxed)
+  const failedText = failed ? t.composer.switchProfileFailed(label) : null
 
   return (
-    <ProfileLaunchContextMenu connectionId={connectionId} label={label} profile={name}>
-      <DropdownMenuRadioItem
-        className="min-w-0"
-        disabled={unserved}
-        onPointerEnter={startPrewarm}
-        onPointerLeave={cancelPrewarm}
-        onPointerMove={notePointerMove}
-        value={name}
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <ProfileRowGlyph color={color} isDefault={isDefault} name={name} unserved={unserved} />
-          <span className="truncate">{label}</span>
-          {summary && !hideStatus && <ProfileStatusDot summary={summary} />}
+    <DropdownMenuRadioItem
+      aria-busy={pending || undefined}
+      aria-label={runsWhere ? `${label} — ${runsWhere}` : undefined}
+      className="min-w-0"
+      disabled={unserved}
+      onContextMenu={event => {
+        event.preventDefault()
+        onRowContextMenu({ connectionId, label, profile: name })
+      }}
+      onPointerEnter={startPrewarm}
+      onPointerLeave={cancelPrewarm}
+      onPointerMove={notePointerMove}
+      value={name}
+    >
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="relative inline-flex shrink-0 items-center justify-center">
+          {pending ? (
+            <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+          ) : (
+            <ProfileRowGlyph color={color} isDefault={isDefault} name={name} unserved={unserved} />
+          )}
+          {runsWhere && <RunsElsewhereBadge sandboxed={sandboxed} />}
         </span>
-        {statusText && <span className="sr-only">{`, ${statusText}`}</span>}
-        {unserved && <UnservedProfileNote />}
-      </DropdownMenuRadioItem>
-    </ProfileLaunchContextMenu>
+        <span className="truncate">{label}</span>
+        {runsWhere && <span className="shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)">{` — ${runsWhere}`}</span>}
+        {summary && !hideStatus && <ProfileStatusDot summary={summary} />}
+        {failed && (
+          <span aria-hidden="true" className="shrink-0">
+            <ErrorIcon size="0.5rem" />
+          </span>
+        )}
+      </span>
+      {statusText && <span className="sr-only">{`, ${statusText}`}</span>}
+      {failedText && <span className="sr-only">{`, ${failedText}`}</span>}
+      {unserved && <UnservedProfileNote />}
+    </DropdownMenuRadioItem>
   )
 }
 
