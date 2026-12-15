@@ -230,3 +230,76 @@ relatório final do runner.
 `strings(BOTS_LOCALES.en)` ainda mostra `bot.chatEmpty = 'Diga algo para começar'` (português
 herdado da cópia pt-BR). A guarda pedida cobre só o rótulo `/suíte/i`, e `plugins/hermes-bots/i18n.ts`
 está fora do escopo deste item — registrado aqui, não corrigido.
+
+## SOBRASV3
+
+Fecha o resíduo registrado no SOBRASV2: o bundle EN de
+`apps/desktop/src/plugins/hermes-bots/i18n.ts` ainda tinha, na linha 237,
+`bot.chatEmpty: 'Diga algo para começar'` — português visível para quem roda o app em inglês
+(`chat-empty.tsx:109` renderiza `b.bot.chatEmpty`). O overlay pt-BR em `~1781` era cópia redundante
+do EN, sem traduzir nada. `grep -rn "Diga algo" apps/desktop/src` encontrou só as duas linhas do
+i18n; nenhum teste/snapshot citava a string esperando no EN.
+
+### Correções
+
+1. EN `bot.chatEmpty` → `'Say something to get started'` (comentário da linha atualizado);
+   `BOTS_PT_OVERLAY.pt.bot.chatEmpty` continua `'Diga algo para começar'` (agora tradução de
+   verdade). `sections.unassigned` (EN `'No suite'`, pt `'Sem suíte'`) não foi tocado.
+2. Em `apps/desktop/src/i18n/bot-vocabulary.test.ts`: o bloco `describe('hermes-bots EN bundle')`
+   agora proíbe `/suíte/i` e `/[ãõçáéíóúâêô]/i` em todo `strings(enBots)`, fixa
+   `bot.chatEmpty === 'Say something to get started'`, e um teste novo (com `leafPaths()`, import
+   de `BOTS_PT_OVERLAY`) exige que cada folha do overlay pt-BR difira do EN (não seja no-op).
+
+### Prova de mutação (literal)
+
+M1 — EN `bot.chatEmpty` de volta para `'Diga algo para começar'`:
+
+```
+× carries no Portuguese leftover label
+AssertionError: expected 'Diga algo para começar' not to match /[ãõçáéíóúâêô]/i
+× has a pt-BR overlay that translates every leaf instead of copying EN
+AssertionError: pt overlay bot.chatEmpty must translate, not copy EN: expected 'Diga algo para começar' not to be 'Diga algo para começar'
+Tests  2 failed | 40 passed (42)        EXIT=1
+```
+
+Revertido → `Tests 42 passed (42)`, EXIT=0.
+
+M2 — EN `sections.unassigned` para `'Sem suíte'`:
+
+```
+× carries no Portuguese leftover label
+AssertionError: expected 'Sem suíte' not to match /suíte/i
+× has a pt-BR overlay that translates every leaf instead of copying EN
+AssertionError: pt overlay sections.unassigned must translate, not copy EN: expected 'Sem suíte' not to be 'Sem suíte'
+Tests  2 failed | 40 passed (42)        EXIT=1
+```
+
+Revertido → `Tests 42 passed (42)`, EXIT=0.
+
+M3 — `BOTS_PT_OVERLAY.pt.bot.chatEmpty` igual ao EN novo (`'Say something to get started'`):
+
+```
+× has a pt-BR overlay that translates every leaf instead of copying EN
+AssertionError: pt overlay bot.chatEmpty must translate, not copy EN: expected 'Say something to get started' not to be 'Say something to get started'
+Tests  1 failed | 41 passed (42)        EXIT=1
+```
+
+Revertido → `Tests 42 passed (42)`, EXIT=0.
+
+### Portas (Node 26 pinado, sem workaround)
+
+`node -v` → `v26.12.1`; `pnpm --version` → `12.15.0`.
+`pnpm install --frozen-lockfile` (root, sem `engine-strict=false`) → `Done in 10.4s`, EXIT=0.
+
+| porta | saída | EXIT |
+|---|---|---|
+| `vitest run src/i18n/bot-vocabulary.test.ts` | `Test Files 1 passed (1)`, `Tests 42 passed (42)` | 0 |
+| `vitest run src/i18n src/plugins/kanban src/plugins/hermes-bots` | `Test Files 190 passed (190)`, `Tests 1867 passed (1867)` | 0 |
+| `pnpm -C apps/desktop run typecheck` | 4 tsconfigs, sem erro | 0 |
+| `eslint src/plugins/hermes-bots/i18n.ts src/i18n/bot-vocabulary.test.ts` | 0 problemas | 0 |
+
+### HEAD
+
+Base do run: `059dc5a6dab11899bb15da14e8a646c85c29505a` (head do SOBRASV2, branch
+`front/SOBRASV2-dev-61c31e0906c`). O commit desta rodada é o HEAD reportado no relatório final do
+runner.
