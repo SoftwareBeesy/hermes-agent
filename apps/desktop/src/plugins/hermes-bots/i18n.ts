@@ -172,7 +172,7 @@ const en: BotsMessages = {
     rename: 'Rename…',
     moveUp: 'Move up',
     moveDown: 'Move down',
-    unassigned: 'Sem suíte',
+    unassigned: 'No suite',
     options: name => `${name} section options`,
     headingTip: 'Drop bots here · double-click to rename',
     emptyHint: 'Drag bots here',
@@ -182,7 +182,7 @@ const en: BotsMessages = {
     deleted: (name, count) =>
       count === 0
         ? `Deleted “${name}”`
-        : `Deleted “${name}” — ${count} ${count === 1 ? 'bot' : 'bots'} moved to “Sem suíte”`,
+        : `Deleted “${name}” — ${count} ${count === 1 ? 'bot' : 'bots'} moved to “No suite”`,
     undo: 'Undo'
   },
   bot: {
