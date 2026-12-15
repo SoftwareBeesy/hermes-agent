@@ -177,7 +177,7 @@ function discardDraftProfile(draft: string, target: string) {
     : deleteBot({ name: draft })
 
   void Promise.resolve(discard)
-    .then(() => host.notify({ kind: 'success', message: `Draft agent "${draft}" discarded` }))
+    .then(() => host.notify({ kind: 'success', message: `Draft bot "${draft}" discarded` }))
     .catch(err => host.notifyError(err, `Could not clean up draft profile "${draft}"`))
 }
 
