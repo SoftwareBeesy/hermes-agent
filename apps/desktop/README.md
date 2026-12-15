@@ -170,7 +170,7 @@ Before changing the app, read:
 | `light`        | `Hermes Light` | `com.nousresearch.hermes-light`   | `light`  | no                    |
 | `store`        | `Hermes Agent` | `com.nousresearch.hermes-bundled` | `null`   | Store submission only |
 
-`light` and `bundled` are not renamed to `bee.bot` because their `appId`, update feed (`light.yml`/`hermes.yml`) and MSIX identity (`NousResearch.*`) belong to the upstream release line; renaming them would break updates of existing installs and the upstream release pipeline without any gain, since neither is distributed as `bee.bot`.
+`light` and `bundled` are not renamed to `bee.bot` because their `appId`, update feed (`light.yml`/`latest.yml`) and MSIX identity (`NousResearch.*`) belong to the upstream release line; renaming them would break updates of existing installs and the upstream release pipeline without any gain, since neither is distributed as `bee.bot`.
 
 The default variant's `pascal` name stays `Hermes` on purpose: it determines the Electron `userData` directory (`~/.config/Hermes`, `bots/sessions`), and renaming the folder would need a migration. It is not a screen-facing brand and does not change with the display name.
 
