@@ -64,7 +64,9 @@ it('a store a fresh client created never removes another client’s values: it i
   let stop = startUiPreferencesSync(realBridge(file).bridge)
   await tick()
   writeKey(DENSITY, 'detailed')
-  await tick()
+  // A fixed sleep races the real native writer under a loaded full suite; wait
+  // for the debounced write to land instead.
+  await vi.waitFor(() => expect(readUiPreferences(file).values[DENSITY]).toBe('detailed'), { timeout: 5000 })
   stop()
 
   // Native Desktop, another origin, launches with its own preferences.
@@ -74,7 +76,11 @@ it('a store a fresh client created never removes another client’s values: it i
   captureOwnPreferences()
   hydrateFromSnapshot(readUiPreferences(file))
   stop = startUiPreferencesSync(realBridge(file).bridge)
-  await tick()
+  // The store must take this origin's values and hand back the one it holds;
+  // wait for that exchange, not a sleep.
+  await vi.waitFor(() => expect(readUiPreferences(file).values).toEqual({ ...mine, [DENSITY]: 'detailed' }), {
+    timeout: 5000
+  })
   stop()
 
   expect(Object.fromEntries(Object.keys(mine).map(key => [key, window.localStorage.getItem(key)]))).toEqual(mine)
@@ -139,7 +145,8 @@ it('same-origin tabs keep each other’s unsent changes', async () => {
   vi.resetModules()
   const reloadedA = await import('./sync')
   const stop = reloadedA.startUiPreferencesSync(realBridge(file).bridge)
-  await tick()
+  // Tab A's unsent change must reach the file; wait for that write, not a sleep.
+  await vi.waitFor(() => expect(readUiPreferences(file).values[DENSITY]).toBe('detailed'), { timeout: 5000 })
   stop()
 
   expect(readUiPreferences(file).values[DENSITY]).toBe('detailed')

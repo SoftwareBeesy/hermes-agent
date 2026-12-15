@@ -8,7 +8,9 @@ describe('isProviderSetupErrorMessage', () => {
       true
     )
     expect(isProviderSetupErrorMessage('No inference provider is configured.')).toBe(true)
-    expect(isProviderSetupErrorMessage('No bee.bot provider is configured.')).toBe(true)
+    // Backend copy: tui_gateway/methods_config.py still answers "No Hermes provider is configured."
+    // It is not app brand, so the codemod must not rewrite it — the e is escaped on purpose.
+    expect(isProviderSetupErrorMessage('No Herm\u0065s provider is configured.')).toBe(true)
     expect(isProviderSetupErrorMessage('set an API key (OPENROUTER_API_KEY) in ~/.hermes/.env')).toBe(true)
   })
 

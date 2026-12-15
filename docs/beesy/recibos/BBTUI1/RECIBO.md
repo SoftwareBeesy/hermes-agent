@@ -180,3 +180,63 @@ $ git diff --stat | tail -3
 - Varredura `grep -rn 'Remote-Hermes\|Hermes-' src/i18n/ | grep -v 'Hermes-[0-9]'`: 0 ocorrências; nada deixado de propósito.
 - Medição final: `apply=false arquivos_com_Hermes=398 arquivos_editados=0 trocas=0 mantidos=250`; 9 mantidos não-teste: headers `X-Hermes-Session-Token`/`X-Hermes-Gateway-Ticket` (5), `Hermes-Desktop` (2), log técnico `Hermes-owned` em `electron/main.ts:3799`, comentário em `electron/local-gateway.ts:509`.
 - Portões: i18n=0; vitest `src/i18n` 16 arquivos / 113 passed; typecheck=0; lint=0 (0 errors, 860 warnings).
+
+## Correção pós-PR (BBTUI1FIX2)
+
+Fecha o REPROVADO do revisor sobre o head `3ec6e067c247dac9acb11ccf5111734ed51966b9`:
+o portão `pnpm exec vitest run --project ui` acusava 20 falhas em 9 arquivos.
+
+### O que mudou
+
+- **F2 (produto, bloqueante)**: `apps/desktop/src/i18n/{ar,de,en,es,fr,ja,ru,zh-hant}_boot.ts` —
+  `boot.ready` e `boot.steps.startingHermesDesktop` voltam a nomear o Desktop (`bee.bot Desktop …`);
+  `boot.webapp.*` continua `bee.bot …` sem `Desktop`. `src/lib/boot-copy.test.ts` alinhado ao contrato
+  (native, preload e marker de host). O teste de locale volta a falhar se um locale cair na cópia
+  clássica no host de navegador.
+- **F3**: `src/themes/classic-skin.test.tsx` — a asserção de `api.skin('list')` voltou a casar o rótulo
+  realmente entregue. Medido neste head, `use-skin-command.ts` lista `availableThemes` (rótulos do
+  Desktop), e o classic é rotulado `Classic bee.bot` (`classic-skin.test.tsx:101,157`); `Classic Hermes`
+  não aparece nessa saída. Mantida a identidade bee.bot aprovada (não reabri `presets.ts`).
+- **F4**: `src/app/redesign/design-system/design-system-copy.ts` — famílias `beebot-bridge` e
+  `beebot-tokens` registradas nos 9 locales (en, fr, de, es, ja, zh, zh-hant, ru, ar), com rótulos
+  localizados.
+- **F5**: regex/inputs alinhados ao valor real — `boot-failure-overlay` (`bee.bot couldn't start`),
+  `use-terminal-session` (`Signed out of bee.bot.`), `find-in-page-scope` (fixture/query `bee.bot`,
+  preservando variações de caixa e 2 matches). `provider-setup-errors`: o matcher continua `Hermes`
+  (cópia do backend em `tui_gateway/methods_config.py`); o input usa `Hermes` com `e` escapado em
+  unicode para o codemod não reescrever.
+- **F6**: `src/components/chat/wing.test.tsx` — nome acessível por superfície: desktop `/^bee\.bot$/`,
+  installer `/^Hermes Agent$/` (regex literais; o codemod não toca regex e `apps/bootstrap-installer`
+  fica fora do escopo).
+- `src/lib/ui-preferences/sync-store.test.ts`: as esperas fixas de 400 ms que corriam com o writer
+  nativo real viraram `vi.waitFor` sobre a condição observável (o write chegar ao arquivo, a troca de
+  snapshot completar). Mesmos testes e mesmas asserções; só deixou de depender do relógio sob carga.
+
+### Portões (rodada desta correção)
+
+```
+$ cd apps/desktop
+$ node -v
+v26.15.0
+$ pnpm run typecheck
+typecheck=0
+$ pnpm run lint
+✖ 860 problems (0 errors, 860 warnings)
+lint=0
+$ node scripts/i18n-keys.mjs
+wrote .../locales/_keys.desktop.json
+i18n=0
+$ node scripts/brand-codemod.mjs --root src --root electron --report /tmp/fix2-depois.json
+apply=false arquivos_com_Hermes=397 arquivos_editados=0 trocas=0 mantidos=250
+$ pnpm exec vitest run --project ui --maxWorkers=6 --testTimeout=60000
+Test Files  1923 passed (1923)
+     Tests  16667 passed | 1 skipped | 8 todo (16676)
+  failed=0
+```
+
+Nota de host: a rodada plain (`pnpm exec vitest run --project ui`, timeout de 15 s) já deu
+`1923 passed / 16667 passed / 0 failed` nesta árvore antes do ajuste do sync-store; em rodadas
+seguintes o host compartilhado (load > 20 em 16 vCPU, outros agentes) estourou os 15 s por starvation
+de CPU em imports dinâmicos de testes não tocados (`cron/run-stop`, `use-keybinds-*`: `it` de 15,04 s,
+import de ~20 s). A rodada acima executa os mesmos 16676 testes com 60 s de timeout e fecha 0 failed.
+Nenhum teste foi pulado, apagado ou afrouxado.
