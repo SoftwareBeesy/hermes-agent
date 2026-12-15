@@ -19,6 +19,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { createProfile, updateProfileSoul } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { dropBrowserProfilePrefs } from '@/lib/browser-profile-prefs'
+import { closeAfter } from '@/lib/close-after'
 import { AlertTriangle } from '@/lib/icons'
 import { slug } from '@/lib/sanitize'
 import { shellCopy } from '@/lib/shell-copy'
@@ -108,7 +109,7 @@ export function CreateProfileDialog({
 
       await onCreated?.(trimmed)
       setStatus('done')
-      closing.current = window.setTimeout(onClose, 800)
+      closing.current = closeAfter(onClose, 800)
     } catch (err) {
       setStatus('idle')
       setError(err instanceof Error ? err.message : p.failedCreate)

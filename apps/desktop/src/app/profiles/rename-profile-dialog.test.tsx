@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { renameProfile } from '@/hermes'
@@ -98,4 +98,25 @@ it('treats any scope as another gateway: nothing local retired, migrated or move
   expect(retireLocalProfileGateways).not.toHaveBeenCalled()
   expect(migrateTilesForProfile).not.toHaveBeenCalled()
   expect($hiddenSidebarAgents.get()).toEqual([agentSidebarKey({ connectionId: 'local', profile: 'selena' })])
+})
+
+it('does not close into a dead window when the close timer outlives jsdom', async () => {
+  vi.useFakeTimers()
+  const onClose = vi.fn()
+
+  render(<RenameProfileDialog currentName="selena" onClose={onClose} open />)
+  fireEvent.change(screen.getByLabelText(/new name/i), { target: { value: 'renamed' } })
+  fireEvent.click(screen.getByRole('button', { name: /^rename$/i }))
+  await act(async () => {})
+  expect(renameProfile).toHaveBeenCalledWith('selena', 'renamed')
+  vi.advanceTimersByTime(0)
+  vi.stubGlobal('window', undefined)
+
+  try {
+    vi.advanceTimersByTime(1000)
+    expect(onClose).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 })
