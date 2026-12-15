@@ -7,15 +7,15 @@ export const deBoot = {
     desktopBootFailedWithMessage: message => `Desktop-Start fehlgeschlagen: ${message}`,
     steps: {
       connectingGateway: 'Live-Desktop-Gateway wird verbunden',
-      loadingSettings: 'Hermes-Einstellungen werden geladen',
+      loadingSettings: 'bee.bot-Einstellungen werden geladen',
       loadingSessions: 'Letzte Sessions werden geladen',
-      retryingRemoteBackend: 'Wird mit dem Remote-Hermes-Backend neu verbunden…',
+      retryingRemoteBackend: 'Wird mit dem Remote-bee.bot-Backend neu verbunden…',
       startingDesktopConnection: 'Desktop-Verbindung wird gestartet',
       startingHermesDesktop: 'bee.bot wird gestartet…'
     },
     errors: {
-      backgroundExited: 'Der Hermes-Hintergrundprozess wurde beendet.',
-      backgroundExitedDuringStartup: 'Der Hermes-Hintergrundprozess wurde während des Starts beendet.',
+      backgroundExited: 'Der bee.bot-Hintergrundprozess wurde beendet.',
+      backgroundExitedDuringStartup: 'Der bee.bot-Hintergrundprozess wurde während des Starts beendet.',
       backendStopped: 'Backend gestoppt',
       restartHermes: 'bee.bot neu starten',
       openLogs: 'Logs öffnen',
@@ -38,7 +38,7 @@ export const deBoot = {
       diskFull: 'Die Festplatte ist voll, deshalb konnte bee.bot nicht starten.',
       portInUse: 'Ein anderes Programm verwendet den Netzwerkport, den bee.bot braucht.',
       installMissing:
-        'Ein Teil der Hermes-Installation fehlt. Wählen Sie „Installation reparieren“, um sie wiederherzustellen.'
+        'Ein Teil der bee.bot-Installation fehlt. Wählen Sie „Installation reparieren“, um sie wiederherzustellen.'
     },
     failure: {
       title: 'bee.bot konnte nicht gestartet werden',
@@ -85,11 +85,11 @@ export const deBoot = {
       description:
         'bee.bot startet noch nicht, damit es keine Dateien lädt, die ein Update womöglich noch ändert. Sobald die Sperre endet, startet bee.bot von selbst.',
       heldByProcess: pid =>
-        `Das Update (Prozess ${pid}) wurde beendet, aber ein von ihm gestarteter Prozess hält die Hermes-Installation noch fest.`,
+        `Das Update (Prozess ${pid}) wurde beendet, aber ein von ihm gestarteter Prozess hält die bee.bot-Installation noch fest.`,
       heldUnknown:
-        'Ein Update wurde beendet, aber ein von ihm gestarteter Prozess hält die Hermes-Installation noch fest.',
+        'Ein Update wurde beendet, aber ein von ihm gestarteter Prozess hält die bee.bot-Installation noch fest.',
       unverified:
-        'Der Update-Helfer konnte gerade nicht prüfen, wem die Hermes-Installation gehört. bee.bot prüft weiter.',
+        'Der Update-Helfer konnte gerade nicht prüfen, wem die bee.bot-Installation gehört. bee.bot prüft weiter.',
       since: time => `Wartet seit ${time}`,
       lastChecked: time => `Zuletzt geprüft ${time}`,
       recoveryHint:

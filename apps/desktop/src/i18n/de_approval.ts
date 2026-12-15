@@ -1,7 +1,7 @@
 import type { ApprovalCopy } from './types_approval'
 
 export const deApproval: Partial<ApprovalCopy> = {
-  gatewayDisconnected: 'Hermes-Gateway ist nicht verbunden',
+  gatewayDisconnected: 'bee.bot-Gateway ist nicht verbunden',
   sendFailed: 'Genehmigungsantwort konnte nicht gesendet werden',
   reconnect: 'Neu verbinden',
   timedOutSystemLine:

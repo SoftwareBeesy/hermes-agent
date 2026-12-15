@@ -132,3 +132,129 @@ No tree portado: `17 failed | 14595 passed` (6 arquivos). Nenhuma falha é regre
   que falham na base e os flakes foram provados independentes das mudanças.
 - O possessivo "bee.bot' background service" vem do codemod e existe no REF também; mantido para
   paridade, não é regressão.
+
+## FIX1 — locale alemão
+
+Fecha o **Defeito 1 (BLOQUEANTE)** do parecer `PORTBUI1REV1` (fb-glm): o port deixou strings
+visíveis do locale alemão dizendo "Hermes" (janela, boot, erros, diálogos), que a `main` já havia
+rebrandado para "bee.bot". O codemod preserva `Hermes` colado a `-` (`scripts/brand-codemod.mjs:38-39`)
+e as chaves rebrandadas à mão na `main` não foram portadas.
+
+### Método
+
+Para cada `apps/desktop/src/i18n/de*.ts`, comparei o HEAD do #84 com a `main`
+(`c06b9a7901285e5ee7aceb302bd0d340ab3fcd7f`, somente leitura via `refs/bee/extra`) chave a chave.
+Todo valor visível que ainda dizia `Hermes` e cujo valor na `main` dizia `bee.bot` na mesma posição
+semântica recebeu o valor da `main` (texto exato). Só substituí `Hermes`→`bee.bot` dentro de valor
+de string: identificadores/chaves (`updateHermes`, `sshHermesPathTitle`, `errorOpenHermesFolder`,
+`historyHermes`, …) e tokens minúsculos (`~/.hermes`, `hermes model`, `hermes-agent.nousresearch.com`,
+`HERMES_DESKTOP_*`) ficaram intactos. Nenhuma linha fora de `apps/desktop/src/i18n/de*` foi tocada
+além deste recibo.
+
+**Decisão de chave nova:** não houve chave `de*` com `Hermes` ausente da `main` — os 73 valores
+corrigidos batem verbatim com a `main` (única diferença: o `intro` do Team Gateway, que a `main`
+quebra em duas linhas; o texto é idêntico). Caso houvesse, a regra registrada seria rebrandar
+`Hermes`→`bee.bot` mantendo o alemão ao redor, que é exatamente o que a substituição acima faz.
+
+### Strings corrigidas por arquivo
+
+| Arquivo | linhas `+…bee.bot` | linhas `-…Hermes` |
+|---|---:|---:|
+| `src/i18n/de.ts` | 55 | 55 |
+| `src/i18n/de_boot.ts` | 8 | 8 |
+| `src/i18n/de_gateway_host.ts` | 2 | 2 |
+| `src/i18n/de_projects.ts` | 2 | 2 |
+| `src/i18n/de_shared_metrics.ts` | 2 | 2 |
+| `src/i18n/de_approval.ts` | 1 | 1 |
+| `src/i18n/de_clarify.ts` | 1 | 1 |
+| `src/i18n/de_error_codes.ts` | 1 | 1 |
+| `src/i18n/de_plugin_update.ts` | 1 | 1 |
+| **Total** | **73** | **73** |
+
+As 55 de `de.ts` incluem os exemplos do parecer (`desktopOutOfDateTitle`, `inCatalog`,
+`resetConfirm`, `sshHermesPathTitle/Desc`, `setupFailed.gateClosed`, boot/erro/update) e as demais
+chaves rebrandadas pela `main`.
+
+### Gates
+
+```text
+$ git diff 27180279c88986867b803750caac7fb60c7f1737 HEAD --name-only
+apps/desktop/src/i18n/de.ts
+apps/desktop/src/i18n/de_approval.ts
+apps/desktop/src/i18n/de_boot.ts
+apps/desktop/src/i18n/de_clarify.ts
+apps/desktop/src/i18n/de_error_codes.ts
+apps/desktop/src/i18n/de_gateway_host.ts
+apps/desktop/src/i18n/de_plugin_update.ts
+apps/desktop/src/i18n/de_projects.ts
+apps/desktop/src/i18n/de_shared_metrics.ts
+docs/beesy/recibos/PORTBUI1.md
+
+$ git diff 27180279c88986867b803750caac7fb60c7f1737 HEAD -- apps/desktop/src/i18n/ \
+    | grep -c '^+.*bee\.bot'
+73
+$ git diff 27180279c88986867b803750caac7fb60c7f1737 HEAD -- apps/desktop/src/i18n/ \
+    | grep -c '^-.*Hermes'
+73
+```
+
+Prova contra a `main` (agora os valores batem; o diff restante não tem `Hermes` em valor visível):
+
+```text
+$ git diff c06b9a7901285e5ee7aceb302bd0d340ab3fcd7f -- apps/desktop/src/i18n/de*.ts | grep Hermes
+      startingHermesDesktop: 'bee.bot wird gestartet…'   # chave/identificador
+        startingHermes: 'bee.bot wird gestartet…'        # chave/identificador (bloco webapp da main)
+      startingHermesDesktop: 'bee.bot wird gestartet…'   # chave/identificador
+  historyHermes: 'bee.bot',                              # chave/identificador
+```
+
+`grep -rn 'Hermes' apps/desktop/src/i18n/de*.ts` no HEAD final — sobras classificadas (todas
+identificador/chave técnica, **0 valores visíveis ao usuário**):
+
+```text
+de.ts:428    updateHermes: 'bee.bot aktualisieren'                          -> chave
+de.ts:461    restartHermesFailed: 'bee.bot konnte nicht neu gestartet werden' -> chave
+de.ts:464    restartHermes: 'bee.bot neu starten'                           -> chave
+de.ts:1444   uninstallHermes: 'bee.bot deinstallieren'                      -> chave
+de.ts:1853   sshHermesPathTitle: 'bee.bot-Pfad (optional)'                  -> chave
+de.ts:1854   sshHermesPathDesc: 'Vollständiger Pfad zum Remote-bee.bot-Binary…' -> chave
+de.ts:1855   sshHermesPathPlaceholder: 'automatisch erkennen'              -> chave
+de.ts:2845   updateHermes: 'bee.bot aktualisieren'                          -> chave
+de.ts:5147   errorOpenHermesFolder: 'bee.bot-Ordner öffnen'                -> chave
+de.ts:5148   errorOpenHermesFolderFailed: 'Der bee.bot-Ordner…'            -> chave
+de_boot.ts:14  startingHermesDesktop: 'bee.bot wird gestartet…'             -> chave
+de_boot.ts:20  restartHermes: 'bee.bot neu starten'                        -> chave
+de_desktop_commands.ts:31  historyHermes: 'bee.bot'                         -> chave
+```
+
+### Testes e verificação
+
+```text
+$ pnpm -C apps/desktop run typecheck
+EXIT=0
+
+$ pnpm -C apps/desktop exec vitest run --project ui src/i18n
+ Test Files  13 passed (13)
+      Tests  85 passed (85)
+EXIT=0
+
+$ pnpm -C apps/desktop exec vitest run --project ui \
+    src/components/boot-failure-overlay.test.tsx \
+    src/app/right-sidebar/terminal/use-terminal-session.test.tsx \
+    src/themes/classic-skin.test.tsx \
+    src/lib/provider-setup-errors.test.ts \
+    src/plugins/hermes-bots/data.identity.test.ts \
+    src/plugins/hermes-bots/group-membership-persistence.test.ts \
+    src/lib/find-in-page-scope.test.ts
+ Test Files  7 passed (7)
+      Tests  110 passed (110)
+EXIT=0
+
+$ node scripts/brand-codemod.mjs --root src --root electron --dry-run
+apply=false arquivos_com_Hermes=355 arquivos_editados=0 trocas=0 mantidos=223
+```
+
+`trocas=0 editados=0` continua valendo depois da mudança: o codemod não reescreve `Hermes`
+colado a `-`, então as strings agora já estão na forma final que ele deixaria.
+
+Base do PR #84 preservada; nenhum merge/rebase de `main`/upstream neste branch.
