@@ -686,7 +686,7 @@ export const zhOverrides = {
         missingEnv: (_name, vars) => `缺少环境变量：${vars}。请在设置 → 密钥中添加。`,
         verified: '已验证',
         unverified: '未验证',
-        reviewedByNous: '已由 Nous 审核。',
+        reviewedByNous: '已由 Beesy 审核。',
         installsAndEnables: profile => `安装到 ${profile}，并立即启用。`,
         installsOnly: profile => `安装到 ${profile}。`,
         advanced: '高级',
