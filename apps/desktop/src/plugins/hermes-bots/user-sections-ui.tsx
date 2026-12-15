@@ -38,7 +38,7 @@ import { RosterSectionHeader } from './roster-sections'
 import { $draggingBot, BOT_DRAG_MIME } from './user-sections'
 
 // v1 label: a named section reads "Suíte · <name>", its leftover bucket reads
-// "Sem suíte" (i18n `sections.unassigned`). The prefix is a brand literal, not
+// "No suite" (i18n `sections.unassigned`). The prefix is a brand literal, not
 // a translatable key — `sections` is parity-checked across every locale bundle
 // and a new key here would force all of them to translate it.
 const SUITE_PREFIX = 'Suíte · '

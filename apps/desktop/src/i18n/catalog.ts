@@ -1,4 +1,5 @@
 import { ar } from './ar'
+import { applyBotVocabulary } from './bot-vocabulary'
 import { de } from './de'
 import { en } from './en'
 import { es } from './es'
@@ -14,14 +15,14 @@ import { zhHant } from './zh-hant'
  *  `resolveTranslations()` in `./registry`, which layers them over these. */
 export const TRANSLATIONS: Record<BundledLocale, Translations> = {
   en,
-  zh,
-  'zh-hant': zhHant,
-  ja,
-  ar,
-  ru,
-  fr,
-  de,
-  es
+  zh: applyBotVocabulary('zh', zh),
+  'zh-hant': applyBotVocabulary('zh-hant', zhHant),
+  ja: applyBotVocabulary('ja', ja),
+  ar: applyBotVocabulary('ar', ar),
+  ru: applyBotVocabulary('ru', ru),
+  fr: applyBotVocabulary('fr', fr),
+  de: applyBotVocabulary('de', de),
+  es: applyBotVocabulary('es', es)
 }
 
 export const BUNDLED_LOCALES = Object.keys(TRANSLATIONS) as readonly BundledLocale[]

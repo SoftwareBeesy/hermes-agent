@@ -172,7 +172,7 @@ const en: BotsMessages = {
     rename: 'Rename…',
     moveUp: 'Move up',
     moveDown: 'Move down',
-    unassigned: 'Sem suíte',
+    unassigned: 'No suite',
     options: name => `${name} section options`,
     headingTip: 'Drop bots here · double-click to rename',
     emptyHint: 'Drag bots here',
@@ -182,7 +182,7 @@ const en: BotsMessages = {
     deleted: (name, count) =>
       count === 0
         ? `Deleted “${name}”`
-        : `Deleted “${name}” — ${count} ${count === 1 ? 'bot' : 'bots'} moved to “Sem suíte”`,
+        : `Deleted “${name}” — ${count} ${count === 1 ? 'bot' : 'bots'} moved to “No suite”`,
     undo: 'Undo'
   },
   bot: {
@@ -232,9 +232,9 @@ const en: BotsMessages = {
     openChatFailedTitle: botName => `Could not open ${botName}’s chat`,
     openChatFailedMessage: 'Try again.',
     openGateways: 'Open Gateways',
-    // v1 brand line: the empty-chat prompt ships in pt-BR regardless of UI
-    // locale (no period), the same words the pt overlay carries.
-    chatEmpty: 'Diga algo para começar',
+    // v1 brand line: the empty-chat prompt ships in English UI copy (no
+    // period); the pt-BR overlay carries the same words in Portuguese.
+    chatEmpty: 'Say something to get started',
     kickoff: 'Hey, tell me about yourself!'
   },
   avatar: {
@@ -488,7 +488,7 @@ const ja: BotsMessages = {
   editor: {
     fullConfigHint: 'すべての設定を使うには新しいゲートウェイが必要です（bee.bot 更新後に再起動してください）。',
     liveCapabilities: '機能（即時適用 — スキル、ツール、MCP）',
-    editSoul: 'SOUL.md（人格 + エージェント間メッセージプロトコル）',
+    editSoul: 'SOUL.md（人格 + ボット間メッセージプロトコル）',
     remoteCapabilitiesHint:
       'リモート機能には新しいデスクトップアプリが必要です。モデルと SOUL の変更は保存するまで適用されません。',
     skillsEnabled: (enabled, total) => `スキル（${enabled}/${total} 有効）`,
@@ -503,7 +503,7 @@ const ja: BotsMessages = {
     modelNameExample: '例：モデル名',
     modelSwitchFailed: 'モデルの切り替えに失敗しました',
     newDescription:
-      '独自のメモリ、スキル、チャットを持つ名前付きの仲間です。他のエージェントとメッセージをやり取りできます。',
+      '独自のメモリ、スキル、チャットを持つ名前付きの仲間です。他のボットとメッセージをやり取りできます。',
     name: '名前',
     title: '表示名',
     description: '説明',
@@ -548,11 +548,11 @@ const ja: BotsMessages = {
     checkingImage: '画像バックエンドを確認中…',
     chooseImage: '画像を選択…',
     editDescription: (name, profile) => `${name}（${profile}）の外観と役割。`,
-    nameTaken: name => `「${name}」というエージェントはすでに存在します。`,
-    nameTakenOn: (name, target) => `${target} には「${name}」というエージェントがすでに存在します。`,
+    nameTaken: name => `「${name}」というボットはすでに存在します。`,
+    nameTakenOn: (name, target) => `${target} には「${name}」というボットがすでに存在します。`,
     currentConnection: name => `${name}（現在）`,
     remoteHint: target =>
-      `エージェントは ${target} に作成され、接続先のボットとして一覧に表示されます。チャットはそのマシンに送られます。`,
+      `ボットは ${target} に作成され、接続先のボットとして一覧に表示されます。チャットはそのマシンに送られます。`,
     cloneFromOn: target => `複製元のプロファイル（${target} 上）`,
     catalogHint: source => `${source} のカタログです。未選択のスキルは作成後に無効になります。`,
     sectionsFailed: sections => `一部の設定に失敗しました: ${sections}`,
@@ -683,7 +683,7 @@ const ja: BotsMessages = {
     removeImage: '画像を削除してシェイプを使う',
     removeBackToShape: '削除 — シェイプアバターに戻す',
     describePlaceholder: 'アバターを説明…',
-    describeHint: '空欄のままにすると、名前・タイトル・説明と agent-messaging の名簿から自動生成します。',
+    describeHint: '空欄のままにすると、名前・タイトル・説明と bot-messaging の名簿から自動生成します。',
     matchTheName: '名前に合わせる',
     pickPet: 'このボットのプロフィール画像としてペットを選びます。',
     petLoadFailed: 'そのペットを読み込めませんでした。別のペットを試してください。',
@@ -925,7 +925,7 @@ const zh: BotsMessages = {
   editor: {
     fullConfigHint: '完整配置需要更新网关（更新 bee.bot 后请重启网关）。',
     liveCapabilities: '功能（立即生效 — 技能、工具、MCP）',
-    editSoul: 'SOUL.md（人格 + 智能体消息协议）',
+    editSoul: 'SOUL.md（人格 + 机器人消息协议）',
     remoteCapabilitiesHint: '远程功能需要更新桌面应用。模型和 SOUL 的更改会在保存后生效。',
     skillsEnabled: (enabled, total) => `技能（已启用 ${enabled}/${total}）`,
     toolsetsEnabled: (enabled, total) => `工具集（已启用 ${enabled}/${total} — 全部取消勾选可恢复默认值）`,
@@ -938,7 +938,7 @@ const zh: BotsMessages = {
     gatewayDefault: '网关默认值',
     modelNameExample: '例如：模型名称',
     modelSwitchFailed: '模型切换失败',
-    newDescription: '拥有独立记忆、技能和聊天的具名队友，可以与你的其他智能体互发消息。',
+    newDescription: '拥有独立记忆、技能和聊天的具名队友，可以与你的其他机器人互发消息。',
     name: '名称',
     title: '显示名称',
     description: '描述',
@@ -980,10 +980,10 @@ const zh: BotsMessages = {
     checkingImage: '正在检查图像后端…',
     chooseImage: '选择图像…',
     editDescription: (name, profile) => `${name}（${profile}）的外观和职责。`,
-    nameTaken: name => `名为“${name}”的智能体已存在。`,
-    nameTakenOn: (name, target) => `${target} 上已存在名为“${name}”的智能体。`,
+    nameTaken: name => `名为“${name}”的机器人已存在。`,
+    nameTakenOn: (name, target) => `${target} 上已存在名为“${name}”的机器人。`,
     currentConnection: name => `${name}（当前）`,
-    remoteHint: target => `智能体将在 ${target} 上创建，并作为连接机器人显示在名册中。聊天将路由到该机器。`,
+    remoteHint: target => `机器人将在 ${target} 上创建，并作为连接机器人显示在名册中。聊天将路由到该机器。`,
     cloneFromOn: target => `从配置档案克隆（位于 ${target}）`,
     catalogHint: source => `目录来自 ${source}，未勾选的技能将在创建后禁用。`,
     sectionsFailed: sections => `部分设置失败：${sections}`,
@@ -1110,7 +1110,7 @@ const zh: BotsMessages = {
     removeImage: '移除图片，改用形状',
     removeBackToShape: '移除 — 回到形状头像',
     describePlaceholder: '描述你的头像…',
-    describeHint: '留空则根据名称/标题/描述和 agent-messaging 名册自动生成。',
+    describeHint: '留空则根据名称/标题/描述和 bot-messaging 名册自动生成。',
     matchTheName: '匹配名称',
     pickPet: '选择一只宠物作为此机器人的头像。',
     petLoadFailed: '无法加载该宠物 — 请换一只试试。',
@@ -1345,7 +1345,7 @@ const zhHant: BotsMessages = {
   editor: {
     fullConfigHint: '完整設定需要更新閘道（更新 bee.bot 後請重新啟動閘道）。',
     liveCapabilities: '功能（立即生效 — 技能、工具、MCP）',
-    editSoul: 'SOUL.md（人格 + 智慧代理訊息協定）',
+    editSoul: 'SOUL.md（人格 + 機器人訊息協定）',
     remoteCapabilitiesHint: '遠端功能需要更新桌面應用程式。模型和 SOUL 的變更會在儲存後生效。',
     skillsEnabled: (enabled, total) => `技能（已啟用 ${enabled}/${total}）`,
     toolsetsEnabled: (enabled, total) => `工具集（已啟用 ${enabled}/${total} — 全部取消勾選可還原預設值）`,
@@ -1358,7 +1358,7 @@ const zhHant: BotsMessages = {
     gatewayDefault: '閘道預設值',
     modelNameExample: '例如：模型名稱',
     modelSwitchFailed: '模型切換失敗',
-    newDescription: '擁有獨立記憶、技能和聊天的具名隊友，可以與你的其他智慧代理互傳訊息。',
+    newDescription: '擁有獨立記憶、技能和聊天的具名隊友，可以與你的其他機器人互傳訊息。',
     name: '名稱',
     title: '顯示名稱',
     description: '描述',
@@ -1400,10 +1400,10 @@ const zhHant: BotsMessages = {
     checkingImage: '正在檢查影像後端…',
     chooseImage: '選擇影像…',
     editDescription: (name, profile) => `${name}（${profile}）的外觀和職責。`,
-    nameTaken: name => `名為「${name}」的智慧代理已存在。`,
-    nameTakenOn: (name, target) => `${target} 上已存在名為「${name}」的智慧代理。`,
+    nameTaken: name => `名為「${name}」的機器人已存在。`,
+    nameTakenOn: (name, target) => `${target} 上已存在名為「${name}」的機器人。`,
     currentConnection: name => `${name}（目前）`,
-    remoteHint: target => `智慧代理將在 ${target} 上建立，並作為連線機器人顯示在名冊中。聊天將路由到該機器。`,
+    remoteHint: target => `機器人將在 ${target} 上建立，並作為連線機器人顯示在名冊中。聊天將路由到該機器。`,
     cloneFromOn: target => `從設定檔複製（位於 ${target}）`,
     catalogHint: source => `目錄來自 ${source}，未勾選的技能將在建立後停用。`,
     sectionsFailed: sections => `部分設定失敗：${sections}`,
@@ -1530,7 +1530,7 @@ const zhHant: BotsMessages = {
     removeImage: '移除圖片，改用形狀',
     removeBackToShape: '移除 — 回到形狀頭像',
     describePlaceholder: '描述你的頭像…',
-    describeHint: '留空則依名稱／標題／描述與 agent-messaging 名冊自動產生。',
+    describeHint: '留空則依名稱／標題／描述與 bot-messaging 名冊自動產生。',
     matchTheName: '符合名稱',
     pickPet: '選擇一隻寵物作為此機器人的頭像。',
     petLoadFailed: '無法載入該寵物 — 請換一隻試試。',
