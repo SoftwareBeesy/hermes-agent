@@ -232,7 +232,9 @@ const en: BotsMessages = {
     openChatFailedTitle: botName => `Could not open ${botName}’s chat`,
     openChatFailedMessage: 'Try again.',
     openGateways: 'Open Gateways',
-    chatEmpty: 'Say something to get started.',
+    // v1 brand line: the empty-chat prompt ships in pt-BR regardless of UI
+    // locale (no period), the same words the pt overlay carries.
+    chatEmpty: 'Diga algo para começar',
     kickoff: 'Hey, tell me about yourself!'
   },
   avatar: {

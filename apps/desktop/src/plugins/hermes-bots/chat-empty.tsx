@@ -10,6 +10,7 @@
 import { host, useValue, Wordmark } from '@hermes/plugin-sdk'
 
 import beebotIcon from '../../assets/brand/beebot-icon.png'
+import { avatarColor, botAppearance, BotFace } from './avatar'
 import { $botMeta, $lastRoster } from './data'
 import { useBots } from './i18n'
 import { displayName } from './labels'
@@ -73,6 +74,9 @@ export function BotChatEmpty({ sessionId }: { sessionId: string }) {
   // source-scoped bot's avatar actually lives under.
   const meta = botRosterMeta(bot, allMeta)
   const name = displayName(bot, meta)
+  // A real photo or pet is the bot's identity here; the generic bee.bot mark
+  // is only the fallback for a bot that has no image at all.
+  const look = botAppearance(name, meta)
 
   return (
     <div
@@ -87,7 +91,17 @@ export function BotChatEmpty({ sessionId }: { sessionId: string }) {
     >
       <div className="w-full min-w-0">
         <div className="flex justify-center" style={{ marginBottom: FACE_GAP }}>
-          <img alt="" className="object-contain" height={FACE_SIZE} src={beebotIcon} width={FACE_SIZE} />
+          {look.image ? (
+            <BotFace
+              color={avatarColor(look.color, name)}
+              image={look.image}
+              name={name}
+              shape={look.shape}
+              size={FACE_SIZE}
+            />
+          ) : (
+            <img alt="" className="object-contain" height={FACE_SIZE} src={beebotIcon} width={FACE_SIZE} />
+          )}
         </div>
 
         <Wordmark className="mb-1" text={name} width="calc(80% - 1rem)" />
