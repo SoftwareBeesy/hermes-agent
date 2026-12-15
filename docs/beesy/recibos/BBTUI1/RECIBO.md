@@ -173,3 +173,10 @@ igual no antes e no depois.
 $ git diff --stat | tail -3
 645 files changed, 5108 insertions(+), 5089 deletions(-)
 ```
+
+## Correção pós-PR (BBTUI1FIX)
+
+- `src/i18n/de.ts:3379` e `src/i18n/redesign/de.ts:576`: `Remote-Hermes` → `Remote-bee.bot`, resto da frase intacto.
+- Varredura `grep -rn 'Remote-Hermes\|Hermes-' src/i18n/ | grep -v 'Hermes-[0-9]'`: 0 ocorrências; nada deixado de propósito.
+- Medição final: `apply=false arquivos_com_Hermes=398 arquivos_editados=0 trocas=0 mantidos=250`; 9 mantidos não-teste: headers `X-Hermes-Session-Token`/`X-Hermes-Gateway-Ticket` (5), `Hermes-Desktop` (2), log técnico `Hermes-owned` em `electron/main.ts:3799`, comentário em `electron/local-gateway.ts:509`.
+- Portões: i18n=0; vitest `src/i18n` 16 arquivos / 113 passed; typecheck=0; lint=0 (0 errors, 860 warnings).
