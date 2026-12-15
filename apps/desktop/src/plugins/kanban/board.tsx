@@ -67,6 +67,7 @@ import {
   $collapsedLanes,
   $introDismissed,
   $lanesByProfile,
+  $pendingOpenTask,
   boardKey,
   boardKeyPrefix,
   boardsKey,
@@ -1136,6 +1137,24 @@ export function KanbanBoardPage() {
     setAddStatus(requestedLane)
     $newTaskLane.set(null)
   }, [requestedLane])
+
+  // A row clicked in the ongoing pane can live on ANOTHER board: adopt that
+  // board first, then open the drawer. Consumed once so a remount can't reopen
+  // a card the user already closed.
+  const pendingOpenTask = useValue($pendingOpenTask)
+
+  useEffect(() => {
+    if (!pendingOpenTask) {
+      return
+    }
+
+    if (pendingOpenTask.board && pendingOpenTask.board !== slug) {
+      $boardSlug.set(pendingOpenTask.board)
+    }
+
+    setOpenId(pendingOpenTask.id)
+    $pendingOpenTask.set(null)
+  }, [pendingOpenTask, slug])
 
   const toggleSelect = (id: string) => {
     setSelected(prev => {

@@ -47,11 +47,37 @@ import type {
 type Rest = <T>(path: string, opts?: PluginRestOptions) => Promise<T>
 type Socket = (path: string, onMessage: (data: unknown) => void) => () => void
 
+/** One board a bot's ongoing readout spanned. */
+export interface OngoingBoard {
+  name: string
+  slug: string
+}
+
+/** A live task plus the board it lives on — the pane merges every board. */
+export interface OngoingRow extends KanbanTask {
+  board: string
+  board_name: string
+}
+
+/** `GET /ongoing` payload: one bot's in-flight work grouped by urgency. */
+export interface OngoingPayload {
+  assignee: string
+  boards: OngoingBoard[]
+  counts: { blocked: number; queue: number; running: number; waiting: number }
+  groups: { blocked: OngoingRow[]; queue: OngoingRow[]; running: OngoingRow[] }
+  now: number
+}
+
 let rest: null | Rest = null
 let os: null | PluginOs = null
 
 /** Selected board slug ('' = the server's current board). Persisted. */
 export const $boardSlug = atom<string>('')
+
+/** "Open this card" request raised by the ongoing pane: it can show cards from
+ *  any board, so the click carries the board slug and the board page adopts it
+ *  before opening the drawer. Cleared by the page once consumed. */
+export const $pendingOpenTask = atom<null | { board: string; id: string }>(null)
 
 /** Pinned board slugs, in tab order, for the active connection. Persisted. */
 export const $pinnedBoards = atom<string[]>([])
@@ -419,6 +445,10 @@ export const boardKey = (scope: string, slug: string, archived: boolean) =>
 export const taskKey = (scope: string, slug: string, id: string) => ['kanban', 'task', scope, slug, id] as const
 export const logKey = (scope: string, slug: string, id: string) => ['kanban', 'log', scope, slug, id] as const
 export const boardsKey = (scope: string) => ['kanban', 'boards', scope] as const
+/** One bot's ongoing readout. `board` omitted = every board (`'all'` keeps the
+ *  segment distinct so a board-filtered read can never share the all-boards cache). */
+export const ongoingKey = (scope: string, profile: string, board?: string) =>
+  ['kanban', 'ongoing', scope, profile, board ?? 'all'] as const
 export const profilesKey = (scope: string) => ['kanban', 'profiles', scope] as const
 export const projectsKey = (scope: string) => ['kanban', 'projects', scope] as const
 export const orchestrationKey = (scope: string) => ['kanban', 'orchestration', scope] as const
@@ -427,6 +457,18 @@ export const orchestrationKey = (scope: string) => ['kanban', 'orchestration', s
 
 export const fetchBoard = (archived: boolean) =>
   call<KanbanBoard>(withBoard('/board', archived ? { include_archived: 'true' } : {}))
+
+/** One bot's in-flight activities, summed over every board unless ``board`` is
+ *  given. Not routed through ``withBoard``: the pane's whole point is all boards. */
+export const fetchOngoing = (assignee: string, board?: string) => {
+  const params = new URLSearchParams({ assignee })
+
+  if (board) {
+    params.set('board', board)
+  }
+
+  return call<OngoingPayload>(`/ongoing?${params.toString()}`)
+}
 
 export const fetchTask = async (id: string) => {
   const downloadAttachment = captureGatewayFileDownload()

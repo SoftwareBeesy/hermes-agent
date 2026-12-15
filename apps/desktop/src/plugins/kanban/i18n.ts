@@ -230,17 +230,17 @@ type KanbanMessages = {
   // "Em andamento" pane — one ongoing-work view over the board's fronts.
   ongoing: {
     title: string
-    measured: (board: string, time: string) => string
-    waiting: (n: number) => string
+    subtitle: (profile: string, time: string) => string
+    pickBot: string
     empty: string
-    loose: string
-    done: string
+    groupRunning: string
+    groupBlocked: string
+    groupQueue: string
+    waiting: (n: number) => string
     needs: string
     stuck: string
     dependency: string
-    withYou: string
     age: (age: string) => string
-    currentBoard: string
   }
 }
 
@@ -476,17 +476,17 @@ export const en: KanbanMessages = {
   },
   ongoing: {
     title: 'In progress',
-    measured: (board, time) => `board ${board} · live kanban data, measured at ${time}`,
-    waiting: n => `${n} ${n === 1 ? 'front waiting on you' : 'fronts waiting on you'}`,
-    empty: 'No front in progress on this board.',
-    loose: 'Loose cards',
-    done: 'Completed',
+    subtitle: (profile, time) => `bot ${profile} · live kanban data, measured at ${time}`,
+    pickBot: 'Focus a bot chat to see what it is working on.',
+    empty: 'This bot has nothing in progress.',
+    groupRunning: 'Running',
+    groupBlocked: 'Blocked',
+    groupQueue: 'Queued',
+    waiting: n => `${n} ${n === 1 ? 'activity waiting on you' : 'activities waiting on you'}`,
     needs: 'waiting on you',
     stuck: 'stuck',
     dependency: 'dependency',
-    withYou: 'with you',
-    age: age => `for ${age}`,
-    currentBoard: 'current'
+    age: age => `for ${age}`
   }
 }
 
@@ -721,17 +721,17 @@ const ja: KanbanMessages = {
   },
   ongoing: {
     title: '進行中',
-    measured: (board, time) => `ボード ${board} · かんばんの実データ、${time} 時点`,
+    subtitle: (profile, time) => `ボット ${profile} · かんばんの実データ、${time} 時点`,
+    pickBot: 'ボットのチャットを開くと、その作業が表示されます。',
+    empty: 'このボットに進行中の作業はありません。',
+    groupRunning: '実行中',
+    groupBlocked: 'ブロック中',
+    groupQueue: '待機中',
     waiting: n => `${n} 件の作業があなたを待っています`,
-    empty: 'このボードに進行中の作業はありません。',
-    loose: '単独カード',
-    done: '完了',
     needs: 'あなた待ち',
     stuck: '停滞',
     dependency: '依存待ち',
-    withYou: 'あなた担当',
-    age: age => `${age} 前`,
-    currentBoard: '現在'
+    age: age => `${age} 前`
   }
 }
 
@@ -963,17 +963,17 @@ const zh: KanbanMessages = {
   },
   ongoing: {
     title: '进行中',
-    measured: (board, time) => `面板 ${board} · 看板真实数据，测量于 ${time}`,
-    waiting: n => `${n} 项工作面正在等待你`,
-    empty: '此面板没有进行中的工作面。',
-    loose: '零散卡片',
-    done: '已完成',
+    subtitle: (profile, time) => `机器人 ${profile} · 看板真实数据，测量于 ${time}`,
+    pickBot: '聚焦一个机器人聊天以查看它在做什么。',
+    empty: '此机器人没有进行中的作业。',
+    groupRunning: '运行中',
+    groupBlocked: '受阻',
+    groupQueue: '排队中',
+    waiting: n => `${n} 项作业正在等待你`,
     needs: '等待你',
     stuck: '受阻',
     dependency: '依赖等待',
-    withYou: '由你负责',
-    age: age => `${age} 前`,
-    currentBoard: '当前'
+    age: age => `${age} 前`
   }
 }
 
@@ -1205,17 +1205,17 @@ const zhHant: KanbanMessages = {
   },
   ongoing: {
     title: '進行中',
-    measured: (board, time) => `面板 ${board} · 看板真實資料，測量於 ${time}`,
-    waiting: n => `${n} 項工作面正在等待你`,
-    empty: '此面板沒有進行中的工作面。',
-    loose: '零散卡片',
-    done: '已完成',
+    subtitle: (profile, time) => `機器人 ${profile} · 看板真實資料，測量於 ${time}`,
+    pickBot: '聚焦一個機器人聊天以查看它在做什麼。',
+    empty: '此機器人沒有進行中的作業。',
+    groupRunning: '執行中',
+    groupBlocked: '受阻',
+    groupQueue: '排隊中',
+    waiting: n => `${n} 項作業正在等待你`,
     needs: '等待你',
     stuck: '受阻',
     dependency: '依賴等待',
-    withYou: '由你負責',
-    age: age => `${age} 前`,
-    currentBoard: '目前'
+    age: age => `${age} 前`
   }
 }
 
