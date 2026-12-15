@@ -352,6 +352,33 @@ describe('the Em andamento pane data', () => {
     expect(await screen.findByText(en.ongoing.empty)).toBeTruthy()
   })
 
+  it('never reports "nothing in progress" when the backend lacks /ongoing', async () => {
+    // Old bee.bot backend: the route predates `GET /ongoing`.
+    mocks.fetchOngoing.mockRejectedValue(Object.assign(new Error('method not found'), { code: -32601 }))
+    mocks.focusedProfile!.set('bee-dev')
+    renderPane()
+
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByText(en.ongoing.unavailable!)).toBeTruthy()
+    expect(screen.queryByText(en.ongoing.empty)).toBeNull()
+  })
+
+  it('retries the readout from the error state', async () => {
+    mocks.fetchOngoing.mockRejectedValue({ code: -32601 })
+    mocks.focusedProfile!.set('bee-dev')
+    renderPane()
+
+    await screen.findByRole('alert')
+    mocks.fetchOngoing.mockResolvedValue(
+      payload('bee-dev', {
+        running: [row({ id: 'r1', title: 'Back online' })]
+      })
+    )
+    fireEvent.click(screen.getByRole('button', { name: en.ongoing.retry! }))
+
+    expect(await screen.findByText('Back online')).toBeTruthy()
+  })
+
   it('parks the row’s board+id and navigates when a card is clicked', async () => {
     mocks.fetchOngoing.mockResolvedValue(
       payload('bee-dev', {
