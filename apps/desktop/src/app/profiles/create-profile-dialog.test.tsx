@@ -172,3 +172,26 @@ it('closes itself shortly after a create, but never calls back once it has unmou
 
   expect(gone).not.toHaveBeenCalled()
 })
+
+it('does not close into a dead window when the close timer outlives jsdom', async () => {
+  vi.useFakeTimers()
+  const onClose = vi.fn()
+  const created = vi.fn()
+
+  render(<CreateProfileDialog onClose={onClose} onCreated={created} open />)
+  fireEvent.change(screen.getByRole('textbox', { name: en.profiles.nameLabel }), { target: { value: 'dead-window' } })
+  fireEvent.click(screen.getByRole('button', { name: en.profiles.createAction }))
+  await act(async () => {})
+
+  expect(created).toHaveBeenCalledWith('dead-window')
+  vi.advanceTimersByTime(0)
+  vi.stubGlobal('window', undefined)
+
+  try {
+    vi.advanceTimersByTime(1000)
+    expect(onClose).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})

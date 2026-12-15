@@ -15,6 +15,7 @@ import { Field, FieldHint } from '@/components/ui/field'
 import { SanitizedInput } from '@/components/ui/sanitized-input'
 import { renameProfile } from '@/hermes'
 import { useI18n } from '@/i18n'
+import { closeAfter } from '@/lib/close-after'
 import { AlertTriangle } from '@/lib/icons'
 import { slug } from '@/lib/sanitize'
 import { migrateAgentSidebarPreferences } from '@/store/agent-sidebar-preferences'
@@ -136,7 +137,7 @@ export function RenameProfileDialog({
 
       await onRenamed?.(trimmed)
       setStatus('done')
-      closing.current = window.setTimeout(onClose, 800)
+      closing.current = closeAfter(onClose, 800)
     } catch (err) {
       setStatus('idle')
       setError(err instanceof Error ? err.message : p.failedRename)
