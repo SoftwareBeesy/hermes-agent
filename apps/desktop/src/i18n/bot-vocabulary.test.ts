@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 
-import { BOTS_LOCALES } from '@/plugins/hermes-bots/i18n'
+import { BOTS_LOCALES, BOTS_PT_OVERLAY } from '@/plugins/hermes-bots/i18n'
 import { KANBAN_LOCALES } from '@/plugins/kanban/i18n'
 
 import { ar, arOverrides } from './ar'
@@ -32,6 +32,15 @@ function strings(value: unknown, args: unknown[] = ['X', 'Y']): string[] {
   }
 
   return []
+}
+
+/** Every leaf key path of a nested translation object (`a.b.c`). */
+function leafPaths(value: unknown, prefix = ''): string[] {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return Object.entries(value).flatMap(([key, child]) => leafPaths(child, prefix ? `${prefix}.${key}` : key))
+  }
+
+  return prefix ? [prefix] : []
 }
 
 /** `a.b.c` reader for the nested translation shapes the guard walks. */
@@ -220,9 +229,22 @@ describe('hermes-bots EN bundle', () => {
 
     for (const value of strings(enBots)) {
       expect(value).not.toMatch(/suíte/i)
+      expect(value).not.toMatch(/[ãõçáéíóúâêô]/i)
     }
 
     expect(read(enBots, 'sections.unassigned')).toBe('No suite')
+    expect(read(enBots, 'bot.chatEmpty')).toBe('Say something to get started')
+  })
+
+  it('has a pt-BR overlay that translates every leaf instead of copying EN', () => {
+    const enBots = (BOTS_LOCALES as Record<string, unknown>).en
+    const ptOverlay = (BOTS_PT_OVERLAY as Record<string, unknown>).pt
+
+    expect(leafPaths(ptOverlay)).not.toHaveLength(0)
+
+    for (const path of leafPaths(ptOverlay)) {
+      expect(read(ptOverlay, path), `pt overlay ${path} must translate, not copy EN`).not.toBe(read(enBots, path))
+    }
   })
 })
 
