@@ -160,3 +160,50 @@ def test_a_managed_null_override_does_not_block_a_later_pause(tmp_path, monkeypa
     _write(cfg_path, "kanban:\n  max_in_progress: 3\n  max_spawn: 0\n")
     dispatcher.refresh_caps(load_config)
     assert settings.max_spawn == 0
+
+
+def test_min_free_mib_is_a_live_cap_with_the_same_untrusted_read_rules(tmp_path, monkeypatch):
+    """O piso de admissão (RAMADMIT) segue o contrato dos outros caps: edit aplica no
+    próximo tick sem restart, leitura não confiável mantém o atual, chave removida
+    volta ao boot, ``null`` explícito zera o piso configurado."""
+    cfg_path = _home(tmp_path, monkeypatch, "kanban:\n  min_free_mib: 8192\n")
+    settings = kwd._resolve_dispatcher_settings(load_config().get("kanban", {}), kb)
+    assert settings.min_free_mib == 8192
+    dispatcher = kwd._KanbanDispatcher(MagicMock(), settings)
+
+    _write(cfg_path, "kanban:\n  min_free_mib: 2048\n")
+    dispatcher.refresh_caps(load_config)
+    assert settings.min_free_mib == 2048
+
+    # Um piso inválido é uma leitura não confiável: mantém o cap atual.
+    _write(cfg_path, "kanban:\n  min_free_mib: muito\n")
+    dispatcher.refresh_caps(load_config)
+    assert settings.min_free_mib == 2048
+
+    # Chave removida: o loader devolve o default mesclado (4096), não um valor antigo.
+    _write(cfg_path, "kanban:\n  max_spawn: 1\n")
+    dispatcher.refresh_caps(load_config)
+    assert settings.min_free_mib == 4096 and settings.max_spawn == 1
+
+    # ``null`` explícito no arquivo substitui o default escalar: None == usa o
+    # piso embutido no gate sem fixar o valor na settings.
+    _write(cfg_path, "kanban:\n  min_free_mib: null\n  max_spawn: 1\n")
+    dispatcher.refresh_caps(load_config)
+    assert settings.min_free_mib is None
+
+
+def test_min_free_mib_flows_to_dispatch_once_per_board(tmp_path, monkeypatch):
+    """tick_once_for_board monta os kwargs via asdict(settings): o piso chega ao dispatch_once."""
+    _home(tmp_path, monkeypatch, "kanban:\n  min_free_mib: 2048\n")
+    settings = kwd._resolve_dispatcher_settings(load_config().get("kanban", {}), kb)
+    dispatcher = kwd._KanbanDispatcher(MagicMock(), settings)
+    seen: dict = {}
+
+    def _fake_dispatch(conn, board=None, **kwargs):
+        seen["min_free_mib"] = kwargs.get("min_free_mib")
+
+    monkeypatch.setattr(kwd, "_kbd", lambda: MagicMock(dispatch_once=_fake_dispatch))
+    monkeypatch.setattr(kwd, "_kbc", lambda: MagicMock(connect=lambda board=None: MagicMock()))
+    dispatcher.tick_once_for_board("main")
+
+    assert seen["min_free_mib"] == 2048
