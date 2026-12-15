@@ -4,7 +4,7 @@
 
 ```
 base_sha: e7b4e0db2b356e7958823cdc854ef5ffe3e9f36b
-head: <preenchido no commit seguinte>
+head: 7d6ebd591214fc43bbff8a453046456bc85b449e
 item 1 (lista): AgentOrb removido de simplified-bot-chat-row.tsx; BotFace removido de bot-row.tsx:250;
   ponto = PortalRowMark slot="session-status"; slot 32px (2rem) -> 12px (0.75rem);
   nome inteiro em 100% da largura liberada (sem max-width fixo); print 01/02;
