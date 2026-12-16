@@ -75,6 +75,13 @@ Idempotência: tema com o mesmo sha e plugin com a mesma assinatura de diretóri
 rodar de novo é seguro. O smoke embutido confirma tema ativo, endpoint de plugins, e que o
 `index.html` servido bate byte a byte (após normalizar CRLF) com o local, incluindo o asset.
 
+Decisões de contrato: o `--resume` foi **removido** porque o runbook é atômico e idempotente —
+retomada não existe; quem reaplicar roda o runbook de novo (e `--resume` agora é argumento
+desconhecido, exit 2). No `manifest.json` do plugin, `entry` ausente ou vazio cai em
+`dist/index.js`, o default do loader. O diretório do plugin e o `dashboard/` dele têm de
+resolver dentro do kit; symlink para fora aborta com `plugin fora do kit` ou
+`dashboard fora do plugin` (exit 2).
+
 ```
 /bin/bash ops/runbooks/painel-deploy.sh --dry-run --expect-head <40-hex> --sem-plugins
 /bin/bash ops/runbooks/painel-deploy.sh --apply --expect-head <40-hex>

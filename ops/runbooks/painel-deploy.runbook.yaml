@@ -1,6 +1,6 @@
 name: painel-deploy
 description: Publica o painel do dashboard (web_dist + temas + plugins) com backup verificado.
-sha256: "16febcc3ad6705b74fd6c6aeb7fc5b3f026c1196d4461e97cf322d3d082861bc"
+sha256: "7d1c672181020baf8f9f94993b026a0ec0ffc7bdeabd4e2e2b5db24f7c5540ea"
 timeout_s: 1800
 args:
   alvo: {flag: --alvo, kind: value, default: prod, pattern: '^(prod|lab)$'}
@@ -16,7 +16,6 @@ args:
   sem_plugins: {flag: --sem-plugins, kind: switch}
   dry_run: {flag: --dry-run, kind: switch}
   smoke: {flag: --smoke, kind: switch}
-  resume: {flag: --resume, kind: switch}
 exit_codes:
   '0': ok
   '2': aborted
