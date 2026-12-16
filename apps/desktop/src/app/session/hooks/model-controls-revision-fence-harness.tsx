@@ -11,6 +11,7 @@ import { useModelMenuController } from '@/app/shell/use-model-menu-controller'
 import { modelOptionsQueryKey } from '@/lib/model-options'
 import { confirm } from '@/store/confirm'
 import { $modelPresets } from '@/store/model-presets'
+import { resetModelSwitchQueue } from '@/store/model-switch-queue'
 import { notifyError } from '@/store/notifications'
 import { $activeGatewayProfile } from '@/store/profile'
 import {
@@ -75,6 +76,7 @@ export function mountLiveEnvironment(initialRevision = 5) {
   }> = []
 
   const pendingModelReplies: PendingMutation[] = []
+  const interrupts: Array<Record<string, unknown>> = []
 
   const seedSession = (sessionId: string, row: typeof A, rev = initialRevision, wire = 'ultra') => {
     protocol.result(
@@ -98,6 +100,12 @@ export function mountLiveEnvironment(initialRevision = 5) {
   const requestGateway = async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
     if (method === 'model.options') {
       return catalogFor({ model: owner.model, provider: owner.provider }) as T
+    }
+
+    if (method === 'session.interrupt') {
+      interrupts.push(params ?? {})
+
+      return {} as T
     }
 
     const prepared = protocol.prepare(method, params ?? {}) as Record<string, unknown>
@@ -218,6 +226,7 @@ export function mountLiveEnvironment(initialRevision = 5) {
   return {
     ...hook,
     emitEvent,
+    interrupts,
     mutations,
     otherSid,
     owner,
@@ -232,6 +241,7 @@ export function mountLiveEnvironment(initialRevision = 5) {
 }
 
 export function resetRevisionFenceState(): void {
+  resetModelSwitchQueue()
   window.localStorage.clear()
   setConnection({ baseUrl: '', mode: 'local' } as never)
   $activeGatewayProfile.set('default')
@@ -252,6 +262,7 @@ export function resetRevisionFenceState(): void {
 
 export function cleanupRevisionFenceState(): void {
   cleanup()
+  resetModelSwitchQueue()
   setSessionTileDelegate(null as unknown as SessionTileDelegate)
   clearComposerSelectionOwner()
   $activeSessionId.set(null)

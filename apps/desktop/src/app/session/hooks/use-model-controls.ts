@@ -1,4 +1,5 @@
 import type { ModelOptionsResult } from '@hermes/shared'
+import { useStore } from '@nanostores/react'
 import { type QueryClient } from '@tanstack/react-query'
 import { useCallback, useRef } from 'react'
 
@@ -15,6 +16,13 @@ import {
 } from '@/lib/model-options'
 import { isTimeoutError } from '@/lib/with-timeout'
 import { noteQueuedLaunchPick } from '@/store/composer-queued-pick'
+import {
+  $modelSwitchQueue,
+  clearModelSwitchQueued,
+  markModelSwitchApplying,
+  markModelSwitchQueued,
+  readModelSwitchQueued
+} from '@/store/model-switch-queue'
 import { notify, notifyError } from '@/store/notifications'
 import { $activeGatewayProfile } from '@/store/profile'
 import {
@@ -61,6 +69,8 @@ interface ModelControlsOptions {
   cacheProfile?: string
   queryClient: QueryClient
   requestGateway: <T = unknown>(method: string, params?: Record<string, unknown>) => Promise<T>
+  /** Surface the queued switch belongs to; defaults to the active session. */
+  sessionId?: null | string
 }
 
 interface ModelSwitchResponse {
@@ -213,11 +223,21 @@ export function useModelControls({
   cacheOwnerConnectionId,
   cacheProfile,
   queryClient,
-  requestGateway
+  requestGateway,
+  sessionId
 }: ModelControlsOptions) {
   const { t } = useI18n()
   const copy = t.desktop
   const profileRefreshEpochRef = useRef(0)
+  const activeSessionId = useStore($activeSessionId)
+  const queuedSwitches = useStore($modelSwitchQueue)
+  const controlsSessionId = sessionId ?? activeSessionId
+
+  const queuedKey = controlsSessionId
+    ? modelPickKey(controlsSessionId, cacheOwnerConnectionId, cacheProfile || $activeGatewayProfile.get())
+    : null
+
+  const queued = queuedKey ? queuedSwitches[queuedKey] : undefined
 
   // All callbacks here read reactive session state from the store (.get())
   // rather than capturing it as a prop. The actions bag in wiring.tsx mutates
@@ -418,7 +438,7 @@ export function useModelControls({
   // switch must not touch the primary globals — and must not be blocked by a
   // busy primary turn.
   const selectModel = useCallback(
-    async (selection: ModelSelection): Promise<boolean> => {
+    async (selection: ModelSelection, internal: { preserveQueued?: boolean } = {}): Promise<boolean> => {
       const primaryRuntimeId = $activeSessionId.get()
       const liveSessionId = 'sessionId' in selection ? (selection.sessionId ?? null) : primaryRuntimeId
       const touchesPrimary = !liveSessionId || liveSessionId === primaryRuntimeId
@@ -513,6 +533,13 @@ export function useModelControls({
 
       // Per owner: another owner can hold a session with the same id (imports).
       const pickKey = modelPickKey(liveSessionId, cacheOwnerConnectionId, liveGatewayProfile)
+
+      // A newer pick supersedes the queued one. Stop-and-switch re-sends the same
+      // pick after interrupting, so it must keep the row it is applying.
+      if (!internal.preserveQueued) {
+        clearModelSwitchQueued(pickKey)
+      }
+
       const pickToken = beginModelPick(pickKey, before, readSnapshot(), baseRevision)
 
       const handleApplied = (token: number, result?: ModelSwitchResponse) => {
@@ -648,6 +675,12 @@ export function useModelControls({
       const finishSwitch = (result: ModelSwitchResponse | undefined, token: number) => {
         noteQueuedLaunchPick(liveSessionId, touchesPrimary && result?.deferred ? selection : null, composerScope, token)
 
+        if (result?.deferred) {
+          markModelSwitchQueued(pickKey, selection.model, selection.provider)
+        } else {
+          clearModelSwitchQueued(pickKey, selection.model)
+        }
+
         // A pick made DURING a turn is queued by the gateway and applied at the
         // next turn start (`deferred`). Re-fetching now would answer with the
         // model still running and repaint the old name over the user's choice —
@@ -672,6 +705,9 @@ export function useModelControls({
         const result = await requestSwitch()
 
         if (result?.confirm_required) {
+          // The boundary did not apply the queued pick: the dialog owns it now.
+          clearModelSwitchQueued(pickKey, selection.model)
+
           // A newer pick already owns the pill; asking to confirm this one
           // would only offer to undo it.
           const { restored } = handleUnapplied(pickToken)
@@ -802,5 +838,64 @@ export function useModelControls({
     [cacheOwnerConnectionId, cacheProfile, copy, queryClient, requestGateway, t, updateModelOptionsCache]
   )
 
-  return { applySavedMainModel, followDefaultModel, refreshCurrentModel, selectModel }
+  const stopAndSwitch = useCallback(async (): Promise<void> => {
+    const targetSessionId = sessionId ?? $activeSessionId.get()
+
+    if (!targetSessionId) {
+      return
+    }
+
+    const key = modelPickKey(targetSessionId, cacheOwnerConnectionId, cacheProfile || $activeGatewayProfile.get())
+    const queuedSwitch = readModelSwitchQueued(key)
+
+    if (!queuedSwitch || queuedSwitch.applying) {
+      return
+    }
+
+    markModelSwitchApplying(key, queuedSwitch.model)
+
+    try {
+      await requestGateway('session.interrupt', { session_id: targetSessionId })
+    } catch (err) {
+      const pending = readModelSwitchQueued(key)
+
+      if (pending?.applying) {
+        markModelSwitchQueued(key, pending.model, pending.provider)
+      }
+
+      notifyError(err, copy.modelSwitchFailed)
+
+      return
+    }
+
+    // A newer pick replaced this one while the interrupt was in flight.
+    const current = readModelSwitchQueued(key)
+
+    if (!current || current.model !== queuedSwitch.model || current.provider !== queuedSwitch.provider) {
+      return
+    }
+
+    const applied = await selectModel(
+      { model: queuedSwitch.model, provider: queuedSwitch.provider, sessionId: targetSessionId },
+      { preserveQueued: true }
+    )
+
+    if (!applied) {
+      const pending = readModelSwitchQueued(key)
+
+      if (pending?.applying) {
+        markModelSwitchQueued(key, pending.model, pending.provider)
+      }
+    }
+  }, [cacheOwnerConnectionId, cacheProfile, copy.modelSwitchFailed, requestGateway, selectModel, sessionId])
+
+  return {
+    applySavedMainModel,
+    followDefaultModel,
+    queuedModel: queued?.model ?? null,
+    queuedModelApplying: queued?.applying ?? false,
+    refreshCurrentModel,
+    selectModel,
+    stopAndSwitch
+  }
 }

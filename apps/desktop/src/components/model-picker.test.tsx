@@ -579,4 +579,20 @@ describe('ModelPickerDialog search ranking', () => {
       expect(rows).toContain(expected)
     })
   })
+  it('shows the queued switch banner and stops the running reply on demand', async () => {
+    const onStopAndSwitch = vi.fn()
+
+    renderPicker({ onStopAndSwitch, queuedModel: 'Hermes-4.5' })
+
+    expect(await screen.findByText('Switching to Hermes-4.5 at the end of this reply')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(onStopAndSwitch).toHaveBeenCalledTimes(1)
+  })
+
+  it('turns the queued banner into an applying notice', async () => {
+    renderPicker({ queuedModel: 'Hermes-4.5', queuedModelApplying: true })
+
+    expect(await screen.findByText('Stopping this reply to switch to Hermes-4.5…')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  })
 })

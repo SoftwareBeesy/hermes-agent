@@ -62,6 +62,10 @@ interface ModelPickerDialogProps {
   /** Desktop route profile for provider setup; `profile` may be the backend-side target. */
   setupProfile?: string
   request?: <T>(method: string, params?: Record<string, unknown>) => Promise<T>
+  /** The session's pick waiting for the next turn boundary, if any. */
+  queuedModel?: null | string
+  queuedModelApplying?: boolean
+  onStopAndSwitch?: () => void
   /**
    * Optional class for DialogContent. Use it to lift the picker onto a higher
    * rung of the overlay ladder when it opens over another fixed overlay (the
@@ -84,7 +88,10 @@ export function ModelPickerDialog({
   profile = 'default',
   request,
   setupProfile,
-  contentClassName
+  contentClassName,
+  queuedModel,
+  queuedModelApplying = false,
+  onStopAndSwitch
 }: ModelPickerDialogProps): ReactElement {
   const { t } = useI18n()
   const copy = t.modelPicker
@@ -207,6 +214,21 @@ export function ModelPickerDialog({
             {optionsProvider || currentProvider ? ` · ${optionsProvider || currentProvider}` : ''}
           </DialogDescription>
         </DialogHeader>
+
+        {queuedModel ? (
+          <div className="flex shrink-0 items-center gap-3 border-b border-border bg-muted/40 px-4 py-2">
+            <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+              {queuedModelApplying
+                ? t.desktop.modelSwitchApplying(queuedModel)
+                : t.desktop.modelSwitchQueued(queuedModel)}
+            </span>
+            {queuedModelApplying ? null : (
+              <Button onClick={onStopAndSwitch} size="sm" variant="secondary">
+                {t.composer.stop}
+              </Button>
+            )}
+          </div>
+        ) : null}
 
         <Command className="rounded-none bg-card" shouldFilter={false}>
           <CommandInput

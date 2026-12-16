@@ -7,6 +7,7 @@ import { reconcileApprovalModeForProfile } from '@/store/approval-mode'
 import { clearSettledClarifyRequest } from '@/store/clarify'
 import { reconcileSessionCompacting } from '@/store/compaction'
 import { refreshBackgroundProcesses } from '@/store/composer-status'
+import { clearModelSwitchQueued } from '@/store/model-switch-queue'
 import { requestDesktopOnboardingForCredentialWarning } from '@/store/onboarding'
 import { pendingSnapshotFence, reconcilePendingSubmissions } from '@/store/pending-submissions'
 import { followActiveSessionCwd } from '@/store/projects'
@@ -254,6 +255,10 @@ function resolveSessionInfoModelPatch(
   const incomingProvider = typeof payload?.provider === 'string' ? payload.provider : undefined
   const pickKey = sessionId ? modelPickKey(sessionId, event.connectionId, event.profile, fromActiveSource()) : ''
 
+  if (pickKey && incomingModel) {
+    clearModelSwitchQueued(pickKey, incomingModel)
+  }
+
   const holdModel =
     Boolean(sessionId) &&
     (staleRevision ||
@@ -351,6 +356,7 @@ function applyCommittedModelUpdate(
     provider: nextProvider ?? knownState?.provider ?? '',
     revision
   })
+  clearModelSwitchQueued(pickKey, nextModel)
 
   const routeChanged = sessionInfoRouteChanged(nextModel, nextProvider, knownState)
 
@@ -399,6 +405,7 @@ function recordRedundantModelCommit(
     provider: typeof record.provider === 'string' ? record.provider : (knownState?.provider ?? ''),
     revision
   })
+  clearModelSwitchQueued(pickKey, record.model as string)
 }
 
 /** Committed canonical `session.updated` frames (refused/confirm stay in deferred-pick). */
