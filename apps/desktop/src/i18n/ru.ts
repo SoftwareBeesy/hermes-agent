@@ -3951,6 +3951,7 @@ export const ruOverrides = {
     modelSwitchConfirmTitle: (model: string) => `Переключиться на ${model}?`,
     modelSwitchConfirmTitleFallback: 'Сменить модель?',
     modelSwitchFailed: 'Смена модели не удалась',
+    modelSwitchPending: (model: string) => `Переключение на ${model}\u2026`,
     modelSwitchKeepLabel: 'Оставить текущую модель',
     modelSwitchStaleNotice: 'Выбор изменился — смена модели не применена.',
     sessionExported: 'Сеанс экспортирован',

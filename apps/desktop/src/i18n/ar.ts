@@ -149,7 +149,10 @@ export const arOverrides = {
   contextMenu: arChrome.contextMenu,
   assistant: arAssistant.assistant,
   prompts: arChat.prompts,
-  desktop: arChat.desktop,
+  desktop: {
+    ...arChat.desktop,
+    modelSwitchPending: (model: string) => `جارٍ التبديل إلى ${model}\u2026`
+  },
   errors: arDiagnostics.errors,
   tips: arChat.tips,
   ui: arCommon.ui,

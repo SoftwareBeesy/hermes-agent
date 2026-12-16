@@ -1591,6 +1591,7 @@
     "desktop.modelSwitchConfirmTitleFallback",
     "desktop.modelSwitchFailed",
     "desktop.modelSwitchKeepLabel",
+    "desktop.modelSwitchPending",
     "desktop.modelSwitchStaleNotice",
     "desktop.newChatsProfile",
     "desktop.noClipboardImage",

@@ -5593,6 +5593,7 @@ export const frOverrides = {
     modelSwitchConfirmTitle: model => `Passer à ${model} ?`,
     modelSwitchConfirmTitleFallback: 'Changer de modèle ?',
     modelSwitchFailed: 'Échec du changement de modèle',
+    modelSwitchPending: (model: string) => `Passage à ${model}\u2026`,
     modelSwitchKeepLabel: 'Conserver le modèle actuel',
     modelSwitchStaleNotice: "La sélection a changé — le changement de modèle n'a pas été appliqué.",
     hydrationSyncing: (profile: string) => `Synchronisation de ${profile}…`,

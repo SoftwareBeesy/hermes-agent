@@ -53,6 +53,7 @@ import {
   retireModelPickEpoch,
   settleModelPick
 } from './model-pick-ledger'
+import { beginModelSwitchPending } from './model-switch-pending'
 import { monotonicRevision } from './use-message-stream/utils'
 
 interface ModelControlsOptions {
@@ -665,6 +666,8 @@ export function useModelControls({
         }
       }
 
+      const endPending = beginModelSwitchPending(liveSessionId, copy.modelSwitchPending(selection.model))
+
       try {
         const result = await requestSwitch()
 
@@ -719,7 +722,15 @@ export function useModelControls({
               cacheSelection(selection.provider, selection.model)
               retryToken = beginModelPick(pickKey, retryBefore, readSnapshot(), retryBaseRevision)
             },
-            requestConfirmed: () => requestSwitch(true),
+            requestConfirmed: async () => {
+              const endConfirmedPending = beginModelSwitchPending(liveSessionId, copy.modelSwitchPending(selection.model))
+
+              try {
+                return await requestSwitch(true)
+              } finally {
+                endConfirmedPending()
+              }
+            },
             finish: confirmedResult => {
               if (retryToken !== null) {
                 handleApplied(retryToken, confirmedResult)
@@ -784,6 +795,8 @@ export function useModelControls({
         }
 
         return false
+      } finally {
+        endPending()
       }
     },
     [cacheOwnerConnectionId, cacheProfile, copy, queryClient, requestGateway, t, updateModelOptionsCache]

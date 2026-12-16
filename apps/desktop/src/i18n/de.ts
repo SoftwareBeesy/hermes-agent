@@ -5585,6 +5585,7 @@ export const deOverrides = {
     modelSwitchConfirmTitle: (model: string) => `Zu ${model} wechseln?`,
     modelSwitchConfirmTitleFallback: 'Modell wechseln?',
     modelSwitchFailed: 'Modellwechsel fehlgeschlagen',
+    modelSwitchPending: (model: string) => `Wechsle zu ${model}\u2026`,
     modelSwitchKeepLabel: 'Aktuelles Modell behalten',
     modelSwitchStaleNotice: 'Auswahl geändert – der Modellwechsel wurde nicht angewendet.',
     hydrationSyncing: (profile: string) => `Synchronisiert ${profile}…`,

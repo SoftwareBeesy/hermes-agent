@@ -82,6 +82,38 @@ test('an older pick refused after a newer pick committed is not retried and neve
   expect(calls[2].params).toMatchObject({ expected_revision: 7 })
 })
 
+async function pickRetriedAfterRevisionAdvance(reason: 'revision_conflict' | 'stale_generation') {
+  let refuseFirst: (error: unknown) => void = () => {}
+
+  const { calls, client } = await attached(() => {
+    if (calls.length === 1) {
+      return new Promise((_resolve, reject) => { refuseFirst = reject })
+    }
+
+    return { session_id: 's', operation: 'model', model: 'picked', revision: 7, execution_generation: 4 }
+  })
+
+  const pending = client.request('config.set', pick)
+  await vi.waitFor(() => expect(calls).toHaveLength(1))
+
+  const protocol = (client as unknown as { protocol: { event: (event: Record<string, unknown>) => void } }).protocol
+  protocol.event({ type: 'session.updated', session_id: 's', payload: { session_id: 's', revision: 6 } })
+  refuseFirst(new JsonRpcGatewayError(reason, { code: 4001, data: { reason, revision: 6, execution_generation: 3 } }))
+
+  await expect(pending).resolves.toMatchObject({ model: 'picked' })
+  expect(calls).toHaveLength(2)
+  expect(calls[1].params).toMatchObject({ expected_revision: 6, expected_generation: 3 })
+  expect(calls[1].params.request_id).not.toBe(calls[0].params.request_id)
+}
+
+test('a revision_conflict whose mutation was retired by a session.updated is retried once at the fresh fences', async () => {
+  await pickRetriedAfterRevisionAdvance('revision_conflict')
+})
+
+test('a stale_generation whose mutation was retired by a session.updated is retried once at the fresh fences', async () => {
+  await pickRetriedAfterRevisionAdvance('stale_generation')
+})
+
 test("a guarded next-turn pick's confirmed resend carries the owner's token from its session.updated ask", async () => {
   const { calls, client } = await attached(params => ({ session_id: 's', operation: 'model', model: (params.payload as { model: string }).model, revision: 5 }))
   const protocol = (client as unknown as { protocol: { event: (event: Record<string, unknown>) => void } }).protocol

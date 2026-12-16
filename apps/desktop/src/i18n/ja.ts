@@ -3799,6 +3799,7 @@ export const jaOverrides = {
     modelSwitchConfirmTitle: (model: string) => `${model} に切り替えますか？`,
     modelSwitchConfirmTitleFallback: 'モデルを切り替えますか？',
     modelSwitchFailed: 'モデルの切り替えに失敗しました',
+    modelSwitchPending: (model: string) => `${model} に切り替え中\u2026`,
     modelSwitchKeepLabel: '現在のモデルを維持',
     modelSwitchStaleNotice: '選択が変更されたため、モデルの切り替えは適用されませんでした。',
     hydrationSyncing: (profile: string) => `${profile} を同期中\u2026`,
