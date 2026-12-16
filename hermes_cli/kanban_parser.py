@@ -216,7 +216,12 @@ _SPECS = [
         _arg("--initial-status", choices=sorted(kb.VALID_INITIAL_STATUSES), default="running",
              help="Initial card status. Use 'blocked' for cards "
                   "that require immediate human ops (R3 gate) "
-                  "to skip the brief running-to-blocked transition."),
+                  "to skip the brief running-to-blocked transition; "
+                  "it requires --block-kind and --block-reason."),
+        _arg("--block-kind", choices=sorted(kb.VALID_BLOCK_KINDS),
+             help="Typed block kind; required with --initial-status blocked."),
+        _arg("--block-reason",
+             help="Why the card is blocked; required with --initial-status blocked."),
         _json_flag(help="Emit JSON output"),
     ], help="Create a new task"),
     _cmd("swarm", [
