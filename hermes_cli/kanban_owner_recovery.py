@@ -147,6 +147,73 @@ def owner_absent_infrastructure(conn, task_id) -> bool:
     return _owner_process_gone(receipt)
 
 
+_MANAGED_WORKER_LOSS_PREFIX = 'managed_worker_failed'
+_STALLED_RECEIPT_MARKERS = (
+    'worker_receipt_timeout',
+    '[infrastructure] Kanban execution unknown',
+)
+
+
+def _run_payloads(conn, task_id, run_id, kind):
+    """Every readable ``kind`` payload recorded on ``run_id``, oldest first."""
+    rows = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND run_id=? AND kind=? ORDER BY id",
+        (task_id, run_id, kind)).fetchall()
+    payloads = []
+    for row in rows:
+        try:
+            payload = json.loads(row['payload'])
+        except (ValueError, TypeError):
+            continue
+        if isinstance(payload, dict):
+            payloads.append(payload)
+    return payloads
+
+
+def _stalled_receipt_evidence(payload):
+    """True when ``payload`` carries proof the owner could not answer a receipt in time."""
+    for key in ('reason', 'last_output', 'worker_output', 'error', 'attempt_note'):
+        value = payload.get(key)
+        if isinstance(value, str) and any(marker in value for marker in _STALLED_RECEIPT_MARKERS):
+            return True
+    return False
+
+
+def owner_stalled_infrastructure(conn, task_id) -> bool:
+    """True when the run's OWNER lost a bound worker to a receipt it could not answer.
+
+    The owner was alive, the worker wrote its ``worker.persist``, and the receipt came back as
+    ``worker_receipt_timeout`` / ``[infrastructure] Kanban execution unknown``: the write was
+    fine and the owner's event loop could not service it. That is a host fault, not a spent work
+    attempt, so the dispatcher books it as infrastructure (``infra_failures``) instead of
+    charging ``consecutive_failures``.
+
+    Only a ``worker_lost`` that starts with ``managed_worker_failed`` counts as a bound-worker
+    loss (``dead-pid-lost`` and claim recovery are not this); its evidence may sit on the
+    ``worker_lost``, ``worker_result`` or ``crashed`` payload of the SAME run. The crash sweep
+    closes the run before asking (``_end_run`` clears ``current_run_id``), so the run under
+    accounting is the newest one the task has; evidence from an older attempt never leaks in.
+    """
+    row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+    if row is None:
+        return False
+    run_id = row['current_run_id']
+    if run_id is None:
+        row = conn.execute(
+            "SELECT id FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 1",
+            (task_id,)).fetchone()
+        run_id = row['id'] if row is not None else None
+    if run_id is None:
+        return False
+    lost = _run_payloads(conn, task_id, run_id, 'worker_lost')
+    if not any(str(p.get('reason') or '').startswith(_MANAGED_WORKER_LOSS_PREFIX) for p in lost):
+        return False
+    for kind in ('worker_lost', 'worker_result', 'crashed'):
+        if any(_stalled_receipt_evidence(p) for p in _run_payloads(conn, task_id, run_id, kind)):
+            return True
+    return False
+
+
 def _run_worker_pids(conn, task_row, task_id):
     """Every worker pid recorded for the task's current run, with its spawn fingerprint."""
     recorded = [(task_row['worker_pid'], task_row['worker_started_at'])]

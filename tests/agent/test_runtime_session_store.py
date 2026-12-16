@@ -1,9 +1,11 @@
 import json
 import os
+from pathlib import Path
 
 import pytest
 
-from agent.runtime_session_store import RuntimeSessionStore, WorkerPersistenceError
+import agent.runtime_session_store as rss
+from agent.runtime_session_store import RuntimeSessionStore, WorkerPersistenceError, WorkerRPC
 
 
 def test_outbox_freezes_failed_payload_and_reopens_exclusively(tmp_path):
@@ -153,3 +155,77 @@ def test_worker_store_persists_and_restores_the_tools_prefix_pin(tmp_path):
             store._outbox_owner.close()
     finally:
         db.close()
+
+
+class _ReceiptLink:
+    """A fake owner link: deterministic receipt outcomes, no wall-clock wait."""
+
+    def __init__(self, timeout_on=()):
+        self.timeout_on = set(timeout_on)
+        self.receives = []
+        self.requests = []
+        self.snapshots = []
+        self.snapshot_path = None
+        self.result = {'count': 1, 'annotations': [{}]}
+
+    def send(self, request_id, message):
+        self.requests.append(json.loads(message))
+        if self.snapshot_path is not None:
+            self.snapshots.append(json.loads(Path(self.snapshot_path).read_text()))
+
+    def receive(self, timeout):
+        self.receives.append(timeout)
+        if len(self.receives) in self.timeout_on:
+            raise TimeoutError('worker_receipt_timeout')
+        return {'jsonrpc': '2.0', 'id': self.requests[-1]['id'], 'result': self.result}
+
+
+def _store_with_link(tmp_path, monkeypatch, link):
+    monkeypatch.setattr(WorkerRPC, '_connection', lambda self: link)
+    return RuntimeSessionStore(WorkerRPC(tmp_path / 'home'), {'session_id': 's'}, tmp_path / 'private')
+
+
+def test_worker_persist_waits_out_an_owner_pause_within_its_budget(tmp_path, monkeypatch):
+    link = _ReceiptLink()
+    store = _store_with_link(tmp_path, monkeypatch, link)
+    try:
+        assert store.append_messages_batch('s', [{'role': 'user', 'content': 'kept'}]) == 1
+        assert store.failure is None
+        # A ~50 s virtual owner stall fits inside the derived floor; the old fixed 20 s did not.
+        assert link.receives == [rss.worker_persist_receipt_budget()]
+        assert link.receives[0] >= 50.0
+        assert json.loads(store.path.read_text())['pending'] == []
+    finally:
+        store._outbox_owner.close()
+
+
+def test_worker_persist_resends_its_journal_entry_once_after_a_receipt_timeout(tmp_path, monkeypatch):
+    link = _ReceiptLink(timeout_on={1})
+    store = _store_with_link(tmp_path, monkeypatch, link)
+    link.snapshot_path = store.path
+    try:
+        assert store.append_messages_batch('s', [{'role': 'user', 'content': 'kept'}]) == 1
+        assert store.failure is None
+        assert len(link.receives) == 2                                  # exactly one resend
+        assert link.requests[0]['params'] == link.requests[1]['params']
+        assert link.requests[0]['params']['sequence'] == 1
+        assert link.snapshots[0]['pending'][0]['sequence'] == 1         # entry was on disk when sent
+        disk = json.loads(store.path.read_text())
+        assert disk['pending'] == [] and disk['next_sequence'] == 2
+    finally:
+        store._outbox_owner.close()
+
+
+def test_worker_persist_is_sticky_after_two_receipt_timeouts(tmp_path, monkeypatch):
+    link = _ReceiptLink(timeout_on={1, 2})
+    store = _store_with_link(tmp_path, monkeypatch, link)
+    try:
+        with pytest.raises(TimeoutError, match='worker_receipt_timeout'):
+            store.append_messages_batch('s', [{'role': 'user', 'content': 'x'}])
+        assert store.failure == 'worker_receipt_timeout'
+        assert len(link.receives) == 2                                  # no third attempt
+        with pytest.raises(WorkerPersistenceError, match='worker_receipt_timeout'):
+            store.queue_token_counts('s', input_tokens=1)               # sticky: no further RPC
+        assert len(link.receives) == 2
+    finally:
+        store._outbox_owner.close()

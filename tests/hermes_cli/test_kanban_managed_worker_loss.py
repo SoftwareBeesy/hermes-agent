@@ -69,9 +69,19 @@ class _Board:
         self, tid: str = "t_lost", *, worker_pid=None, record_worker_pid: bool = True,
         claim_expires_in: int = 900, heartbeat_age=None, owner: bool = True,
         admission=("terminal", "interrupted"), worker_lost=None, dead_seconds: int = 120,
-        owner_pid=None,
+        owner_pid=None, worker_result_output=None, prior_worker_lost=None,
     ) -> int:
         """A ``running`` card whose managed worker was lost."""
+        if prior_worker_lost:
+            # An OLDER attempt of the same card whose owner recorded a loss: its evidence must
+            # never be read as if it belonged to the attempt under accounting.
+            old_run = int(self.conn.execute(
+                "INSERT INTO task_runs (task_id, profile, status, started_at, ended_at, outcome, error) "
+                "VALUES (?, 'fan', 'crashed', ?, ?, 'crashed', ?)",
+                (tid, NOW - 86400, NOW - 86300, prior_worker_lost),
+            ).lastrowid)
+            self.event(tid, old_run, "worker_lost",
+                       {"reason": prior_worker_lost, "run_id": old_run}, NOW - 86300)
         worker_pid = _absent_pid() if worker_pid is None else int(worker_pid)
         lock = f"{HOST}:{_absent_pid(base=3_900_000)}"
         started = NOW - dead_seconds
@@ -103,6 +113,10 @@ class _Board:
             self.event(tid, run_id, "worker_lost",
                        {"reason": worker_lost, "claim_lock": lock, "run_id": run_id,
                         "pid": worker_pid, "bound": False}, started + 24)
+        if worker_result_output:
+            self.event(tid, run_id, "worker_result",
+                       {"pid": worker_pid, "claim_lock": lock, "run_id": run_id,
+                        "exit_code": 1, "last_output": worker_result_output}, started + 30)
         self.conn.commit()
         return run_id
 
@@ -317,3 +331,65 @@ def test_a_loss_recorded_against_a_superseded_run_is_dropped(board):
     board.conn.commit()
     record_worker_loss(policy, "managed_worker_failed", pid=1234, bound=False)
     assert count() == 1
+
+
+# --- A4: a worker loss the owner could not ANSWER is a host fault, not a spent attempt ------
+
+def test_a_receipt_timeout_worker_loss_is_booked_as_infrastructure(board):
+    """The owner was alive and the worker wrote; only the receipt timed out (host fault)."""
+    run_id = board.running("t_stall", claim_expires_in=900, heartbeat_age=30,
+                           worker_lost="managed_worker_failed: worker_receipt_timeout")
+    board.tick(failure_limit=2)
+    row, run = board.state("t_stall"), board.run(run_id)
+    assert run["outcome"] == "crashed"
+    assert row["status"] == "ready"
+    assert row["consecutive_failures"] == 0            # the work budget is untouched
+    assert row["infra_failures"] == 1                  # booked as a host fault instead
+    assert row["last_failure_error"].startswith(kbd.INFRA_ERROR_PREFIX)
+    kinds = [r[0] for r in board.conn.execute(
+        "SELECT kind FROM task_events WHERE task_id='t_stall' ORDER BY id")]
+    assert "infrastructure_failed" in kinds
+    assert "gave_up" not in kinds
+
+
+def test_an_unanswered_receipt_in_the_worker_output_is_infrastructure(board):
+    """The proof may be the worker's own last output, not only the loss reason."""
+    board.running("t_unknown", claim_expires_in=900, heartbeat_age=30,
+                  worker_lost="managed_worker_failed",
+                  worker_result_output="[infrastructure] Kanban execution unknown")
+    board.tick(failure_limit=2)
+    row = board.state("t_unknown")
+    assert row["status"] == "ready"
+    assert row["consecutive_failures"] == 0
+    assert row["infra_failures"] == 1
+
+
+def test_receipt_timeout_losses_park_the_card_transient_at_the_infra_ceiling(board):
+    """INFRA_FAILURE_LIMIT parks the card ``transient`` for an operator, never ``gave_up``."""
+    board.running("t_stall", claim_expires_in=900, heartbeat_age=30,
+                  worker_lost="managed_worker_failed: worker_receipt_timeout")
+    board.conn.execute("UPDATE tasks SET infra_failures = ? WHERE id = 't_stall'",
+                       (kbd.INFRA_FAILURE_LIMIT - 1,))
+    board.conn.commit()
+    board.tick(failure_limit=2)
+    row = board.state("t_stall")
+    assert row["status"] == "blocked"
+    assert row["block_kind"] == "transient"
+    assert row["infra_failures"] == kbd.INFRA_FAILURE_LIMIT
+    assert row["consecutive_failures"] == 0
+    kinds = [r[0] for r in board.conn.execute(
+        "SELECT kind FROM task_events WHERE task_id='t_stall' ORDER BY id")]
+    assert "gave_up" not in kinds
+
+
+def test_receipt_timeout_evidence_from_another_run_never_contaminates_the_current_attempt(board):
+    """An older attempt's loss evidence may not turn the current crash into a host fault."""
+    run_id = board.running(
+        "t_contam", claim_expires_in=900, heartbeat_age=30, owner=False,
+        prior_worker_lost="managed_worker_failed: worker_receipt_timeout")
+    board.tick(failure_limit=2)
+    row, run = board.state("t_contam"), board.run(run_id)
+    assert run["outcome"] == "crashed"
+    assert row["status"] == "ready"
+    assert row["consecutive_failures"] == 1            # charged to the current attempt
+    assert row["infra_failures"] == 0                  # the older run's evidence did NOT leak

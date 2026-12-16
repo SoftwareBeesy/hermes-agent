@@ -115,6 +115,39 @@ class _OwnerLink:
         return reply
 
 
+# ``worker.persist``'s receipt must outlast an owner event-loop stall: the multiplexed owner
+# serves many profiles on one loop and can block tens of seconds on the state.db read pool (the
+# burst measured in OWNERSTALL1 was ~50 s), so the historical fixed 20 s expired mid-write and
+# the turn died even though the receipt was still coming. Mirror
+# ``hermes_cli.kanban_worker_client.admission_answer_budget`` (the board lock wait, not the board
+# itself) with named local constants: ``agent`` may not import ``hermes_cli`` (boundary_lint).
+_WORKER_PERSIST_BUSY_MAX_RETRIES = 5         # mirrors kanban_db_connect._BUSY_MAX_RETRIES
+_WORKER_PERSIST_BUSY_TIMEOUT_S = 120.0       # mirrors DEFAULT_BUSY_TIMEOUT_MS (120_000 ms)
+_WORKER_PERSIST_ANSWER_MARGIN_S = 60.0       # mirrors ADMISSION_ANSWER_MARGIN_S
+_WORKER_PERSIST_MIN_RECEIPT_BUDGET_S = 120.0  # floor: the burst is ~50 s, keep a real margin
+
+
+def worker_persist_receipt_budget():
+    """Seconds to wait for ``worker.persist``'s receipt.
+
+    Mirror of ``admission_answer_budget()``: the longest the owner's write can wait on the
+    control-plane lock (``write_txn`` retries ``BEGIN IMMEDIATE`` ``_BUSY_MAX_RETRIES`` times,
+    each under the busy timeout) plus a settle margin, floored at
+    ``_WORKER_PERSIST_MIN_RECEIPT_BUDGET_S`` so an owner stall of tens of seconds never reads
+    as a lost worker. Pure and local: ``agent`` may not import ``hermes_cli``.
+    """
+    lock_wait = (_WORKER_PERSIST_BUSY_MAX_RETRIES + 1) * _WORKER_PERSIST_BUSY_TIMEOUT_S
+    return max(lock_wait + _WORKER_PERSIST_ANSWER_MARGIN_S, _WORKER_PERSIST_MIN_RECEIPT_BUDGET_S)
+
+
+# Per-method receipt budget. Extend by table, not by an ``if method == ...`` ladder; every RPC
+# that is not indexed keeps the historical fixed wait and the drop-and-redial behaviour.
+_DEFAULT_RPC_RECEIPT_BUDGET_S = 20.0
+_RPC_RECEIPT_BUDGET_S = {
+    'worker.persist': worker_persist_receipt_budget(),
+}
+
+
 class WorkerRPC:
     """Bounded authenticated calls to an existing owner; never starts a daemon.
 
@@ -194,9 +227,10 @@ class WorkerRPC:
                     self._drop()
                     link = self._connection()
                     link.send(request_id, message)
-                response = link.receive(20)
+                response = link.receive(_RPC_RECEIPT_BUDGET_S.get(method, _DEFAULT_RPC_RECEIPT_BUDGET_S))
             except BaseException:
-                # Outcome unknown once sent: surface the error and never resend; the next call redials.
+                # This layer never resends at the socket: a timeout surfaces and the durable journal
+                # (``retry_pending``) decides whether the exact entry is safe to replay once.
                 self._drop()
                 raise
             if 'error' in response:
@@ -336,7 +370,16 @@ class RuntimeSessionStore(RuntimeSessionCompressionMixin, RuntimeSessionLifecycl
             try:
                 while self.journal['pending']:
                     entry = self.journal['pending'][0]
-                    result = self.rpc('worker.persist', **self.scope, **entry)
+                    try:
+                        result = self.rpc('worker.persist', **self.scope, **entry)
+                    except TimeoutError as exc:
+                        if str(exc) != 'worker_receipt_timeout':
+                            raise
+                        # One journal resend, never a loop: the owner resolves an exact
+                        # (execution, sequence, digest) retry to its stored receipt
+                        # (persistence/sqlite/workers/_receipt.py), so replaying the same entry is
+                        # idempotent. Only a second timeout means the write is really lost.
+                        result = self.rpc('worker.persist', **self.scope, **entry)
                     candidate = dict(self.journal, pending=self.journal['pending'][1:])
                     candidate = self._compression_receipt_journal(candidate, result)
                     self._save(candidate)
