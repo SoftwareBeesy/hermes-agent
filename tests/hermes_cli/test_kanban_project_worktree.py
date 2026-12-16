@@ -68,6 +68,8 @@ def test_blocked_project_task_materializes_linked_worktree(kanban_home, tmp_path
             project_id=proj_id,
             workspace_kind="worktree",
             initial_status="blocked",
+            block_kind="dependency",
+            block_reason="blocked at creation pending a human gate",
         )
         task = kb.get_task(conn, tid)
 
@@ -91,6 +93,7 @@ def test_missing_project_root_falls_back_to_scratch(kanban_home, tmp_path):
     with kbc.connect() as conn:
         tid = kb.create_task(
             conn, title="orphan", project_id=proj_id, initial_status="blocked",
+            block_kind="dependency", block_reason="blocked at creation pending a human gate",
         )
         task = kb.get_task(conn, tid)
         created = [e for e in kb.list_events(conn, tid) if e.kind == "created"][-1]
@@ -139,6 +142,7 @@ def test_worktree_without_project_path_stays_unpersisted(kanban_home):
     with kbc.connect() as conn:
         child = kb.create_task(
             conn, title="decompose child", workspace_kind="worktree", initial_status="blocked",
+            block_kind="dependency", block_reason="blocked at creation pending a human gate",
         )
         scratch = kb.create_task(conn, title="plain")
         child_task = kb.get_task(conn, child)
