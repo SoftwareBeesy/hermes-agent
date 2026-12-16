@@ -36,12 +36,32 @@ export function attentionState(
   return undefined;
 }
 
+// Superfície do cartão: o card do próprio tema, tingido de leve pela cor do
+// estado, com o cardForeground do tema como texto — o par que todo tema já
+// garante. --bb-*-bg são fundo de SELO (par escuro dos --bb-* claros) e não
+// valem como superfície de cartão: no tema claro dão 1.05:1 com #232629.
+export const ROW_WARNING_BG =
+  "color-mix(in srgb, var(--color-warning) 4%, var(--color-card))";
+export const ROW_DANGER_BG =
+  "color-mix(in srgb, var(--color-destructive) 4%, var(--color-card))";
+export const ROW_FG = "var(--color-card-foreground)";
+
 /** Row surface colour for a bot that has waiting/failed cards. */
 export function attentionRowStyle(
   state: AttentionState,
 ): CSSProperties | undefined {
-  if (state === "failed") return { backgroundColor: DANGER_BG };
-  if (state === "waiting") return { backgroundColor: WARNING_BG };
+  if (state === "failed")
+    return {
+      backgroundColor: ROW_DANGER_BG,
+      color: ROW_FG,
+      borderColor: "var(--color-destructive)",
+    };
+  if (state === "waiting")
+    return {
+      backgroundColor: ROW_WARNING_BG,
+      color: ROW_FG,
+      borderColor: "var(--color-warning)",
+    };
   return undefined;
 }
 
