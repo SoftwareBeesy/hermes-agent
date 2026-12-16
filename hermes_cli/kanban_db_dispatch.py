@@ -1343,7 +1343,10 @@ def _account_crashes(conn: sqlite3.Connection, crash_details: list) -> list[str]
     heal them) trip immediately.
     """
     auto_blocked: list[str] = []
-    from hermes_cli.kanban_owner_recovery import owner_absent_infrastructure
+    from hermes_cli.kanban_owner_recovery import (
+        owner_absent_infrastructure,
+        owner_stalled_infrastructure,
+    )
     fp_counts: dict[str, int] = {}
     for _, _, _, dead in crash_details:
         fp = _error_fingerprint(dead.error_text)
@@ -1407,7 +1410,10 @@ def _account_crashes(conn: sqlite3.Connection, crash_details: list) -> list[str]
                 failure_limit=1 if is_systemic else None,
                 release_claim=False,
                 end_run=False,
-                infrastructure=owner_absent_infrastructure(conn, tid),
+                infrastructure=(
+                    owner_absent_infrastructure(conn, tid)
+                    or owner_stalled_infrastructure(conn, tid)
+                ),
                 event_payload_extra=extra,
             )
         if tripped:
