@@ -5,11 +5,12 @@ import { $currentModel, $currentProvider, setCurrentModelTransient, setCurrentPr
 import { handleDeferredPickEvent } from './deferred-pick'
 import type { GatewayEventContext } from './types'
 
+const notify = vi.hoisted(() => vi.fn())
 const notifyError = vi.hoisted(() => vi.fn())
 const surfaceModelSwitchConfirm = vi.hoisted(() => vi.fn(async () => true))
 const requestGatewayForAgent = vi.hoisted(() => vi.fn(async () => ({})))
 
-vi.mock('@/store/notifications', async importOriginal => ({ ...(await importOriginal<object>()), notifyError }))
+vi.mock('@/store/notifications', async importOriginal => ({ ...(await importOriginal<object>()), notify, notifyError }))
 vi.mock('@/lib/guarded-model-switch', () => ({ surfaceModelSwitchConfirm }))
 vi.mock('@/store/gateway', async importOriginal => ({ ...(await importOriginal<object>()), requestGatewayForAgent }))
 
@@ -48,7 +49,13 @@ describe('handleDeferredPickEvent', () => {
       reason: 'model_resolution_failed', session_id: 's', status: 'refused', target_model: 'picked' })
 
     expect(handleDeferredPickEvent(ctx)).toBe(true)
-    expect(notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: 'model_resolution_failed' }), 'Model switch failed')
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'error',
+        message: "Couldn't switch to picked — still using frozen."
+      })
+    )
+    expect(notifyError).not.toHaveBeenCalled()
     expect(states.s).toMatchObject({ model: 'frozen', provider: 'openrouter' })
     expect([$currentModel.get(), $currentProvider.get()]).toEqual(['frozen', 'openrouter'])
   })
