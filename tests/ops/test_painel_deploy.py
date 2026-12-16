@@ -430,6 +430,68 @@ def test_plugin_entry_absolute_aborts(fleet: SimpleNamespace) -> None:
     assert not fleet.backup.exists()
 
 
+def test_plugin_dir_symlink_outside_kit_aborts(fleet: SimpleNamespace) -> None:
+    plugins = fleet.kit / "kit" / "dashboard-plugins"
+    demo = plugins / "demo"
+    shutil.rmtree(demo)
+    outside = fleet.root / "fora-do-kit"
+    (outside / "dashboard" / "dist").mkdir(parents=True)
+    (outside / "dashboard" / "manifest.json").write_text(json.dumps(PLUGIN_MANIFEST))
+    (outside / "dashboard" / "dist" / "index.js").write_text("console.log('fora')")
+    demo.symlink_to(outside, target_is_directory=True)
+
+    proc = _run(RUNBOOK, ["--apply", *_args(fleet, 9120, expect=fleet.head)], fleet)
+    assert proc.returncode == 2, proc.stderr
+    assert "plugin fora do kit: demo -> " in proc.stderr
+    assert not fleet.backup.exists()
+
+
+def test_plugin_dashboard_symlink_outside_plugin_aborts(fleet: SimpleNamespace) -> None:
+    dashboard = fleet.kit / "kit" / "dashboard-plugins" / "demo" / "dashboard"
+    shutil.rmtree(dashboard)
+    outside = fleet.root / "dashboard-fora"
+    (outside / "dist").mkdir(parents=True)
+    (outside / "manifest.json").write_text(json.dumps(PLUGIN_MANIFEST))
+    (outside / "dist" / "index.js").write_text("console.log('fora')")
+    dashboard.symlink_to(outside, target_is_directory=True)
+
+    proc = _run(RUNBOOK, ["--apply", *_args(fleet, 9120, expect=fleet.head)], fleet)
+    assert proc.returncode == 2, proc.stderr
+    assert "dashboard fora do plugin:" in proc.stderr
+    assert not fleet.backup.exists()
+
+
+def test_plugin_manifest_without_entry_uses_loader_default(fleet: SimpleNamespace) -> None:
+    dashboard = fleet.kit / "kit" / "dashboard-plugins" / "demo" / "dashboard"
+    (dashboard / "manifest.json").write_text(json.dumps({"name": "demo", "label": "Demo"}))
+    assert (dashboard / "dist" / "index.js").is_file()
+
+    with _Dashboard(fleet.install) as dash:
+        proc = _run(RUNBOOK, ["--apply", *_args(fleet, dash.port, expect=fleet.head)], fleet)
+    assert proc.returncode == 0, proc.stderr
+    data = _last_json(proc)
+    assert data["verdict"] == "ok"
+    assert data["plugins"]["instalados"] == ["demo"]
+    assert (fleet.home / "plugins" / "demo" / "dashboard" / "dist" / "index.js").is_file()
+
+
+def test_plugin_manifest_without_entry_missing_dist_aborts(fleet: SimpleNamespace) -> None:
+    dashboard = fleet.kit / "kit" / "dashboard-plugins" / "demo" / "dashboard"
+    (dashboard / "manifest.json").write_text(json.dumps({"name": "demo", "label": "Demo"}))
+    (dashboard / "dist" / "index.js").unlink()
+
+    proc = _run(RUNBOOK, ["--apply", *_args(fleet, 9120, expect=fleet.head)], fleet)
+    assert proc.returncode == 2, proc.stderr
+    assert "dist ausente:" in proc.stderr
+    assert not fleet.backup.exists()
+
+
+def test_resume_flag_is_rejected(fleet: SimpleNamespace) -> None:
+    proc = _run(RUNBOOK, ["--resume"], fleet)
+    assert proc.returncode == 2, proc.stderr
+    assert "argumento desconhecido: --resume" in proc.stderr
+
+
 def test_smoke_green_and_red(fleet: SimpleNamespace) -> None:
     with _Dashboard(fleet.install) as dash:
         green = _run(
@@ -523,10 +585,10 @@ def test_manifest_schema(manifest: Path, name: str) -> None:
         assert "rollback" not in data
 
 
-def test_deploy_manifest_declares_smoke_and_resume_args() -> None:
+def test_deploy_manifest_declares_smoke_and_no_resume_arg() -> None:
     args = _load_manifest(APPLY_MANIFEST)["args"]
     assert args["smoke"] == {"flag": "--smoke", "kind": "switch"}
-    assert args["resume"] == {"flag": "--resume", "kind": "switch"}
+    assert "resume" not in args
 
 
 def test_manifest_sha_matches_script() -> None:

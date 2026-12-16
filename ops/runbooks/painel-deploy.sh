@@ -8,7 +8,6 @@
 #   (sem verbo)                  aplica (build/copia + temas + plugins + smoke)
 #   --smoke                      verifica os endpoints e o asset servido (nao depende de git)
 #   --dry-run                    imprime o plano, sem criar backup e sem tocar em arquivo
-#   --resume                     aceito; trata como reaplicacao idempotente
 #
 # Exit: 0 ok, 2 precondicao/uso (nada foi escrito), 3 falha operacional.
 # Fala somente bash builtins + python3 + coreutils + tar (git e permitido para o HEAD).
@@ -71,7 +70,6 @@ Flags:
   --tema-ativo NOME      tema esperado no smoke (default: beebot, so leitura)
   --dry-run              imprime o plano sem mutar nada
   --smoke                verifica o dashboard servido (sem git)
-  --resume               aceito; reaplicacao idempotente
 EOF
 }
 
@@ -104,7 +102,6 @@ while [ "$#" -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift; continue ;;
     --apply|apply) shift; continue ;;
     --smoke) SMOKE_MODE=1; shift; continue ;;
-    --resume) shift; continue ;;
     -h|--help) usage; exit 0 ;;
     *) abort "argumento desconhecido: $opt" ;;
   esac
@@ -184,7 +181,7 @@ validate_kit_themes() {
 PLUGIN_DIRS=""
 
 validate_kit_plugins() {
-  local base d name manifest
+  local base base_real d name manifest plugin_real dash_real
   base=$KIT_DIR/kit/dashboard-plugins
   if [ "$SEM_PLUGINS" -eq 1 ]; then
     log "plugins: --sem-plugins declarado (nada sera instalado)"
@@ -193,9 +190,23 @@ validate_kit_plugins() {
   if [ ! -d "$base" ] || [ -z "$(ls -A "$base" 2>/dev/null)" ]; then
     abort "plugins ausentes no kit: $base nao existe ou esta vazio; declare --sem-plugins para publicar sem plugins"
   fi
+  base_real=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$base") \
+    || abort "nao resolvi realpath de $base"
   for d in "$base"/*/; do
     [ -d "$d" ] || continue
     name=$(basename "$d")
+    plugin_real=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$d") \
+      || abort "nao resolvi realpath de $d"
+    case $plugin_real in
+      "$base_real"/*) : ;;
+      *) abort "plugin fora do kit: $name -> $plugin_real" ;;
+    esac
+    dash_real=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$d/dashboard") \
+      || abort "nao resolvi realpath de $d/dashboard"
+    case $dash_real in
+      "$plugin_real"/*) : ;;
+      *) abort "dashboard fora do plugin: $name -> $dash_real" ;;
+    esac
     manifest=$d/dashboard/manifest.json
     [ -f "$manifest" ] || abort "plugin $name sem $manifest"
     python3 - "$manifest" "$d" <<'PY' || abort "manifest de plugin invalido: $manifest"
@@ -206,10 +217,10 @@ import sys
 path, base = sys.argv[1], sys.argv[2]
 with open(path, encoding="utf-8") as fh:
     data = json.load(fh)
-for key in ("name", "label", "entry"):
+for key in ("name", "label"):
     if not isinstance(data.get(key), str) or not data[key]:
         raise SystemExit(f"campo obrigatorio ausente: {key}")
-entry = data["entry"]
+entry = data.get("entry") or "dist/index.js"
 if os.path.isabs(entry):
     raise SystemExit(f"entrada de plugin fora do dashboard: {entry}")
 dashboard = os.path.realpath(os.path.join(base, "dashboard"))
