@@ -18,6 +18,7 @@ import pytest
 from hermes_cli import kanban as kc
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
+from hermes_cli import kanban_db_dispatch as kbd
 
 
 @pytest.fixture
@@ -215,3 +216,30 @@ def test_tool_create_blocked_with_kind_and_reason(kanban_home: Path) -> None:
         payload = _last_blocked_event(conn, task.id).payload
         assert payload["reason"] == "awaiting the Carlos API key"
         assert payload["kind"] == "needs_input"
+
+
+# ---------------------------------------------------------------------------
+# failure breaker: gives the block a kind
+# ---------------------------------------------------------------------------
+
+
+def test_failure_breaker_blocks_with_needs_input(kanban_home: Path) -> None:
+    """A breaker trip waits on a human, so the card must carry ``needs_input``.
+
+    The breaker keeps its own audit trail (``gave_up`` + ``last_failure_error``)
+    and emits no extra ``blocked`` event, but a ``blocked`` status without a
+    ``block_kind`` reads as an unexplained block on the board.
+    """
+    with kbc.connect_closing() as conn:
+        tid = _running_task(conn)
+        assert kbd._record_task_failure(
+            conn, tid, "worker crashed", outcome="crashed",
+            failure_limit=1, release_claim=True, end_run=True,
+        )
+        card = kb.get_task(conn, tid)
+        assert (card.status, card.block_kind) == ("blocked", "needs_input")
+
+        gave_up = [e for e in kb.list_events(conn, tid) if e.kind == "gave_up"]
+        assert gave_up, "breaker must keep its gave_up audit event"
+        assert gave_up[-1].payload["error"] == "worker crashed"
+        assert not [e for e in kb.list_events(conn, tid) if e.kind == "blocked"]
