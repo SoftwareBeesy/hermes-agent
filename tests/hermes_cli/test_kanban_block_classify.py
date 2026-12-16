@@ -34,15 +34,33 @@ def _time_out_once(conn, tid: str) -> None:
     assert tid in kbd.enforce_max_runtime(conn, signal_fn=lambda pid, sig: None)
 
 
-def test_typed_block_classifies_untyped_breaker_block(kanban_home, monkeypatch):
-    """Two timeouts trip the breaker untyped; the supervisor's typed block then
-    attaches the kind without a status flap, a synthetic run, or lost evidence."""
+def test_breaker_block_is_typed_as_needs_input(kanban_home, monkeypatch):
+    """Two timeouts trip the breaker; the card waits on a human decision, so the
+    breaker stamps ``needs_input`` instead of leaving the block untyped."""
     monkeypatch.setattr(kb, "_pid_alive", lambda pid: False)
     with kbc.connect() as conn:
         tid = kb.create_task(conn, title="ceiling", assignee="worker", max_runtime_seconds=1)
         _time_out_once(conn, tid)
         assert kb.get_task(conn, tid).status == "ready"
         _time_out_once(conn, tid)
+        parked = kb.get_task(conn, tid)
+        assert (parked.status, parked.block_kind, parked.block_recurrences) == ("blocked", "needs_input", 0)
+
+
+def test_typed_block_classifies_legacy_untyped_breaker_block(kanban_home, monkeypatch):
+    """A card an older kernel parked untyped is classified in place: the
+    supervisor's typed block attaches the kind without a status flap, a
+    synthetic run, or lost evidence. The current breaker types its own block,
+    so this rewinds a fresh trip to the pre-fix shape."""
+    monkeypatch.setattr(kb, "_pid_alive", lambda pid: False)
+    with kbc.connect() as conn:
+        tid = kb.create_task(conn, title="ceiling", assignee="worker", max_runtime_seconds=1)
+        _time_out_once(conn, tid)
+        assert kb.get_task(conn, tid).status == "ready"
+        _time_out_once(conn, tid)
+        assert kb.get_task(conn, tid).status == "blocked"
+        with kb.write_txn(conn):
+            conn.execute("UPDATE tasks SET block_kind = NULL WHERE id = ?", (tid,))
         parked = kb.get_task(conn, tid)
         assert (parked.status, parked.block_kind, parked.block_recurrences) == ("blocked", None, 0)
 
@@ -71,7 +89,7 @@ def test_typed_block_still_refuses_typed_or_live_blocked_cards(kanban_home, monk
         # A worker asserting ownership of its (ended) run cannot classify a parked card.
         assert kb.block_task(conn, parked, reason="mine", kind="needs_input",
                              expected_run_id=stale_run_id) is False
-        assert kb.get_task(conn, parked).block_kind is None
+        assert kb.get_task(conn, parked).block_kind == "needs_input"
 
         typed = kb.create_task(conn, title="typed once", assignee="worker")
         kb.claim_task(conn, typed)
