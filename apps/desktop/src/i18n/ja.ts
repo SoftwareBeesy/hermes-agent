@@ -3805,6 +3805,7 @@ export const jaOverrides = {
     modelSwitchApplying: (model: string) => `この応答を停止して ${model} に切り替えています…`,
     modelSwitchKeepLabel: '現在のモデルを維持',
     modelSwitchStaleNotice: '選択が変更されたため、モデルの切り替えは適用されませんでした。',
+    modelSwitchStopNow: '停止して今すぐ切り替える',
     hydrationSyncing: (profile: string) => `${profile} を同期中\u2026`,
     sessionExported: 'セッションをエクスポートしました',
     sessionExportFailed: 'セッションをエクスポートできませんでした',

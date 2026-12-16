@@ -3957,6 +3957,7 @@ export const ruOverrides = {
     modelSwitchApplying: (model: string) => `Останавливаем этот ответ для переключения на ${model}…`,
     modelSwitchKeepLabel: 'Оставить текущую модель',
     modelSwitchStaleNotice: 'Выбор изменился — смена модели не применена.',
+    modelSwitchStopNow: 'Остановить и переключиться сейчас',
     sessionExported: 'Сеанс экспортирован',
     sessionExportFailed: 'Не удалось экспортировать сеанс',
     imageSaved: 'Изображение сохранено',

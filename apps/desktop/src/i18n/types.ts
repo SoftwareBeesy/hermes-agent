@@ -4345,6 +4345,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     modelSwitchApplying: (model: string) => string
     modelSwitchKeepLabel: string
     modelSwitchStaleNotice: string
+    modelSwitchStopNow: string
     hydrationSyncing: (profile: string) => string
     sessionExported: string
     sessionExportFailed: string

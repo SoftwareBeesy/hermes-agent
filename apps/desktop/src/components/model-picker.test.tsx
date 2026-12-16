@@ -585,7 +585,7 @@ describe('ModelPickerDialog search ranking', () => {
     renderPicker({ onStopAndSwitch, queuedModel: 'Hermes-4.5' })
 
     expect(await screen.findByText('Switching to Hermes-4.5 at the end of this reply')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop and switch now' }))
     expect(onStopAndSwitch).toHaveBeenCalledTimes(1)
   })
 
@@ -593,6 +593,6 @@ describe('ModelPickerDialog search ranking', () => {
     renderPicker({ queuedModel: 'Hermes-4.5', queuedModelApplying: true })
 
     expect(await screen.findByText('Stopping this reply to switch to Hermes-4.5…')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Stop and switch now' })).toBeNull()
   })
 })

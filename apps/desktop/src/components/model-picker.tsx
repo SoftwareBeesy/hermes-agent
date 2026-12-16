@@ -224,7 +224,7 @@ export function ModelPickerDialog({
             </span>
             {queuedModelApplying ? null : (
               <Button onClick={onStopAndSwitch} size="sm" variant="secondary">
-                {t.composer.stop}
+                {t.desktop.modelSwitchStopNow}
               </Button>
             )}
           </div>

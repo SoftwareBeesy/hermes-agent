@@ -5599,6 +5599,7 @@ export const frOverrides = {
     modelSwitchApplying: (model: string) => `Arrêt de cette réponse pour passer à ${model}…`,
     modelSwitchKeepLabel: 'Conserver le modèle actuel',
     modelSwitchStaleNotice: "La sélection a changé — le changement de modèle n'a pas été appliqué.",
+    modelSwitchStopNow: 'Arrêter et basculer maintenant',
     hydrationSyncing: (profile: string) => `Synchronisation de ${profile}…`,
     sessionExported: 'Session exportée',
     sessionExportFailed: "Impossible d'exporter la session",

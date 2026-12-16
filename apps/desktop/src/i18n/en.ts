@@ -4907,6 +4907,7 @@ export const en: Translations = {
     modelSwitchApplying: (model: string) => `Stopping this reply to switch to ${model}…`,
     modelSwitchKeepLabel: 'Keep current model',
     modelSwitchStaleNotice: 'Selection changed — the model switch was not applied.',
+    modelSwitchStopNow: 'Stop and switch now',
     hydrationSyncing: (profile: string) => `Syncing ${profile}\u2026`,
     sessionExported: 'Session exported',
     sessionExportFailed: 'Could not export session',

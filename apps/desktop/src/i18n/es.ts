@@ -5573,6 +5573,7 @@ export const esOverrides = {
     modelSwitchApplying: (model: string) => `Deteniendo esta respuesta para cambiar a ${model}…`,
     modelSwitchKeepLabel: 'Mantener el modelo actual',
     modelSwitchStaleNotice: 'La selección cambió: no se aplicó el cambio de modelo.',
+    modelSwitchStopNow: 'Detener y cambiar ahora',
     hydrationSyncing: (profile: string) => `Sincronizando ${profile}\u2026`,
     sessionExported: 'Sesión exportada',
     sessionExportFailed: 'No se pudo exportar la sesión',

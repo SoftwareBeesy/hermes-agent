@@ -4784,6 +4784,7 @@ export const zhOverrides = {
     modelSwitchApplying: (model: string) => `正在停止本轮回复并切换到 ${model}…`,
     modelSwitchKeepLabel: '保留当前模型',
     modelSwitchStaleNotice: '选择已更改 — 未应用模型切换。',
+    modelSwitchStopNow: '停止并立即切换',
     hydrationSyncing: (profile: string) => `正在同步 ${profile}\u2026`,
     sessionExported: '会话已导出',
     sessionExportFailed: '无法导出会话',

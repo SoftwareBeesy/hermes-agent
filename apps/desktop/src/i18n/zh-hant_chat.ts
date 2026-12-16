@@ -474,6 +474,7 @@ export const zhHantChat = {
     modelSwitchApplying: (model: string) => `正在停止本輪回覆並切換到 ${model}…`,
     modelSwitchKeepLabel: '保留目前模型',
     modelSwitchStaleNotice: '選擇已變更 — 未套用模型切換。',
+    modelSwitchStopNow: '停止並立即切換',
     hydrationSyncing: (profile: string) => `正在同步 ${profile}\u2026`,
     sessionExported: '工作階段已匯出',
     sessionExportFailed: '無法匯出工作階段',

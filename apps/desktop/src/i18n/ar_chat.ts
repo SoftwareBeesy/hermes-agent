@@ -450,6 +450,7 @@ export const arChat = {
     modelSwitchApplying: (model: string) => `جارٍ إيقاف هذا الرد للتبديل إلى ${model}…`,
     modelSwitchKeepLabel: 'الاحتفاظ بالنموذج الحالي',
     modelSwitchStaleNotice: 'تغيّر الاختيار — لم يتم تطبيق تبديل النموذج.',
+    modelSwitchStopNow: 'إيقاف والتبديل الآن',
     hydrationSyncing: (profile: string) => `جارٍ مزامنة ${profile}\u2026`,
     sessionExported: 'تم تصدير الجلسة',
     sessionExportFailed: 'فشل تصدير الجلسة',

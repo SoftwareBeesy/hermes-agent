@@ -1596,6 +1596,7 @@
     "desktop.modelSwitchQueued",
     "desktop.modelSwitchRefused",
     "desktop.modelSwitchStaleNotice",
+    "desktop.modelSwitchStopNow",
     "desktop.newChatsProfile",
     "desktop.noClipboardImage",
     "desktop.noProfileNamed",

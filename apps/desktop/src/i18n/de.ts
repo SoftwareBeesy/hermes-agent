@@ -5591,6 +5591,7 @@ export const deOverrides = {
     modelSwitchApplying: (model: string) => `Antwort wird gestoppt, um zu ${model} zu wechseln…`,
     modelSwitchKeepLabel: 'Aktuelles Modell behalten',
     modelSwitchStaleNotice: 'Auswahl geändert – der Modellwechsel wurde nicht angewendet.',
+    modelSwitchStopNow: 'Antwort stoppen und jetzt wechseln',
     hydrationSyncing: (profile: string) => `Synchronisiert ${profile}…`,
     sessionExported: 'Session exportiert',
     sessionExportFailed: 'Session konnte nicht exportiert werden',
