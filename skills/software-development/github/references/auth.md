@@ -1,5 +1,14 @@
 # GitHub Authentication Setup
 
+> **Regra da frota (card `t_db9f13a3`, 16/12/2026) — vale antes de tudo neste arquivo.**
+> Este guia é para **pessoa** configurando o gh dela. **Bot/rotina da frota não usa `gh auth login`, nem
+> `--with-token`, nem escreve `~/.config/gh/hosts.yml`** (nem qualquer fallback que monte o armazenamento de
+> credencial na mão). Credencial de robô = token da GitHub App `beesy-ide-bee` mintado **por chamada**, como em
+> `~/.hermes/frota/rotina/gh-robo.sh` (`gh-robo.sh pr view …`, `gh-robo.sh --token`) ou `bee-run:797` e
+> `porteiro-merge/scripts/aprovar.py`. Token de App vale 1 h e não cobre `issues`/`actions` — gravar ele como
+> login geral derruba as rotinas (foi o incidente de 16/12: a rotina de pedidos parou 18:47 e o login pessoal
+> do dono ficou 401). Nunca persistir token em `.env`.
+
 This skill sets up authentication so the agent can work with GitHub repositories, PRs, issues, and CI. It covers two paths:
 
 - **`git` (always available)** — uses HTTPS personal access tokens or SSH keys
@@ -157,7 +166,7 @@ gh auth login
 
 ### Manual OAuth Device Flow (no TTY needed — PROVEN)
 
-Fallback when interactive login is impractical (agent-driven sessions, no browser launch, headless). Uses gh's public OAuth client id; the user just enters a code at github.com/login/device. Scopes: `repo,read:org,gist` is the documented minimum for `gh auth login --with-token`; append `,workflow` only if you need to push workflow files.
+Fallback when interactive login is impractical (agent-driven sessions, no browser launch, headless). Uses gh's public OAuth client id; the user just enters a code at github.com/login/device. Scopes: `repo,read:org,gist` is the documented minimum for a gh login; append `,workflow` only if you need to push workflow files.
 
 ```bash
 # 1. Request a device code (gh's official client_id)
@@ -178,13 +187,11 @@ while true; do
     https://github.com/login/oauth/access_token)
   case "$POLL" in
     *access_token*)
-      # Never echo the token; pipe it straight into gh.
-      # timeout guards the headless-keyring hang (see pitfall below) —
-      # on exit 124, fall back to writing ~/.config/gh/hosts.yml directly.
-      echo "$POLL" | sed 's/.*"access_token":"\([^"]*\)".*/\1/' | timeout 20 gh auth login --with-token \
-        || { echo "WITH_TOKEN_HUNG_OR_FAILED — use the hosts.yml fallback below"; exit 1; }
-      gh auth setup-git
-      gh auth status
+      # Never echo the token. Keep it in this shell's environment only:
+      # this flow writes nothing to gh's credential store.
+      GH_TOKEN=$(echo "$POLL" | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
+      export GH_TOKEN
+      gh auth status          # GH_TOKEN is used as-is; no stored login needed
       echo "LOGIN_COMPLETE"; break ;;
     *authorization_pending*) ;;                      # keep polling
     *slow_down*) INTERVAL=$((INTERVAL + 5)) ;;       # back off per GitHub docs
@@ -197,39 +204,29 @@ done
 
 Note: on Windows winget installs, gh lands at `/c/Program Files/GitHub CLI` — add it to PATH in the same shell: `export PATH="$PATH:/c/Program Files/GitHub CLI"`.
 
-> **PITFALL (headless Linux): `gh auth login --with-token` can hang forever.**
-> On keyring-less/headless boxes (VPS, containers, no dbus session), gh's
-> credential storage may block indefinitely waiting on a secret-service
-> keyring — even with `--insecure-storage`, and with no output. If the
-> command doesn't return within ~20s (wrap it in `timeout 20 …` to detect
-> this), skip gh's login machinery and write the credential store directly:
->
-> ```bash
-> # $TOKEN = the access token from the device flow above (never echo it)
-> mkdir -p ~/.config/gh
-> LOGIN=$(curl -s -H "Authorization: token $TOKEN" https://api.github.com/user \
->   | sed 's/.*"login": *"\([^"]*\)".*/\1/')
-> printf 'github.com:\n    users:\n        %s:\n            oauth_token: %s\n    git_protocol: https\n    oauth_token: %s\n    user: %s\n' \
->   "$LOGIN" "$TOKEN" "$TOKEN" "$LOGIN" > ~/.config/gh/hosts.yml
-> chmod 600 ~/.config/gh/hosts.yml
-> gh auth status          # reads hosts.yml directly — verifies without the keyring
-> gh auth setup-git       # wires the git credential helper (does not hang)
-> ```
->
-> `gh auth status` and `setup-git` read the file store without touching the
-> keyring, so they work immediately. Proven on a headless x86_64 VPS
-> (gh 2.97.0, Aug 2026) after `--with-token` hung twice.
+> **PITFALL (headless Linux): `gh auth login` can hang forever.** On
+> keyring-less/headless boxes (VPS, containers, no dbus session), gh's
+> interactive login may block indefinitely waiting on a secret-service keyring,
+> even with `--insecure-storage` and with no output. Do not work around it by
+> assembling the credential store by hand: a token written as the machine's
+> general login silently replaces the login other routines depend on (see the
+> fleet rule at the top of this file). Use the environment-token form in the
+> next section instead, and leave the credential store alone.
 
-### Token-Based Login (Headless / SSH Servers)
+### Token per command (headless / SSH servers)
+
+`gh` reads `GH_TOKEN` from the environment; nothing is written to disk.
 
 ```bash
-echo "<THEIR_TOKEN>" | gh auth login --with-token
-
-# Set up git credentials through gh
-gh auth setup-git
+# One command, one token: the token lives only in this command's environment.
+GH_TOKEN="<token>" gh pr view 123 --repo owner/repo
+GH_TOKEN="<token>" gh api repos/owner/repo --jq .private
+GH_TOKEN="<token>" gh auth status
 ```
 
-If `--with-token` hangs here, use the hosts.yml fallback from the pitfall above.
+For git over HTTPS, use an SSH key (see Method 1). To keep a gh login across
+commands, run `gh auth login` interactively on a box that has a browser and a
+working keyring — that is the only supported way to write gh's credential store.
 
 ### Verify
 
