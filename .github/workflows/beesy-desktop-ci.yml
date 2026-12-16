@@ -3,7 +3,7 @@ name: beesy-desktop-ci
 # CI de desktop da Beesy (vitest + typecheck) no fork.
 #
 # Os 47 workflows herdados do upstream pedem runner `blacksmith-*`, que esta org
-# nao tem: nenhum deles sai da fila. Sobram dois que rodam em `ubuntu-latest`:
+# nao tem: nenhum deles sai da fila. Sobram dois que rodam no runner da frota:
 # o `beesy-ci` (pytest sobre `.github/beesy-ci-targets`) e este, que cobre a parte
 # TypeScript de `apps/desktop` que o pytest nao cobre.
 #
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   hermes-bots:
     name: desktop-hermes-bots
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, beesy-linux]
     timeout-minutes: 30
     steps:
       - name: Checkout
