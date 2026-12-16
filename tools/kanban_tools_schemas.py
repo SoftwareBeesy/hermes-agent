@@ -473,6 +473,21 @@ KANBAN_CREATE_SCHEMA = _schema(
             ),
             "default": "running",
         },
+        "block_kind": {
+            "type": "string",
+            "enum": ["capability", "dependency", "needs_input", "transient"],
+            "description": (
+                "Typed block kind; required with initial_status='blocked'. "
+                "'dependency' waits in todo for open parents; "
+                "'needs_input'/'capability' park for a human; 'transient' "
+                "marks a maybe-flaky failure."
+            ),
+        },
+        "block_reason": _prop("string", (
+                "Why the card is blocked; required and non-empty with "
+                "initial_status='blocked'. Recorded on the blocked event "
+                "and shown to the operator."
+        )),
         "skills": {
             "type": "array",
             "items": {"type": "string"},
