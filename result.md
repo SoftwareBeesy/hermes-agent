@@ -1,186 +1,179 @@
-# KANBLINT2 — porte de "card blocked requer tipo + motivo" para release/v0.23.5.1
+# MGRSEAT2 — retrabalho do PR #112: cadeira de gestor (assign, leitura multi-board, registro cross-board)
 
 ## Resumo
 
-Portado para a base `release/v0.23.5.1` o contrato do KANBLINT1: um card `blocked` passa a
-exigir um `block_kind` tipado **e** um `block_reason` não vazio, em todas as portas de entrada
-(kernel, CLI, tool MCP, dashboard e swarm root). O firewall de falhas do dispatcher agora
-carimba `needs_input` na mesma linha do `UPDATE`. O caminho de espera por parent continua
-intacto: `parents` → `todo` + `dependency_wait`.
+Retrabalho do PR #112 sobre `release/v0.23.5.1`, cobrindo os quatro pontos da revisão do
+MGRSEAT1:
 
-Branch local: `front/KANBLINT2-dev-004d5e4bd29` (sem push/PR, conforme instrução do runner).
+1. **Validar o `origin_task_id` antes da mutação** — a checagem existia só depois da escrita, então
+   um id inválido deixava a mutação aplicada e devolvia `unknown task` em cima de uma escrita já
+   feita.
+2. **Falha de registro pós-escrita explícita** — se o comentário de registro no card de origem
+   falha, o retorno agora diz que a escrita **já foi aplicada** e não deve ser repetida.
+3. **Payload `board` correto** — `board=None` vira `null` no JSON, nunca a string `"None"`.
+4. **Provas de cerca reais** — o teste do worker passou a fingerprintar o arquivo do board de
+   destino e a lê-lo por `db_path` explícito (sem pin), em vez de reler o próprio board de origem.
 
-- Base: `004d5e4a0cd563536559f362dcfe3d91151d8a8a`
-- HEAD do porte: `dd9db319d70b4c013ed23abe97fc580db13a04eb`
+Branch local: `front/MGRSEAT2-dev-562d08d9903` (sem push/PR, conforme instrução do runner).
+
+- Base: `562d08dc25b90c1326e0caf21c2199529077aa9b`
+- Round 1 (MGRSEAT1 portado): `7aba76f6`
+- Round 2 (este retrabalho): `50ccb18e`
 
 ```
-$ git log --oneline 004d5e4a0cd563536559f362dcfe3d91151d8a8a..HEAD
-dd9db319d7 KANBLINT2: pass block kind/reason in worktree blocked fixtures
-e3c5f17481 KANBLINT1: type the failure-breaker block as needs_input
-1152848fa9 KANBLINT1: require a typed kind and reason for blocked cards
+$ git log --oneline -3
+50ccb18e fix(kanban): validate cross-board origin before writing (MGRSEAT2)
+7aba76f6 feat(kanban): manager seat assign verb + cross-board audit (MGRSEAT1)
+562d08dc CCTRIM1: cap summarizer handoff and stub reproducible tool results (#110)
 ```
 
-Origem portada (branch `front/KANBLINT1-dev-c06b9a705a9`):
+## Cherry-pick do round 1
 
-- `9496dfb16ed4` — policy/kernel/CLI/tool/swarm/testes
-- `829eb8f55650` — breaker de falhas carimba `needs_input`
+Origem: `3b464f95dc40dc87ca31bbeda1635f1c0df26ba3`. O clone é **shallow** (`.git/shallow` lista os
+dois commits), então `git cherry-pick` não encontrou merge base e marcou conflito add/add nos
+quatro arquivos do porte. Resolvido com `git checkout --theirs`, e a identidade com a origem foi
+conferida:
 
-Não portados: `06cfca0890d0` e `295e117df5a2` (apenas `result.md` do KANBLINT1).
+```
+$ git diff --stat 3b464f95dc40dc87ca31bbeda1635f1c0df26ba3 7aba76f6
+(vazio)
+```
+
+## Mudanças do round 2
+
+### `tools/kanban_tools.py`
+
+- `_require_cross_board_origin()` agora **valida antes da mutação**: abre `_board(None)` (o board
+  da sessão) e exige `kb.get_task(conn, origin)`. Id de destino, id inexistente ou vazio é
+  recusado com `Nothing was written.` antes de qualquer `add_comment`/`assign_task`.
+- Novo `_record_cross_board_write()`: executa o registro pós-escrita e, em falha, devolve
+  `tool_error(..., applied=True, board=..., task_id=..., origin_task_id=...)` com o texto
+  `the write WAS ALREADY APPLIED to board=...` e a instrução de **não repetir** a escrita.
+  `_handle_comment` e `_handle_assign` propagam esse erro em vez de engolir a falha.
+- Novo `_board_label()`: `board=None` permanece `null`; `board=""`/espaços vira `None`; nunca
+  `"None"`. `_handle_assign` usa esse helper no payload de sucesso.
+
+### `.github/beesy-ci-targets/kanban-manager-seat.txt`
+
+- Removido `tests/hermes_cli/test_kanban_boards.py` do alvo de CI; restam os três arquivos que
+  cobrem o contrato (manager seat, tools e prioridade de caminho de board).
+
+### `tests/tools/test_kanban_manager_seat.py`
+
+Helpers novos: `_board_db()` (`kb.board_dir(slug)/kanban.db`), `_fingerprint()` (sha256 +
+`st_mtime_ns`) e `_comments_by_path()` (`kbc.connect(db_path=...)`, sem pin). Provas adicionadas:
+
+| Teste | O que prova |
+|---|---|
+| `test_manager_seat_comments_across_board_and_records_origin` | comentário cai no destino **e** o card de origem ganha o registro `board=destino tool=kanban_comment target=...` |
+| `test_worker_comment_on_other_board_still_refused` (reescrito) | worker não altera o **arquivo** do board de destino (fingerprint) e a leitura por `db_path` explícito continua vazia |
+| `test_assign_claimed_card_is_refused_without_mutation` | card `running` com `claim_lock` não é reatribuído; `status`/`claim_lock`/`assignee` intactos |
+| `test_list_rejects_malformed_and_oversized_boards` | `../etc` e 9 slugs viram erro de tool, sem traceback e sem criar board em disco |
+| `test_assign_origin_from_destination_board_is_refused` | `origin_task_id` de outro board é recusado e o destino não muda |
+| `test_assign_cross_board_with_unknown_origin_writes_nothing` | origem inexistente é recusada **antes** da escrita (`Nothing was written`, assignee continua `None`) |
+| `test_cross_board_audit_failure_reports_write_already_applied` | falha do registro devolve `applied=True`, `board="destino"`, `task_id`, `origin_task_id` e `ALREADY APPLIED`; a escrita já está no destino |
+| `test_assign_same_board_needs_no_origin` (assert novo) | `board` no payload é `None`, não `"None"` |
 
 ## Diff contra a base
 
 ```
-$ git diff --stat 004d5e4a0cd563536559f362dcfe3d91151d8a8a..HEAD
- hermes_cli/kanban.py                             |   6 +
- hermes_cli/kanban_block_policy.py                |  44 ++++
- hermes_cli/kanban_db.py                          |  20 +-
- hermes_cli/kanban_db_dispatch.py                 |   2 +-
- hermes_cli/kanban_parser.py                      |   7 +-
- hermes_cli/kanban_swarm.py                       |   2 +
- tests/hermes_cli/test_kanban_block_classify.py   |  26 ++-
- tests/hermes_cli/test_kanban_block_reason.py     | 245 +++++++++++++++++++++++
- tests/hermes_cli/test_kanban_blocked_sticky.py   |   4 +-
- tests/hermes_cli/test_kanban_project_worktree.py |   4 +
- tests/plugins/test_kanban_dashboard_plugin.py    |  25 +++
- tools/kanban_tools.py                            |   2 +
- tools/kanban_tools_schemas.py                    |  15 ++
- 13 files changed, 385 insertions(+), 17 deletions(-)
+$ git diff --stat 562d08dc
+ .github/beesy-ci-targets/kanban-manager-seat.txt |   5 +
+ agent/transports/hermes_tools_mcp_server.py      |   2 +-
+ tests/tools/test_kanban_manager_seat.py          | 330 +++++++++++++++++++++++
+ tools/kanban_tools.py                            | 162 ++++++++++-
+ tools/kanban_tools_schemas.py                    |  28 ++
+ toolsets.py                                      |   1 +
+ 6 files changed, 521 insertions(+), 7 deletions(-)
 ```
 
-## Conflitos do cherry-pick e resolução
-
-1. `hermes_cli/kanban_db.py` (imports). Mantida a forma da release
-   (`from toolsets import get_toolset_names`), sem o import de `kanban_db_project_link`, e
-   adicionado o import da policy:
-   `from hermes_cli.kanban_block_policy import (BLOCK_RECURRENCE_LIMIT, VALID_BLOCK_KINDS, require_block_reason, validate_block_requirements)`.
-   As constantes locais duplicadas foram removidas do corpo, como no KANBLINT1.
-2. `hermes_cli/kanban_db_dispatch.py` (`_record_task_failure`). Preservada a estrutura de
-   `else:`/indentação da release e adicionado `block_kind = 'needs_input', ` na mesma linha do
-   `UPDATE tasks SET status = 'blocked', ...`.
-
-O restante aplicou limpo (auto-merge): `hermes_cli/kanban.py`, `kanban_parser.py`,
-`kanban_swarm.py`, `tools/kanban_tools.py`, `tools/kanban_tools_schemas.py`, testes.
-
-## Contrato implementado
-
-- `hermes_cli/kanban_block_policy.py` (novo): `VALID_BLOCK_KINDS`, `BLOCK_RECURRENCE_LIMIT`,
-  `require_block_reason()` e `validate_block_requirements()`.
-- `hermes_cli/kanban_db.py`: `create_task(..., block_kind, block_reason)` valida antes de
-  inserir; `INSERT` grava `block_kind` e `block_recurrences = 1 if block_kind else 0`; o evento
-  `blocked` carrega `{"reason": block_reason, "kind": block_kind, ...}`; `block_task` chama
-  `require_block_reason(reason)`.
-- `hermes_cli/kanban_db_dispatch.py`: breaker de falhas grava `block_kind = 'needs_input'`.
-- `hermes_cli/kanban.py` / `kanban_parser.py`: `--block-kind` e `--block-reason` no `create`;
-  `block` rejeita motivo vazio com `_err(..., 2)`.
-- `hermes_cli/kanban_swarm.py`: swarm root usa
-  `block_kind="dependency"` e
-  `block_reason="swarm root anchor: blackboard card that waits for the worker/verifier/synthesizer children"`.
-- `tools/kanban_tools.py` / `tools/kanban_tools_schemas.py`: schema e handler do MCP aceitam
-  `block_kind` (enum) e `block_reason` (redigido); `ValueError` já vira `tool_error`.
-- `plugins/kanban/dashboard/plugin_api.py`: **sem mudança** — `_patch_status` já mapeia
-  `ValueError` para HTTP 400 via `_map_errors(400, _StatusRejected, ValueError)`.
-
-## Evidência da reprodução na base vs. HEAD
-
-Script: `create_task(conn, title="t", initial_status="blocked")` (sem kind/motivo), rodado no
-worktree da base `004d5e4a0c` com o Python do `.venv` do checkout:
+Escopo exclusivo do round 2 (sobre `7aba76f6`):
 
 ```
-# base 004d5e4a0c
-{"block_kind": null, "blocked_event": {"actor": "user", "reason": "initial_status", "status": "blocked"}, "status": "blocked"}
-
-# HEAD (portado)
-ValueError: initial_status='blocked' requires block_kind in ['capability', 'dependency', 'needs_input', 'transient']
+$ git diff --stat 7aba76f6
+ .github/beesy-ci-targets/kanban-manager-seat.txt |   1 -
+ tests/tools/test_kanban_manager_seat.py          | 161 +++++++++++++++++++++-
+ tools/kanban_tools.py                            |  53 +++++++-
+ 3 files changed, 207 insertions(+), 8 deletions(-)
 ```
 
-## Ratchet de tamanho (arquivos no limite da base)
+Não tocados (por instrução): `tests/hermes_cli/test_kanban_boards.py`,
+`hermes_cli/kanban_db_dispatch.py`, `tools/process_registry.py`, textos de schema,
+`tests/fixtures/prompt_surface/`, `config.yaml`, hooks e `.github/workflows/**`.
+
+## Testes
+
+Comando canônico, com `HOME` apontando para um diretório descartável (o CI não tem `~/.hermes`;
+ver nota de ambiente):
 
 ```
-$ wc -l hermes_cli/kanban_db.py hermes_cli/kanban_db_dispatch.py
-  4328 hermes_cli/kanban_db.py
-  3077 hermes_cli/kanban_db_dispatch.py
+$ HOME=<scratch-home> scripts/run_tests.sh \
+    tests/tools/test_kanban_manager_seat.py \
+    tests/tools/test_kanban_tools.py \
+    tests/hermes_cli/test_kanban_board_path_priority.py -q
+...
+[ 18.2% |    14/~77 | ✓14 | ✗ 0] ✓ tests/hermes_cli/test_kanban_board_path_priority.py (14✓, 4.8s)
+[ 33.8% |    26/~77 | ✓26 | ✗ 0] ✓ tests/tools/test_kanban_manager_seat.py (12✓, 21.8s)
+[100.0% |    77/~77 | ✓80 | ✗ 0] ✓ tests/tools/test_kanban_tools.py (54✓, 62.2s)
+
+=== Summary: 3 files, 80 tests passed, 0 failed (100% complete) in 62.3s (16 workers) ===
 ```
-
-Ambos permanecem exatamente no limite da base (sem crescimento).
-
-## Testes (`scripts/run_tests.sh`)
-
-Executados com `HERMES_PYTHON=$PWD/.venv/bin/python` (ambiente de teste do checkout, construído
-com `python -m pm.build_env --source . --out .venv --group dev --group test`).
 
 | Arquivo | Resultado |
 |---|---|
-| `tests/hermes_cli/test_kanban_block_reason.py` | 16 passed |
-| `tests/hermes_cli/test_kanban_block_classify.py` | 3 passed |
-| `tests/hermes_cli/test_kanban_block_kinds.py` | 4 passed |
-| `tests/hermes_cli/test_kanban_blocked_sticky.py` | 3 passed |
-| `tests/hermes_cli/test_kanban_project_worktree.py` | 5 passed |
-| `tests/hermes_cli/test_kanban_core_functionality.py` | 24 passed |
-| `tests/hermes_cli/test_kanban_swarm.py` | 5 passed |
-| `tests/plugins/test_kanban_dashboard_plugin.py` | 40 passed |
-| `tests/gateway/test_session_kanban.py` | 8 passed |
+| `tests/tools/test_kanban_manager_seat.py` | 12 passed |
 | `tests/tools/test_kanban_tools.py` | 54 passed |
+| `tests/hermes_cli/test_kanban_board_path_priority.py` | 14 passed |
+| **Total** | **80 passed, 0 failed** |
 
-Total: 162 testes passando, 0 falhas.
+### Nota de ambiente (artefato do `home_io_guard`)
 
-Notas de ambiente:
-- Os primeiros runs usaram o test-env PM sob `~/.hermes/installs/...`; ali o `home_io_guard`
-  (`tests/home_io_guard.py`) intercepta o `os.stat`/`linecache` que o pytest faz para formatar
-  qualquer traço de falha e mascara o resultado real. Rodar com o `.venv` do próprio checkout
-  elimina o artefato; todos os arquivos acima ficam verdes.
-- Sob carga alta (`-j 8`) `tests/gateway/test_session_kanban.py` estourou o `--file-timeout`
-  padrão de 300s e `tests/tools/test_kanban_tools.py`/dashboard também; reexecutados isolados
-  (`-j 1 --file-timeout 900`) passam integralmente (8, 54 e 40 testes).
-
-## `scripts/check --base`
+Com o `HOME` real desta máquina, o run canônico de `tests/tools/test_kanban_tools.py` morre ao
+renderizar o traceback de `test_create_respects_auto_subscribe_on_create_false`: o
+`tests/home_io_guard.py` recusa o `os.stat` que o pytest faz no próprio código do venv, que fica
+sob o `~/.hermes` real (`/home/dev/.hermes/installs/.../test-environment/.../venv/...`). O teste
+não tem relação com este PR:
 
 ```
-$ python scripts/check --base 004d5e4a0cd563536559f362dcfe3d91151d8a8a
-...
-=== health (ok) ===
-code health: 13 files vs 004d5e4a0cd5: 0 blocking, 0 advisory (6.9s)
-
-scripts/check: 22 checks, FAILED: no-tmp, ruff
-exit code: 1
-```
-
-As duas falhas são **pré-existentes na base**, em arquivos que o porte não toca:
-
-```
-$ git diff --stat 004d5e4a0cd563536559f362dcfe3d91151d8a8a..HEAD -- \
-    docs/beesy/recibos/WKSAFEPATH.md \
-    tests/hermes_cli/test_kanban_pr_acceptance_provenance.py \
-    tests/hermes_cli/test_kanban_worker_safepath.py \
-    tests/ops/test_painel_deploy.py \
-    tests/tools/test_kanban_complete_metadata_schema.py
+$ git diff 562d08dc -- tests/tools/test_kanban_tools.py
 (vazio)
 ```
 
-Provado rodando as mesmas checagens no worktree da base `004d5e4a0c`:
+e as mudanças em `tools/kanban_tools.py` não tocam `_handle_create`/auto-subscribe. Rodando com
+`HOME` descartável (equivalente ao runner de CI, sem um `~/.hermes` real), o mesmo arquivo passa
+integralmente (54/54). Este é o mesmo artefato já registrado no `result.md` da base (KANBLINT2):
+com o `.venv` do próprio checkout ou com `HOME` isolado, todos os arquivos ficam verdes.
+
+## Lint
 
 ```
-# no-tmp (base)
-docs/beesy/recibos/WKSAFEPATH.md:85: File "/tmp/wsafepath.BDde3W/hermes_bootstrap.py", line 1, in <module>
-
-# ruff (base) — mesmos 6 erros
-manual-from-import  tests/hermes_cli/test_kanban_pr_acceptance_provenance.py:177:12
-manual-from-import  tests/hermes_cli/test_kanban_pr_acceptance_provenance.py:238:12
-subprocess-run-without-check  tests/hermes_cli/test_kanban_worker_safepath.py:56:12
-unused-noqa         tests/ops/test_painel_deploy.py:123:40
-quoted-annotation   tests/ops/test_painel_deploy.py:154:28
-unused-unpacked-variable  tests/tools/test_kanban_complete_metadata_schema.py:79:9
-Found 6 errors.
-exit code: 1
+$ scripts/hermes-python -m scripts.code_health.ruff_runner check \
+    tools/kanban_tools.py tests/tools/test_kanban_manager_seat.py
+All checks passed!
 ```
 
-O check `health --base` do porte está verde (0 blocking / 0 advisory). Nenhuma falha nova foi
-introduzida.
+`scripts/check` completo continua com falhas **pré-existentes na base** em arquivos que este PR
+não toca (ver seção seguinte).
+
+## `scripts/check`
+
+```
+$ scripts/check --base 562d08dc
+...
+scripts/check: 22 checks, FAILED: no-tmp, ruff
+```
+
+- `no-tmp`: `docs/beesy/recibos/WKSAFEPATH.md:85` — arquivo inalterado pelo PR.
+- `ruff`: 6 erros em `tests/hermes_cli/test_kanban_pr_acceptance_provenance.py`,
+  `tests/hermes_cli/test_kanban_worker_safepath.py`, `tests/ops/test_painel_deploy.py` e
+  `tests/tools/test_kanban_complete_metadata_schema.py` — todos inalterados pelo PR
+  (`git diff 562d08dc -- <esses arquivos>` vazio).
+- `health`/`blob-size` verdes com `--base`; sem ele, o clone shallow não tem merge-base.
 
 ## Observações
 
-- `plugins/kanban/dashboard/plugin_api.py` já convertia `ValueError` em 400 na release; o teste
-  de regressão cobre o comportamento sem precisar de mudança de código.
-- `hermes_cli/kanban.py::_cmd_create` já convertia `ValueError` em `_err(...)`; nenhum ajuste
-  extra necessário além dos dois flags novos.
-- `infra_reason` do dispatcher é f-string com contador (nunca vazio), portanto compatível com a
-  nova regra de motivo obrigatório.
+- O pin de dispatcher (`HERMES_KANBAN_TASK`/`HERMES_KANBAN_DB`) continua fechando a cerca: sob pin,
+  `board=` resolve para o mesmo DB da sessão, então `_is_cross_board_write()` é falso e o worker
+  nunca vira escritor cross-board.
+- O registro cross-board é sempre no card de origem (board da sessão), com autor persistido —
+  nunca no board de destino.

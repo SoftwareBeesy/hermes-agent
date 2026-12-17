@@ -21,7 +21,7 @@ from hermes_cli.goals import judge_goal
 from tools.registry import no_cache_check_fn, registry, tool_error
 from hermes_cli.config import cfg_get, load_config
 from tools.kanban_tools_schemas import (
-    KANBAN_ATTACH_SCHEMA,
+    KANBAN_ASSIGN_SCHEMA, KANBAN_ATTACH_SCHEMA,
     KANBAN_ATTACH_URL_SCHEMA, KANBAN_ATTACHMENTS_SCHEMA, KANBAN_BLOCK_SCHEMA, KANBAN_COMMENT_SCHEMA,
     KANBAN_COMPLETE_SCHEMA, KANBAN_CREATE_SCHEMA, KANBAN_HEARTBEAT_SCHEMA, KANBAN_LINK_SCHEMA,
     KANBAN_LIST_SCHEMA, KANBAN_REQUEST_CHANGES_SCHEMA, KANBAN_REQUEST_REVIEW_SCHEMA,
@@ -323,6 +323,90 @@ def _require_orchestrator_tool(tool_name: str) -> None:
             f"{tool_name} is orchestrator-only; dispatcher-spawned workers must use "
             "kanban_complete, kanban_request_review, kanban_request_changes, kanban_block, "
             "kanban_heartbeat, or kanban_comment for their assigned task.")
+
+
+def _session_kanban_db_path() -> str:
+    """DB path of THIS session's own board (env pin / current board, no explicit board=)."""
+    from hermes_cli import kanban_db as _kdb
+    return os.path.realpath(os.path.expanduser(str(_kdb.kanban_db_path())))
+
+
+def _board_db_path(board: Any) -> Optional[str]:
+    slug = str(board or "").strip()
+    if not slug:
+        return None
+    from hermes_cli import kanban_db as _kdb
+    return os.path.realpath(os.path.expanduser(str(_kdb.kanban_db_path(board=slug))))
+
+
+def _is_cross_board_write(board: Any) -> bool:
+    """True when an explicit board= resolves to a DIFFERENT board than this session's own.
+
+    Under a dispatcher pin (worker / delegated child) both sides resolve to the pin, so a
+    worker can never be a cross-board writer — the fence stays exactly as it is.
+    """
+    target = _board_db_path(board)
+    return target is not None and target != _session_kanban_db_path()
+
+
+def _board_label(board: Any) -> Optional[str]:
+    """JSON label for a ``board=`` arg: ``None`` stays ``None``, never the string ``"None"``."""
+    return (str(board).strip() or None) if board is not None else None
+
+
+def _require_cross_board_origin(tool_name: str, board: Any, origin_task_id: Any) -> str:
+    """Manager-seat contract: a cross-board write must name the origin card it is done for.
+
+    Validated BEFORE the mutation: the origin card has to exist on THIS session's own board
+    (``_board(None)``), otherwise the write would land on the destination and the record would
+    only explode afterwards with ``unknown task`` — an error over a write that already happened.
+    """
+    origin = str(origin_task_id or "").strip()
+    if not origin:
+        raise _Reject(
+            f"{tool_name}: board={str(board).strip()!r} is a cross-board write and needs "
+            "origin_task_id — the card on this session's own board that the write is made on "
+            "behalf of. The arm's-length record lands on that card; without it the write is "
+            "untraceable, so it is refused. Nothing was written.")
+    with _board(None) as (kb, conn):
+        exists = kb.get_task(conn, origin) is not None
+    if not exists:
+        raise _Reject(
+            f"{tool_name}: origin_task_id {origin!r} is not a card on this session's own board "
+            f"({_session_kanban_db_path()}). A cross-board write's record must land on a card "
+            "on your own board; a destination-board id or one that does not exist is refused "
+            "before anything is written. Nothing was written.")
+    return origin
+
+
+def _audit_cross_board_write(tool_name: str, *, dest_board: Any, target_task_id: str,
+                             origin_task_id: str, detail: str = "") -> None:
+    """Leave the cross-board record on the ORIGIN card (this session's own board)."""
+    body = (f"cross-board write: board={str(dest_board).strip()} tool={tool_name} "
+            f"target={target_task_id}" + (f" — {detail}" if detail else ""))
+    with _board(None) as (kb, conn):
+        kb.add_comment(conn, origin_task_id, author=_persisted_identity(), body=body)
+
+
+def _record_cross_board_write(tool_name: str, *, dest_board: Any, target_task_id: str,
+                              origin_task_id: str, detail: str = "") -> Optional[str]:
+    """Audit after the mutation; if the record fails, say the write ALREADY happened.
+
+    A plain generic error here would let the caller believe nothing changed and retry the write.
+    """
+    try:
+        _audit_cross_board_write(
+            tool_name, dest_board=dest_board, target_task_id=target_task_id,
+            origin_task_id=origin_task_id, detail=detail)
+    except Exception as exc:
+        logger.exception("%s: cross-board record failed after the write was applied", tool_name)
+        dest = _board_label(dest_board)
+        return tool_error(
+            f"{tool_name}: the write WAS ALREADY APPLIED to board={dest!r} task={target_task_id!r}, "
+            f"but the arm's-length record on origin card {origin_task_id!r} failed: {exc}. "
+            "Do NOT retry the write — it already happened; fix the origin record instead.",
+            applied=True, board=dest, task_id=target_task_id, origin_task_id=origin_task_id)
+    return None
 
 
 @contextmanager
@@ -723,6 +807,27 @@ def _handle_list(args: dict, **kw) -> str:
         return tool_error("limit must be an integer")
     _check(limit >= 1, "limit must be >= 1")
     _check(limit <= KANBAN_LIST_MAX_LIMIT, f"limit must be <= {KANBAN_LIST_MAX_LIMIT}")
+    boards = _coerce_str_list(args.get("boards"), "boards", "board slugs", strip=True)
+    if boards:
+        _check(len(boards) <= 8, "boards accepts at most 8 slugs per call")
+        rows_out: list = []
+        promoted = 0
+        truncated = False
+        for slug in boards:
+            with _board(slug) as (kb, conn):
+                promoted += kb.recompute_ready(conn)
+                rows = kb.list_tasks(
+                    conn, assignee=args.get("assignee"), status=args.get("status"),
+                    tenant=args.get("tenant"), include_archived=include_archived,
+                    limit=limit + 1)
+                truncated = truncated or len(rows) > limit
+                for task in rows[:limit]:
+                    row = _task_summary_dict(kb, conn, task)
+                    row["board"] = slug
+                    rows_out.append(row)
+        return json.dumps({"tasks": rows_out, "count": len(rows_out), "boards": boards,
+                           "limit_per_board": limit, "truncated": truncated,
+                           "promoted": promoted})
     with _board(args.get("board")) as (kb, conn):
         # Match CLI list: dependencies cleared since the last dispatcher tick
         # should be visible to orchestrators immediately.
@@ -986,9 +1091,20 @@ def _handle_comment(args: dict, **kw) -> str:
     # comment from an authoritative-looking name like ``hermes-system`` and poison the future-worker context
     # with what reads as a system directive. See #19713.
     author = _persisted_identity()
-    with _board(args.get("board")) as (kb, conn):
+    board_arg = args.get("board")
+    cross = _is_cross_board_write(board_arg)
+    if cross:
+        _require_orchestrator_tool("kanban_comment")
+        origin_id = _require_cross_board_origin("kanban_comment", board_arg, args.get("origin_task_id"))
+    with _board(board_arg) as (kb, conn):
         cid = kb.add_comment(conn, tid, author=author, body=str(body))
-        return _ok(task_id=tid, comment_id=cid)
+    if cross:
+        failure = _record_cross_board_write(
+            "kanban_comment", dest_board=board_arg, target_task_id=str(tid),
+            origin_task_id=origin_id, detail="comment")
+        if failure:
+            return failure
+    return _ok(task_id=tid, comment_id=cid)
 
 
 def _store_attachment(board, tid, filename, data, content_type) -> str:
@@ -1308,10 +1424,43 @@ def _handle_link(args: dict, **kw) -> str:
                    **({"gated_by": parent_id} if gated else {}))
 
 
+@_kanban_handler("kanban_assign")
+def _handle_assign(args: dict, **kw) -> str:
+    """Assign/reassign a task (manager seat; dispatcher workers do not have this tool)."""
+    _reject_delegated_child_mutation("kanban_assign")
+    _require_orchestrator_tool("kanban_assign")
+    tid = str(args.get("task_id") or "").strip()
+    _check(tid, "task_id is required")
+    raw = args.get("assignee")
+    _check(raw is not None, "assignee is required (empty string unassigns)")
+    assignee = str(raw).strip() or None
+    board_arg = args.get("board")
+    cross = _is_cross_board_write(board_arg)
+    if cross:
+        origin_id = _require_cross_board_origin("kanban_assign", board_arg, args.get("origin_task_id"))
+    with _board(board_arg) as (kb, conn):
+        try:
+            ok = kb.assign_task(conn, tid, assignee)
+        except RuntimeError as exc:  # claimed by a live run
+            raise _Reject(str(exc))
+    _check(ok, f"unknown task {tid}")
+    if cross:
+        detail = f"assignee={assignee or '(unassigned)'}"
+        reason = _redact_opt(args.get("reason"))
+        if reason:
+            detail += f" reason={reason}"
+        failure = _record_cross_board_write(
+            "kanban_assign", dest_board=board_arg, target_task_id=tid,
+            origin_task_id=origin_id, detail=detail)
+        if failure:
+            return failure
+    return _ok(task_id=tid, assignee=assignee, board=_board_label(board_arg))
+
+
 # --- Registration (order preserved: it is the order tools appear in the schema) ---
 
-# kanban_list / kanban_unblock route the board and are hidden from task workers.
-_ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock"})
+# kanban_list / kanban_unblock / kanban_assign route the board and are hidden from task workers.
+_ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock", "kanban_assign"})
 _TOOLS = (
     ("kanban_show", KANBAN_SHOW_SCHEMA, _handle_show, "📋"),
     ("kanban_list", KANBAN_LIST_SCHEMA, _handle_list, "📋"),
@@ -1327,7 +1476,8 @@ _TOOLS = (
     ("kanban_attachments", KANBAN_ATTACHMENTS_SCHEMA, _handle_attachments, "📎"),
     ("kanban_create", KANBAN_CREATE_SCHEMA, _handle_create, "➕"),
     ("kanban_unblock", KANBAN_UNBLOCK_SCHEMA, _handle_unblock, "▶"),
-    ("kanban_link", KANBAN_LINK_SCHEMA, _handle_link, "🔗"))
+    ("kanban_link", KANBAN_LINK_SCHEMA, _handle_link, "🔗"),
+    ("kanban_assign", KANBAN_ASSIGN_SCHEMA, _handle_assign, "👤"))
 
 for _name, _sch, _handler, _emoji in _TOOLS:
     _gate = _check_kanban_orchestrator_mode if _name in _ORCHESTRATOR_TOOLS else _check_kanban_mode
