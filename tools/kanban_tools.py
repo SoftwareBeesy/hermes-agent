@@ -349,15 +349,33 @@ def _is_cross_board_write(board: Any) -> bool:
     return target is not None and target != _session_kanban_db_path()
 
 
+def _board_label(board: Any) -> Optional[str]:
+    """JSON label for a ``board=`` arg: ``None`` stays ``None``, never the string ``"None"``."""
+    return (str(board).strip() or None) if board is not None else None
+
+
 def _require_cross_board_origin(tool_name: str, board: Any, origin_task_id: Any) -> str:
-    """Manager-seat contract: a cross-board write must name the origin card it is done for."""
+    """Manager-seat contract: a cross-board write must name the origin card it is done for.
+
+    Validated BEFORE the mutation: the origin card has to exist on THIS session's own board
+    (``_board(None)``), otherwise the write would land on the destination and the record would
+    only explode afterwards with ``unknown task`` — an error over a write that already happened.
+    """
     origin = str(origin_task_id or "").strip()
     if not origin:
         raise _Reject(
             f"{tool_name}: board={str(board).strip()!r} is a cross-board write and needs "
             "origin_task_id — the card on this session's own board that the write is made on "
             "behalf of. The arm's-length record lands on that card; without it the write is "
-            "untraceable, so it is refused.")
+            "untraceable, so it is refused. Nothing was written.")
+    with _board(None) as (kb, conn):
+        exists = kb.get_task(conn, origin) is not None
+    if not exists:
+        raise _Reject(
+            f"{tool_name}: origin_task_id {origin!r} is not a card on this session's own board "
+            f"({_session_kanban_db_path()}). A cross-board write's record must land on a card "
+            "on your own board; a destination-board id or one that does not exist is refused "
+            "before anything is written. Nothing was written.")
     return origin
 
 
@@ -368,6 +386,27 @@ def _audit_cross_board_write(tool_name: str, *, dest_board: Any, target_task_id:
             f"target={target_task_id}" + (f" — {detail}" if detail else ""))
     with _board(None) as (kb, conn):
         kb.add_comment(conn, origin_task_id, author=_persisted_identity(), body=body)
+
+
+def _record_cross_board_write(tool_name: str, *, dest_board: Any, target_task_id: str,
+                              origin_task_id: str, detail: str = "") -> Optional[str]:
+    """Audit after the mutation; if the record fails, say the write ALREADY happened.
+
+    A plain generic error here would let the caller believe nothing changed and retry the write.
+    """
+    try:
+        _audit_cross_board_write(
+            tool_name, dest_board=dest_board, target_task_id=target_task_id,
+            origin_task_id=origin_task_id, detail=detail)
+    except Exception as exc:
+        logger.exception("%s: cross-board record failed after the write was applied", tool_name)
+        dest = _board_label(dest_board)
+        return tool_error(
+            f"{tool_name}: the write WAS ALREADY APPLIED to board={dest!r} task={target_task_id!r}, "
+            f"but the arm's-length record on origin card {origin_task_id!r} failed: {exc}. "
+            "Do NOT retry the write — it already happened; fix the origin record instead.",
+            applied=True, board=dest, task_id=target_task_id, origin_task_id=origin_task_id)
+    return None
 
 
 @contextmanager
@@ -1060,9 +1099,11 @@ def _handle_comment(args: dict, **kw) -> str:
     with _board(board_arg) as (kb, conn):
         cid = kb.add_comment(conn, tid, author=author, body=str(body))
     if cross:
-        _audit_cross_board_write(
+        failure = _record_cross_board_write(
             "kanban_comment", dest_board=board_arg, target_task_id=str(tid),
             origin_task_id=origin_id, detail="comment")
+        if failure:
+            return failure
     return _ok(task_id=tid, comment_id=cid)
 
 
@@ -1408,10 +1449,12 @@ def _handle_assign(args: dict, **kw) -> str:
         reason = _redact_opt(args.get("reason"))
         if reason:
             detail += f" reason={reason}"
-        _audit_cross_board_write(
+        failure = _record_cross_board_write(
             "kanban_assign", dest_board=board_arg, target_task_id=tid,
             origin_task_id=origin_id, detail=detail)
-    return _ok(task_id=tid, assignee=assignee, board=(str(board_arg).strip() or None))
+        if failure:
+            return failure
+    return _ok(task_id=tid, assignee=assignee, board=_board_label(board_arg))
 
 
 # --- Registration (order preserved: it is the order tools appear in the schema) ---

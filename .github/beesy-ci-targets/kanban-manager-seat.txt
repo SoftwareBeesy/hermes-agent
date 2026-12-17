@@ -3,4 +3,3 @@
 tests/tools/test_kanban_manager_seat.py
 tests/tools/test_kanban_tools.py
 tests/hermes_cli/test_kanban_board_path_priority.py
-tests/hermes_cli/test_kanban_boards.py
