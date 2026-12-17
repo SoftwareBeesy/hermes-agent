@@ -122,6 +122,9 @@ KANBAN_LIST_SCHEMA = _schema(
         "tenant": _prop("string", "Optional tenant/project namespace filter."),
         "include_archived": _prop("boolean", "Include archived tasks. Defaults to false."),
         "limit": _prop("integer", "Optional maximum rows to return (default 50, max 200)."),
+        "boards": {"type": "array", "items": {"type": "string"},
+                   "description": "Read several boards in one call (max 8 slugs). Each row is "
+                                  "tagged with its board. Takes precedence over board=."},
     },
     [],
 )
@@ -359,6 +362,11 @@ KANBAN_COMMENT_SCHEMA = _schema(
                 "kanban_list to discover ids."
         )),
         "body": _prop("string", "Markdown-supported comment body."),
+        "origin_task_id": _prop(
+            "string",
+            "Required when board=<slug> is another board than this session's own: the card on this "
+            "session's board that the cross-board comment is made on behalf of. The cross-board "
+            "record is written there."),
     },
     ["task_id", "body"],
 )
@@ -606,4 +614,24 @@ KANBAN_LINK_SCHEMA = _schema(
         "child_id":  {"type": "string", "description": "Child task id."},
     },
     ["parent_id", "child_id"],
+)
+
+KANBAN_ASSIGN_SCHEMA = _schema(
+    "kanban_assign",
+    "Assign or reassign a task to a profile. Orchestrator-only (manager seat): "
+    "dispatcher-spawned task workers never see this tool. Pass board=<slug> to assign on "
+    "another board — a cross-board write then REQUIRES origin_task_id, and the record lands "
+    "as a comment on that origin card naming the destination board.",
+    {
+        "task_id": _prop("string", "Task id to assign."),
+        "assignee": _prop("string", "Profile to assign to that task. An empty string unassigns it."),
+        "board": _board_schema_prop(),
+        "origin_task_id": _prop(
+            "string",
+            "Required when board=<slug> is another board than this session's own: the card on "
+            "this session's board that the assignment is done on behalf of. The cross-board "
+            "record is written there."),
+        "reason": _prop("string", "Optional one-line reason, copied into the cross-board record."),
+    },
+    ["task_id", "assignee"],
 )
