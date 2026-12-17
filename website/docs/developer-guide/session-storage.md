@@ -445,10 +445,18 @@ and when a process serves more databases than `bancos_cobertos`
 (`read_pool_process_max // read_pool_max`) a `read_pool_overcommit` WARNING names
 `bancos_degradados` and the `HERMES_STATE_READ_POOL_PROCESS_MAX` value that would cover all
 of them. Dimension from the profiles the process really serves:
-`process_max = read_pool_max × bancos`. On 17/12/2026 the fleet gateway served **73**
-`state.db` databases (1108 of 4096 descriptors in use), so covering every database at the
-default 8 reads each needs `HERMES_STATE_READ_POOL_PROCESS_MAX >= 584` — still bounded by the
-descriptor headroom, which is the real ceiling. These ceilings bound only the descriptors this
+`process_max = read_pool_max × bancos`. This is an operational observation from 17/12/2026 on one
+fleet host, a single `hermes-gateway.service` process — not a repository invariant. On that day
+that gateway served **73** `state.db` databases (1108 of 4096 descriptors in use), so covering
+every database at the default 8 reads each needs
+`HERMES_STATE_READ_POOL_PROCESS_MAX >= 584` (8 × 73) — still bounded by the descriptor headroom,
+which is the real ceiling. To remeasure on your own process, find its `<pid>` and run
+`ls -l /proc/<pid>/fd | grep -c 'state\.db'` for the databases it serves,
+`ls /proc/<pid>/fd | wc -l` for the descriptors in use, and
+`grep 'Max open files' /proc/<pid>/limits` for the headroom; the `read_pool_overcommit` lines that
+name the shortfall come from `journalctl --user -u hermes-gateway.service`. It is a snapshot of one
+host on one day (the count tracks the profile fleet), so whoever dimensions measures their own
+process. These ceilings bound only the descriptors this
 process opens for reads; backups, restores and copies made by other tools are unaffected.
 
 ### Kanban workers that lose the owner

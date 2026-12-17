@@ -1237,12 +1237,12 @@ def _classify_dead_worker_exit(
         # The owner/gateway fault outlived the worker's wait: requeue like rate_limited — never
         # the breaker, never the card's failure budget. The worker's own log line (with ``drops=``)
         # names the host condition for the board and the next attempt; the exit code is enough
-        # when the log is gone.
+        # when the log is gone, and the drop count is unknown when the log is unreadable.
         reason = _owner_lost_reason(task_id, board=board) if task_id else ""
         error_text = (
             f"worker lost the gateway: {reason}"
             if reason else
-            f"worker lost the gateway after 0 drops (exit {code})"
+            f"worker lost the gateway (exit {code}); worker log unreadable"
         )
         return _DeadWorker(
             kind, code, error_text, "rate_limited",
