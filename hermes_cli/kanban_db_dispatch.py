@@ -343,6 +343,8 @@ def _exit_code_kind(code: int) -> tuple[str, int]:
         return ("clean_exit", 0)
     if code == _kb.KANBAN_RATE_LIMIT_EXIT_CODE:
         return ("rate_limited", code)
+    if code == _kb.KANBAN_OWNER_LOST_EXIT_CODE:
+        return ("owner_lost", code)
     if code == _kb.KANBAN_TERMINAL_PROVIDER_EXIT_CODE:
         return ("terminal_provider", code)
     return ("nonzero_exit", code)
@@ -367,6 +369,21 @@ def _worker_log_exit_code(task_id: str, board: Optional[str] = None) -> Optional
         return None
     matches = _EXIT_TRAILER_RE.findall(raw or "")
     return int(matches[-1]) if matches else None
+
+
+def _owner_lost_reason(task_id: str, board: Optional[str] = None) -> str:
+    """The worker's own ``KANBAN_OWNER_LOST`` line (reason + drops), or "" when unreadable.
+
+    The worker writes it to its log right before exiting 74; the exit code alone already
+    books the host fault, this is what names the drops in the board diagnostic.
+    """
+    try:
+        raw = _kb.read_worker_log(task_id, tail_bytes=4000, board=board)
+    except Exception:
+        return ""
+    pattern = re.compile(r"^.*" + re.escape(_kb.KANBAN_OWNER_LOST_MARKER) + r":.*$", re.MULTILINE)
+    matches = pattern.findall(raw or "")
+    return matches[-1].strip() if matches else ""
 
 
 def reap_worker_zombies() -> list[int]:
@@ -1214,6 +1231,22 @@ def _classify_dead_worker_exit(
             f"pid {pid} exited rate-limited (quota wall) — requeued without counting a failure",
             "rate_limited",
             {"pid": pid, "claimer": claimer, "exit_code": code},
+            rate_limited=True,
+        )
+    if kind == "owner_lost":
+        # The owner/gateway fault outlived the worker's wait: requeue like rate_limited — never
+        # the breaker, never the card's failure budget. The worker's own log line (with ``drops=``)
+        # names the host condition for the board and the next attempt; the exit code is enough
+        # when the log is gone.
+        reason = _owner_lost_reason(task_id, board=board) if task_id else ""
+        error_text = (
+            f"worker lost the gateway: {reason}"
+            if reason else
+            f"worker lost the gateway after 0 drops (exit {code})"
+        )
+        return _DeadWorker(
+            kind, code, error_text, "rate_limited",
+            {"pid": pid, "claimer": claimer, "exit_kind": kind, "exit_code": code, "owner_lost": True},
             rate_limited=True,
         )
     if kind == "terminal_provider":

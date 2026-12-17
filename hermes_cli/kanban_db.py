@@ -311,6 +311,14 @@ KANBAN_RATE_LIMIT_EXIT_CODE = 75
 # the FIRST occurrence instead of spending ``failure_limit`` identical spawns. 78 == BSD EX_CONFIG.
 KANBAN_TERMINAL_PROVIDER_EXIT_CODE = 78
 
+# Worker exit "lost the profile owner": the gateway socket kept dropping (or stayed silent) past
+# the worker's owner wait, so the attempt never got an answer — a host fault, not the card's. The
+# worker writes ``KANBAN_OWNER_LOST_MARKER`` plus the reason to its own log before exiting 74, so
+# the compiler/director can book the host failure from the log as well. The dispatcher treats it
+# like a rate-limited requeue (never a card failure, never the breaker). 74 == BSD EX_IOERR.
+KANBAN_OWNER_LOST_EXIT_CODE = 74
+KANBAN_OWNER_LOST_MARKER = "KANBAN_OWNER_LOST"
+
 
 def _resolve_crash_grace_seconds() -> int:
     """``HERMES_KANBAN_CRASH_GRACE_SECONDS`` (0 = immediate, for tests) else default."""

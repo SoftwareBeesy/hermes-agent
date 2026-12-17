@@ -406,6 +406,67 @@ store waits up to `_WRITE_PATIENCE_S`; a read-only open waits its
 `_READ_BUSY_TIMEOUT_S` (5 s) read budget once. If the lock outlasts that, the dashboard
 answers 503 (busy), not 500.
 
+### Read pool limits and metrics
+
+Read connections per database and per process are tunable. They are read once, when
+`persistence/sqlite/_state/readpool.py` is imported; the defaults preserve the previous
+behaviour. A value that is not an integer (or is below its minimum: `1` for the two
+ceilings, `0` for the stats interval) is ignored with one WARNING naming the variable and
+the ignored value.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HERMES_STATE_READ_POOL_MAX` | `8` | read connections for one `state.db` |
+| `HERMES_STATE_READ_POOL_PROCESS_MAX` | `24` | read connections across every `state.db` the process opens |
+| `HERMES_STATE_READ_POOL_STATS_SECONDS` | `300` | interval of the `read_pool_stats` INFO line; `0` disables it |
+
+The descriptor-headroom guard (`_fd_headroom_ok`) still has the final say: lowering the
+ceilings never bypasses it, and raising them only adds permits when the process can spare
+the descriptors. Inside a process the read pool sends work to one `state.db` and, through
+another gate, to all `state.db` files together.
+
+On the first open of a database the process logs one line with the effective sizing:
+
+```
+read_pool_limits read_pool_max=8 read_pool_process_max=24 bancos_cobertos=3
+```
+
+At most once per `HERMES_STATE_READ_POOL_STATS_SECONDS` the acquire path logs the queue
+state (there is no timer thread; a quiet process emits nothing):
+
+```
+read_pool_stats db_abertos=3 read_permits_em_uso=1 esperas_por_escritor=0 read_pool_max=8 process_max=24
+```
+
+`db_abertos` counts open read budgets, `read_permits_em_uso` counts process permits held now,
+and `esperas_por_escritor` counts reads that fell back to the locked writer connection
+because no permit was available. The `read pool at capacity` WARNING carries the same fields,
+and when a process serves more databases than `bancos_cobertos`
+(`read_pool_process_max // read_pool_max`) a `read_pool_overcommit` WARNING names
+`bancos_degradados` and the `HERMES_STATE_READ_POOL_PROCESS_MAX` value that would cover all
+of them. Dimension from the profiles the process really serves:
+`process_max = read_pool_max × bancos`. On 17/12/2026 the fleet gateway served **73**
+`state.db` databases (1108 of 4096 descriptors in use), so covering every database at the
+default 8 reads each needs `HERMES_STATE_READ_POOL_PROCESS_MAX >= 584` — still bounded by the
+descriptor headroom, which is the real ceiling. These ceilings bound only the descriptors this
+process opens for reads; backups, restores and copies made by other tools are unaffected.
+
+### Kanban workers that lose the owner
+
+A worker dispatched to a profile owner retries a dropped gateway socket and resumes the same
+attempt. If the owner stays silent past `OWNER_WAIT_S` (180 s), the worker writes one line to
+its own log and exits `74`:
+
+```
+KANBAN_OWNER_LOST: Kanban owner silent for 180s: ... (drops=4, silencio=180s)
+```
+
+`74` is `KANBAN_OWNER_LOST_EXIT_CODE`. It is a host fault, not the card's: the dispatcher
+requeues the attempt on the same neutral path as exit `75` (provider rate-limited), so it
+never increments `consecutive_failures` and never trips the breaker. The worker's line is
+quoted into the board error/diagnostic; exit `78` (terminal provider error) keeps its own
+meaning.
+
 
 ## Common Operations
 
