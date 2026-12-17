@@ -78,7 +78,10 @@ def _heading_text(line: str) -> Optional[str]:
 
 def _is_state_heading(line: str) -> bool:
     body = _heading_text(line)
-    return body is not None and _norm(body) in _HEADING_KEYS
+    if body is None:
+        return False
+    normalized = _norm(body)
+    return any(normalized.startswith(key) for key in _HEADING_KEYS)
 
 
 def _normalize_value(raw: str) -> str:
@@ -88,24 +91,32 @@ def _normalize_value(raw: str) -> str:
     return value
 
 
-def parse_work_state(text: str) -> Optional[dict[str, str]]:
-    """Parse the work-state block out of ``text``.
+@dataclass(frozen=True)
+class _StateBlock:
+    """The exact line span a work-state block occupies, plus its parsed fields."""
 
-    ``None`` when there is no state heading at all. Otherwise a dict keyed by
-    canonical label holding only the fields present; a present-but-empty field
-    (``nenhum``/``nenhuma``/``-``) is stored as ``""`` so the renderer can tell
-    it from an absent field. Unknown labels inside the block are ignored.
+    start: int
+    end: int
+    fields: dict[str, str]
+
+
+def _scan_work_state(lines: Sequence[str]) -> Optional[_StateBlock]:
+    """Locate the first work-state block and the region ``parse_work_state`` reads.
+
+    ``end`` is exclusive and stops at the first line that is not part of the
+    block (another heading, a paragraph, an unknown bullet); trailing blank
+    lines between the block and that line are included so removal does not leave
+    a gap. Parsing and stripping share this one scan so they cannot diverge.
     """
-    if not text:
-        return None
-    lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if _is_state_heading(line)), None)
     if start is None:
         return None
 
     fields: dict[str, str] = {}
     last_key: Optional[str] = None
-    for line in lines[start + 1:]:
+    end = start + 1
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
         if line.strip().startswith("#"):
             break
         if not line.strip():
@@ -116,34 +127,50 @@ def parse_work_state(text: str) -> Optional[dict[str, str]]:
             label, sep, value = content.partition(":")
             key = _ALIASES.get(_norm(label)) if sep else None
             if key is None:
-                last_key = None
-                continue
+                break
             fields[key] = _normalize_value(value)
             last_key = key
+            end = index + 1
             continue
         if line[:1].isspace() and last_key is not None:
             fields[last_key] = f"{fields[last_key]}\n{line.strip()}".strip()
+            end = index + 1
             continue
-        last_key = None
-    return fields
+        break
+    while end < len(lines) and not lines[end].strip():
+        end += 1
+    return _StateBlock(start=start, end=end, fields=fields)
+
+
+def parse_work_state(text: str) -> Optional[dict[str, str]]:
+    """Parse the work-state block out of ``text``.
+
+    ``None`` when there is no state heading at all. Otherwise a dict keyed by
+    canonical label holding only the fields present; a present-but-empty field
+    (``nenhum``/``nenhuma``/``-``) is stored as ``""`` so the renderer can tell
+    it from an absent field. Unknown labels end the block and are ignored.
+    """
+    if not text:
+        return None
+    block = _scan_work_state(text.splitlines())
+    return None if block is None else block.fields
 
 
 def strip_work_state(text: Optional[str]) -> str:
     """Return ``text`` with its first work-state block removed.
 
-    Used by the context renderer so a body that carries state does not repeat it
-    under ``## Body`` (the state section is its single rendering).
+    Only the region ``parse_work_state`` consumes is removed; text that is not
+    part of the block (a paragraph after it, another section) stays intact and
+    in order. Used by the context renderer so a body that carries state does not
+    repeat it under ``## Body`` (the state section is its single rendering).
     """
     if not text:
         return text or ""
     lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if _is_state_heading(line)), None)
-    if start is None:
+    block = _scan_work_state(lines)
+    if block is None:
         return text
-    end = start + 1
-    while end < len(lines) and not lines[end].strip().startswith("#"):
-        end += 1
-    remaining = lines[:start] + lines[end:]
+    remaining = lines[:block.start] + lines[block.end:]
     return "\n".join(remaining).strip("\n")
 
 

@@ -19,10 +19,11 @@ from hermes_cli.kanban_work_state import (
     is_state_comment,
     missing_fields,
     parse_work_state,
+    strip_work_state,
 )
 
 STATE_HEADING = "## Estado de trabalho"
-SECTION_HEADING = "## Estado de trabalho (leia antes de qualquer ferramenta)"
+SECTION_HEADING = STATE_HEADING
 
 FIELD_VALUES = {
     "objetivo": "entregar o endpoint de pedidos",
@@ -188,3 +189,53 @@ def test_card_without_state_renders_unchanged(conn):
     assert "## Body" in ctx
     assert "## Comment thread" in ctx
     assert "comentário comum" in ctx
+
+
+# ---------------------------------------------------------------------------
+# strip_work_state removes only the parsed block, never the body around it
+# ---------------------------------------------------------------------------
+
+
+def test_strip_work_state_keeps_text_outside_the_block(conn):
+    block = _block({field: field for field in CANONICAL_FIELDS})
+    paragraph = "Contexto original do card."
+    bodies = {
+        "top": f"{block}\n\n{paragraph}\n",
+        "middle": f"Introdução.\n\n{block}\n\n{paragraph}\n",
+        "end": f"{paragraph}\n\n{block}\n",
+    }
+
+    for placement, body in bodies.items():
+        stripped = strip_work_state(body)
+        assert paragraph in stripped, placement
+        assert STATE_HEADING not in stripped, placement
+        assert "- objetivo:" not in stripped, placement
+
+    assert strip_work_state("corpo sem bloco\n") == "corpo sem bloco\n"
+
+    task_id = kb.create_task(conn, title="retomada", body=bodies["top"])
+    ctx = kb.build_worker_context(conn, task_id)
+    assert paragraph in ctx
+    assert ctx.count(STATE_HEADING) == 1
+
+
+# ---------------------------------------------------------------------------
+# the rendered section round-trips: a worker can copy it back as a comment
+# ---------------------------------------------------------------------------
+
+
+def test_rendered_state_section_round_trips_as_new_snapshot(conn):
+    body = _block({field: field for field in CANONICAL_FIELDS})
+    task_id = kb.create_task(conn, title="retomada", body=body)
+
+    first_ctx = kb.build_worker_context(conn, task_id)
+    section = _state_section(first_ctx)
+    assert section.startswith(STATE_HEADING)
+
+    kb.add_comment(conn, task_id, "copying-worker", section)
+    second_ctx = kb.build_worker_context(conn, task_id)
+
+    assert "fonte: comentário de `copying-worker`" in second_ctx
+    assert second_ctx.count(STATE_HEADING) == 1
+    for field in CANONICAL_FIELDS:
+        assert second_ctx.count(f"- {field}:") == 1, field

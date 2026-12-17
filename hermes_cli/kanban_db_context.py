@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import hermes_cli.kanban_db as _kb
 from hermes_cli.kanban_work_state import (
+    WORK_STATE_HEADING,
     WorkState,
     find_work_state,
     missing_fields,
@@ -135,15 +136,11 @@ def _ctx_work_state(lines: list[str], task: Task, comments: list[Comment], now: 
     if state is None:
         return
     missing = missing_fields(state.fields)
-    lines.append("## Estado de trabalho (leia antes de qualquer ferramenta)")
-    lines.append("")
-    if state.source == "body":
-        lines.append("fonte: corpo do card")
-    else:
-        author = (state.author or "").replace("`", "")
-        age = _relative_age(state.written_at, now)
-        stamp = f" em {age}" if age else ""
-        lines.append(f"fonte: comentário de `{author}`{stamp}")
+    # The literal heading is what the protocol tells workers to write, so a
+    # worker that copies this section back as a comment is still parseable; the
+    # "read before any tool" hint and the source stamp live after the fields so
+    # they never sit between the heading and the block parser's fields.
+    lines.append(WORK_STATE_HEADING)
     lines.append("")
     capped = WorkState(
         fields={
@@ -155,6 +152,16 @@ def _ctx_work_state(lines: list[str], task: Task, comments: list[Comment], now: 
         written_at=state.written_at,
     )
     lines.extend(render_work_state(capped, missing))
+    lines.append("")
+    if state.source == "body":
+        lines.append("fonte: corpo do card")
+    else:
+        author = (state.author or "").replace("`", "")
+        age = _relative_age(state.written_at, now)
+        stamp = f" em {age}" if age else ""
+        lines.append(f"fonte: comentário de `{author}`{stamp}")
+    lines.append("")
+    lines.append("(leia antes de qualquer ferramenta)")
     lines.append("")
 
 
