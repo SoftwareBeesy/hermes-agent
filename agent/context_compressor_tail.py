@@ -1,5 +1,5 @@
-"""Lean-mode stale-tail demotion for ContextCompressor (old tail tool results become one-line recovery stubs), and
-the Skill Safety Rule the compaction handoff carries whenever its transcript holds a skill prune marker."""
+"""ContextCompressor's tail helpers: lean-mode tool-result demotion, summary-input stubs and ceiling cap, and the
+Skill Safety Rule the compaction handoff carries whenever its transcript holds a skill prune marker."""
 
 from __future__ import annotations
 
@@ -10,6 +10,33 @@ from typing import Any
 # (the tool-group alignment floor otherwise keeps ~32K of tool output alive).
 _LEAN_TAIL_KEEP_TOOL_ROUNDS = 6
 _LEAN_TAIL_DEMOTE_MIN_CHARS = 1_500
+
+_PATH_MENTION_RE = re.compile(r"(?:/|~/?|[A-Za-z]:\\)[^\s`'\")\]}<>]+")
+
+
+def _dedupe_append(items: list[str], value: str, *, limit: int) -> None:
+    value = value.strip()
+    if value and value not in items and len(items) < limit:
+        items.append(value)
+
+
+def _collect_path_mentions(text: str, relevant_files: list[str], *, limit: int = 12) -> None:
+    for match in _PATH_MENTION_RE.findall(text):
+        _dedupe_append(relevant_files, match.rstrip(".,:;"), limit=limit)
+
+
+def _collect_paths_from_jsonish(obj: Any, relevant_files: list[str]) -> None:
+    """Harvest path-like values (known keys + inline mentions) from parsed tool arguments."""
+    if isinstance(obj, dict):
+        for key, val in obj.items():
+            if key in {"path", "workdir", "file_path", "output_path"} and isinstance(val, str):
+                _dedupe_append(relevant_files, val, limit=12)
+            _collect_paths_from_jsonish(val, relevant_files)
+    elif isinstance(obj, list):
+        for val in obj:
+            _collect_paths_from_jsonish(val, relevant_files)
+    elif isinstance(obj, str):
+        _collect_path_mentions(obj, relevant_files)
 
 
 # Matches what ``_lean_recovery_stub`` emits, so later passes treat a demoted row as already summarised: with a session
@@ -54,6 +81,130 @@ def _lean_recovery_stub(tool_name: str, content_len: int, session_id: str) -> st
         f"[{tool_name or 'tool'} output demoted at compaction — {content_len:,} "
         f"chars preserved in session history.{hint}]"
     )
+
+
+def summary_input_tool_stub(tool_name: str, tool_args: str, content: str) -> str | None:
+    """One-line stub for a bulky tool result on its way into the summarizer, else None.
+
+    Only ``skill_view`` bodies, ``search_files`` results and ``read_file`` *directory listings* qualify:
+    each is reproducible with one call, so its full body is prompt weight without being summary
+    substance. A ``read_file`` of a real file stays whole (its content may be what the summary must
+    carry), as do failures, already-demoted stubs, and anything under the demotion floor. The skill
+    stub keeps the canonical reload marker so :func:`_collect_ghosted_skill_names` still finds the name.
+    """
+    from agent.context_compressor import (
+        _is_summary_stub, _json_dict, _result_failure_suffix, _skill_pruned_marker, _str_arg,
+    )
+
+    if not isinstance(content, str) or len(content) <= _LEAN_TAIL_DEMOTE_MIN_CHARS:
+        return None
+    if _result_failure_suffix(content) or _is_summary_stub(content) or is_demoted_stub(content):
+        return None
+    args = _json_dict(tool_args)
+    if tool_name == "skill_view":
+        skill = _str_arg(args, "name")
+        return f"[skill_view] name={skill} ({len(content):,} chars) {_skill_pruned_marker(skill)}" if skill else None
+    if tool_name == "search_files":
+        count = m.group(1) if (m := re.search(r'"total_count"\s*:\s*(\d+)', content)) else "?"
+        return (
+            f"[search_files] {_str_arg(args, 'target', 'content')} search for "
+            f"'{_str_arg(args, 'pattern', '?')}' in {_str_arg(args, 'path', '.')} -> {count} matches; "
+            "re-run `search_files` to recover."
+        )
+    if tool_name == "read_file":
+        payload = _json_dict(content)
+        if payload.get("is_directory") is not True:
+            return None
+        total = payload.get("total_entries")
+        count = f"{total:,}" if isinstance(total, int) and not isinstance(total, bool) else "?"
+        where = _str_arg(args, "path") or str(payload.get("path") or "?")
+        return f"[read_file] {where} is a directory ({count} entries); re-run `read_file` on the directory to recover."
+    return None
+
+
+def _protected_summary_headings() -> tuple[str, ...]:
+    """Headings of the deterministic handoff blocks appended after the model text."""
+    from agent.context_compressor import (
+        _LEAN_ANCHOR_HEADING, _LEAN_RECOVERY_HEADING, _LEAN_USER_MESSAGES_HEADING,
+        _PRUNED_SKILLS_SECTION_HEADING,
+    )
+    return (
+        _PRUNED_SKILLS_SECTION_HEADING, _LEAN_ANCHOR_HEADING, _LEAN_USER_MESSAGES_HEADING,
+        _LEAN_RECOVERY_HEADING, SKILL_SAFETY_HEADING,
+    )
+
+
+def _split_protected_sections(summary: str) -> tuple[str, list[str]]:
+    """``(mutable body, protected blocks)``: each block starts at a known heading line and runs to the
+    next protected heading, so a size cap never cuts through one."""
+    starts = sorted({
+        m.start()
+        for heading in _protected_summary_headings()
+        for m in re.finditer(r"(?m)^" + re.escape(heading), summary)
+    })
+    if not starts:
+        return summary, []
+    ends = [*starts[1:], len(summary)]
+    return summary[:starts[0]].rstrip(), [summary[start:end].strip("\n") for start, end in zip(starts, ends)]
+
+
+def _cap_summary_text(summary: str, token_limit: int) -> str:
+    """``summary`` as head + elision marker + tail within ``token_limit``, keeping protected blocks whole.
+
+    Budgets are checked with :func:`estimate_tokens_rough` (UTF-8 bytes, CJK per char), not
+    ``len()``: the invariant the callers assert is that estimator, and non-ASCII text can carry more
+    tokens than its char count suggests. The char budget is found by binary search because the
+    estimator is monotonic in the retained head/tail length.
+    """
+    from agent.compression_marker import ELISION_MARKER_MAX_LEN, elide_middle
+    from agent.model_metadata import CHARS_PER_TOKEN, estimate_tokens_rough
+
+    body, blocks = _split_protected_sections(summary)
+    tail_text = "".join("\n\n" + block for block in blocks)
+    token_budget = token_limit - estimate_tokens_rough(tail_text) - 1  # one token of ceil() slack
+    if not body:
+        return tail_text
+    if token_budget <= 0:
+        return elide_middle(body, 0, 0) + tail_text
+
+    def render(char_budget: int) -> str:
+        if char_budget <= ELISION_MARKER_MAX_LEN:
+            return elide_middle(body, 0, 0) + tail_text
+        head = (char_budget - ELISION_MARKER_MAX_LEN) * 2 // 3
+        tail = char_budget - ELISION_MARKER_MAX_LEN - head
+        return elide_middle(body, head, tail) + tail_text
+
+    low, high, best = 0, token_budget * CHARS_PER_TOKEN, render(0)
+    while low <= high:
+        mid = (low + high) // 2
+        candidate = render(mid)
+        if estimate_tokens_rough(candidate) <= token_limit:
+            best, low = candidate, mid + 1
+        else:
+            high = mid - 1
+    return best
+
+
+def cap_summary_to_ceiling(
+    summary: str, token_limit: int, skill_names: list[str] | tuple[str, ...] = (),
+) -> str:
+    """Cap a finished handoff at ``token_limit`` estimated tokens, keeping tail blocks and prune markers.
+
+    A summary already inside the ceiling is returned byte-for-byte. Otherwise the body is elided to
+    head + marker + tail and the protected blocks are reattached whole; any ``[SKILL_PRUNED: ...]``
+    marker the cut removed (including one only the model's own text carried) is re-injected after.
+    """
+    from agent.context_compressor import _extract_pruned_skill_names, _reinject_pruned_skill_markers
+    from agent.model_metadata import estimate_tokens_rough
+
+    if estimate_tokens_rough(summary) <= token_limit:
+        return summary
+    names = list(dict.fromkeys([*skill_names, *_extract_pruned_skill_names(summary)]))
+    capped = _cap_summary_text(summary, token_limit)
+    if not names:
+        return capped
+    reinjected = _reinject_pruned_skill_markers(capped, names)
+    return reinjected if estimate_tokens_rough(reinjected) <= token_limit else _cap_summary_text(reinjected, token_limit)
 
 
 def skill_view_names_by_call_id(messages: list[dict[str, Any]]) -> dict[str, str]:

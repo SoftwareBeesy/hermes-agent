@@ -41,6 +41,7 @@ from agent.conversation_compression_scaffolding import is_user_role_scaffolding
 from agent.context_compressor_tail import (
     demote_stale_tail_tools, lean_tail_budget, is_demoted_stub, skill_view_names_by_call_id, tail_cut_pricer,
     elide_keeping_skill_safety_rule, with_skill_safety_rule, without_skill_safety_rule, tail_cut_progress_floor,
+    cap_summary_to_ceiling, summary_input_tool_stub, _collect_path_mentions, _collect_paths_from_jsonish,
 )
 from agent.context_compressor_telemetry import CompressionTelemetryMixin
 from agent.error_classifier import ClassifiedError, FailoverReason, classify_api_error
@@ -1073,8 +1074,6 @@ _SMALL_CTX_WINDOW_LIMIT = 512_000
 _SMALL_CTX_THRESHOLD_PERCENT = 0.75
 
 
-_PATH_MENTION_RE = re.compile(r"(?:/|~/?|[A-Za-z]:\\)[^\s`'\")\]}<>]+")
-
 # MEDIA directives must not reach the summarizer or they get re-emitted as active.
 # MEDIA delivery directives must not reach the summarizer — if one leaks into the summary, the downstream
 # model may re-emit it as an active directive on the next turn, triggering bogus attachment sends (#14665).
@@ -1092,12 +1091,6 @@ def _redact_compaction_text(text: Any) -> str:
     ``force=True`` overrides ``security.redact_secrets: false``; URL credentials are redacted too, since
     summaries persist and re-enter every later prompt."""
     return redact_derived_text(text)
-
-
-def _dedupe_append(items: list[str], value: str, *, limit: int) -> None:
-    value = value.strip()
-    if value and value not in items and len(items) < limit:
-        items.append(value)
 
 
 def _tc_get(obj: Any, key: str, default: Any = "") -> Any:
@@ -1121,25 +1114,6 @@ def _tool_calls_by_id(messages: list[dict[str, Any]]) -> dict[str, tuple]:
             fn = _tc_get(tc, "function", {})
             out[_tc_get(tc, "id") or ""] = (_tc_get(fn, "name", "unknown"), _tc_get(fn, "arguments"))
     return out
-
-
-def _collect_path_mentions(text: str, relevant_files: list[str], *, limit: int = 12) -> None:
-    for match in _PATH_MENTION_RE.findall(text):
-        _dedupe_append(relevant_files, match.rstrip(".,:;"), limit=limit)
-
-
-def _collect_paths_from_jsonish(obj: Any, relevant_files: list[str]) -> None:
-    """Harvest path-like values (known keys + inline mentions) from parsed tool arguments."""
-    if isinstance(obj, dict):
-        for key, val in obj.items():
-            if key in {"path", "workdir", "file_path", "output_path"} and isinstance(val, str):
-                _dedupe_append(relevant_files, val, limit=12)
-            _collect_paths_from_jsonish(val, relevant_files)
-    elif isinstance(obj, list):
-        for val in obj:
-            _collect_paths_from_jsonish(val, relevant_files)
-    elif isinstance(obj, str):
-        _collect_path_mentions(obj, relevant_files)
 
 
 def _compact_fallback_turn(value: Any) -> str:
@@ -3279,6 +3253,7 @@ class ContextCompressor(
         """Serialize turns into a list of labeled, redacted records for the summarizer."""
         # Lazy import: agent_runtime_helpers pulls heavy transitive imports.
         from agent.agent_runtime_helpers import strip_think_blocks
+        call_id_to_tool = _tool_calls_by_id(turns)
         parts = []
         for msg in turns:
             role = msg.get("role", "unknown")
@@ -3290,6 +3265,13 @@ class ContextCompressor(
             # Strip inline <think>-style blocks: scratch work wastes summarizer context and risks being kept as fact.
             if role == "assistant" and content:
                 content = strip_think_blocks(None, content)
+            if role == "tool":
+                mapped_name, mapped_args = call_id_to_tool.get(str(msg.get("tool_call_id") or ""), ("", ""))
+                stub = summary_input_tool_stub(
+                    str(msg.get("tool_name") or mapped_name or ""), mapped_args or "", content,
+                )
+                if stub is not None:
+                    content = stub
             if len(content) > self._CONTENT_MAX:
                 content = elide_middle(content, self._CONTENT_HEAD, self._CONTENT_TAIL)
             if role == "tool":
@@ -3642,6 +3624,14 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
             summary = _reinject_pruned_skill_markers(summary, _pruned_skill_names)
             summary = self._ground_historical_task_snapshot(summary, turns_to_summarize)
             summary = self._augment_summary_lean(summary, turns_to_summarize)
+            # Cap AFTER the deterministic tail is built: it lives at the end, so a cut inside the model
+            # text is the only one that preserves the anchors. The prefix is budgeted in too, because
+            # the ceiling applies to the string the callers store (prefix included).
+            summary = cap_summary_to_ceiling(
+                summary,
+                _SUMMARY_TOKENS_CEILING - estimate_tokens_rough(SUMMARY_PREFIX) - 1,
+                _pruned_skill_names,
+            )
             self._validate_summary_user_provenance(summary, has_user_turn)
             # A detached stale attempt must not publish its late summary onto shared compressor state:
             # the fallback already advanced _previous_summary and owns the cooldown/error fields. The
