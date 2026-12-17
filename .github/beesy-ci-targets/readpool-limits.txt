@@ -1,0 +1,6 @@
+# Alvos do beesy-ci para o PR READPOOL1 (tetos do read pool + owner-lost do worker kanban).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite os outros.
+tests/persistence_sqlite/core/test_read_pool_env_limits.py
+tests/persistence_sqlite/core/test_read_pool_exhaustion_warning.py
+tests/hermes_cli/test_kanban_worker_transport_drop.py

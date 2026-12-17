@@ -54,6 +54,8 @@ from pathlib import Path
 import time
 from typing import Optional
 
+from hermes_cli.gateway_client import GatewayClientError
+
 # A worker that loses its owner (a dropped socket, a restart, `hermes update` draining it or a new
 # owner still starting) waits for it instead of exiting: the condition is the host's, not the card's,
 # and a failed exit here spends the card's failure budget and lets the owner end the turn. Asking
@@ -63,6 +65,12 @@ from typing import Optional
 OWNER_WAIT_S = 180.0
 # Past the board lock wait: the owner's session setup and receipt before and after the write.
 ADMISSION_ANSWER_MARGIN_S = 60.0
+
+
+class _OwnerLost(GatewayClientError):
+    """``OWNER_WAIT_S`` elapsed with no answer: the host fault, mapped by ``_submit`` to the
+    owner-lost exit code. Subclasses ``GatewayClientError`` so the owner's own refusals and this
+    give-up stay the same exception family for every caller of ``run()``."""
 
 
 def admission_answer_budget():
@@ -98,6 +106,7 @@ async def run(params, board_db):
     # worker, and one that stays silent for ``OWNER_WAIT_S`` fails the worker honestly.
     claim = _Claim(answered=time.monotonic())
     failures = 0
+    drops = 0
     while True:
         seen = claim.answered
         try:
@@ -116,15 +125,16 @@ async def run(params, board_db):
                         drain.cancel()
         # A restart also surfaces as a refused or reset dial, a failed handshake, or an answer
         # that never came.
-        except (GatewayClientError, WebSocketException, OSError, TimeoutError) as exc:
+        except (GatewayClientError, WebSocketException, OSError, EOFError, TimeoutError) as exc:
             if not restartable(exc):
                 raise
+            drops += 1
             if claim.silent_for() >= OWNER_WAIT_S:
                 # WebSocket errors can embed remote bodies; only our own messages are quoted.
                 status = getattr(getattr(exc, 'response', None), 'status_code', None)
                 detail = exc if isinstance(exc, GatewayClientError) else type(exc).__name__ + (
                     f' (HTTP {status})' if status else '')
-                raise GatewayClientError(f'Kanban owner silent for {claim.silent_for():.0f}s: {detail}') from exc
+                raise _owner_lost(detail, drops, claim.silent_for()) from exc
         else:
             return _exit_code(receipt, params, board_db)
         failures = 1 if claim.answered != seen else failures + 1
@@ -162,6 +172,20 @@ async def _await_receipt(client, params, board_db, claim):
         receipt = await _receipt(client, claim)
         claim.answered = time.monotonic()
     return receipt
+
+
+def _owner_lost(detail, drops, silent_s):
+    """The host fault outlived ``OWNER_WAIT_S``: say so once on stderr and hand back the
+    exception ``_submit`` maps to the owner-lost exit code, so the dispatcher requeues the
+    attempt as infrastructure and never spends the card's failure budget. ``main()`` still
+    writes the exit trailer from the resulting return code."""
+    from hermes_cli.kanban_db import KANBAN_OWNER_LOST_MARKER
+    print(
+        f'{KANBAN_OWNER_LOST_MARKER}: Kanban owner silent for {silent_s:.0f}s: {detail} '
+        f'(drops={drops}, silencio={silent_s:.0f}s)',
+        file=sys.stderr, flush=True,
+    )
+    return _OwnerLost(f'Kanban owner silent for {silent_s:.0f}s: {detail}')
 
 
 def _exit_code(receipt, params, board_db):
@@ -207,6 +231,9 @@ def _submit():
         for key in ('HERMES_SESSION_SOURCE', 'HERMES_TENANT', 'TERMINAL_CWD'):
             os.environ.pop(key, None)
         return asyncio.run(run(params, board_db))
+    except _OwnerLost:
+        from hermes_cli.kanban_db import KANBAN_OWNER_LOST_EXIT_CODE
+        return KANBAN_OWNER_LOST_EXIT_CODE
     except (KeyError, ValueError, OSError) as exc:
         print(f'Kanban owner refused: {exc}', file=sys.stderr)
         return 1

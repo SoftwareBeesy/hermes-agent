@@ -18,6 +18,26 @@ if TYPE_CHECKING:  # pragma: no cover
 # caplog tests pin the "hermes_state" logger name.
 logger = logging.getLogger("hermes_state")
 
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    """Read an integer tuning knob from the environment, keeping *default* when it is
+    unused or invalid. Invalid means not a base-10 integer ``>= minimum`` (``0`` disables
+    only where the caller passes ``minimum=0``); the ignored value is logged once."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = None
+    if value is None or value < minimum:
+        logger.warning(
+            "ignoring %s=%r: expected an integer >= %d; keeping default %d",
+            name, raw, minimum, default,
+        )
+        return default
+    return value
+
 # Ceiling on read-only connections ALIVE at once against one database FILE (idle
 # pooled + checked out, over every holder on that file). One constant for both
 # the pool maxsize and the permit count: a LifoQueue only caps how many are
@@ -32,7 +52,7 @@ logger = logging.getLogger("hermes_state")
 # number of short retries makes the open succeed instead of 500-ing the whole /api/sessions poll (or any
 # other read-only opener). Deliberately NOT attempted on writable opens: a writer owns the transition, so an
 # IOERR there means a real storage/fd problem.
-_READ_POOL_MAX = 8
+_READ_POOL_MAX = _env_int("HERMES_STATE_READ_POOL_MAX", 8)
 
 # Ceiling ALIVE in this PROCESS across every state.db (a multiplexed gateway
 # opens one per profile); three profiles' worth, then readers degrade likewise.
@@ -41,7 +61,10 @@ _READ_POOL_MAX = 8
 # the same shape as the per-instance bug, one level out (#98573). Past it, readers on the (N+1)th file
 # degrade to their writer connection instead of opening descriptors, which is the same trade _READ_POOL_MAX
 # makes and for the same reason: a slow read path is recoverable, a process-wide EMFILE is not.
-_READ_POOL_PROCESS_MAX = 24
+_READ_POOL_PROCESS_MAX = _env_int("HERMES_STATE_READ_POOL_PROCESS_MAX", 24)
+
+# Periodic queue-metric line (INFO, key=value) emitted from the hot path; 0 disables it.
+_POOL_STATS_INTERVAL_S = _env_int("HERMES_STATE_READ_POOL_STATS_SECONDS", 300, minimum=0)
 
 # Warn past this many store holders on one file in one process (diagnostic:
 # writer connections cannot be rationed the way read connections can).
@@ -60,6 +83,13 @@ _FD_HEADROOM_RESERVE = 64
 _FD_USAGE_CACHE_SECONDS = 0.25
 
 _process_read_permits = threading.BoundedSemaphore(_READ_POOL_PROCESS_MAX)
+
+# Queue metrics, all process-wide under one lock (never read BoundedSemaphore._value):
+# process permits currently held, and reads that degraded to the writer connection.
+_read_stats_lock = threading.Lock()
+_read_permits_in_use = 0
+_writer_wait_reads = 0
+_pool_stats_last_emit: Optional[float] = None
 
 # Read opens refused for low descriptor headroom — the only visible signal the
 # guard fires. Guarded by _read_budgets_lock.
@@ -127,6 +157,48 @@ def _fd_headroom_ok() -> bool:
     if cached is None:
         return True
     return cached >= 0 and (soft - cached) > _FD_HEADROOM_RESERVE
+
+
+def _read_pool_stats_snapshot() -> tuple[int, int, int]:
+    """``(db_abertos, read_permits_em_uso, esperas_por_escritor)`` for one line."""
+    with _read_stats_lock:
+        in_use, waits = _read_permits_in_use, _writer_wait_reads
+    with _read_budgets_lock:
+        open_dbs = len(_read_budgets)
+    return open_dbs, in_use, waits
+
+
+def _permit_taken() -> None:
+    global _read_permits_in_use
+    with _read_stats_lock:
+        _read_permits_in_use += 1
+
+
+def _permit_returned() -> None:
+    global _read_permits_in_use
+    with _read_stats_lock:
+        _read_permits_in_use -= 1
+
+
+def _maybe_emit_read_pool_stats() -> None:
+    """One INFO ``read_pool_stats`` line per interval, driven by the acquire hot path
+    (no timer thread). Reads the counters, never the semaphore's private ``_value``."""
+    if _POOL_STATS_INTERVAL_S <= 0:
+        return
+    global _pool_stats_last_emit
+    now = time.monotonic()
+    with _read_stats_lock:
+        if _pool_stats_last_emit is not None and now - _pool_stats_last_emit < _POOL_STATS_INTERVAL_S:
+            return
+        _pool_stats_last_emit = now
+        in_use, waits = _read_permits_in_use, _writer_wait_reads
+    with _read_budgets_lock:
+        open_dbs = len(_read_budgets)
+    logger.info(
+        "read_pool_stats db_abertos=%d read_permits_em_uso=%d esperas_por_escritor=%d "
+        "read_pool_max=%d process_max=%d",
+        open_dbs, in_use, waits, _READ_POOL_MAX, _READ_POOL_PROCESS_MAX,
+    )
 
 
 def _reclaim_idle_read_conn_anywhere() -> bool:
@@ -198,6 +270,7 @@ class _PathReadBudget:
         """Take a permit for a new read connection, or refuse (caller degrades to the
         locked writer connection). Gates, broadest first: fd headroom, process
         ceiling, this file's ceiling."""
+        _maybe_emit_read_pool_stats()
         if not _fd_headroom_ok():
             global _read_open_denied_fd_headroom
             with _read_budgets_lock:
@@ -205,15 +278,18 @@ class _PathReadBudget:
             return False
         if not self._acquire_process_permit():
             return False
+        _permit_taken()
         if self._acquire_path_permit(requester):
             return True
         _process_read_permits.release()
+        _permit_returned()
         return False
 
     def release(self) -> None:
         """Return one connection's permits. Pairs with a successful acquire()."""
         self.permits.release()
         _process_read_permits.release()
+        _permit_returned()
 
     def _acquire_process_permit(self) -> bool:
         # Another thread may take a freed permit first: legitimate loss, no looping.
@@ -250,12 +326,25 @@ def _read_budget_key(db_path) -> str:
 
 def _read_budget_for(db_path) -> _PathReadBudget:
     key = _read_budget_key(db_path)
+    first = overflow = False
+    covered = _READ_POOL_PROCESS_MAX // _READ_POOL_MAX
     with _read_budgets_lock:
         budget = _read_budgets.get(key)
         if budget is None:
+            first = not _read_budgets
             budget = _PathReadBudget()
             _read_budgets[key] = budget
-        return budget
+            open_dbs = len(_read_budgets)
+            overflow = open_dbs > covered
+    if first:
+        # One line at the first budget: how many profiles this process's pool covers.
+        logger.info(
+            "read_pool_limits read_pool_max=%d read_pool_process_max=%d bancos_cobertos=%d",
+            _READ_POOL_MAX, _READ_POOL_PROCESS_MAX, covered,
+        )
+    elif overflow:
+        _warn_read_pool_overcommit(open_dbs, covered)
+    return budget
 
 
 # A read that finds every permit out is served on the writer connection under SessionDB._lock, so it queues
@@ -266,11 +355,40 @@ _pool_exhaustion_lock = threading.Lock()
 _pool_exhaustion_warned_at: dict[str, float] = {}
 _pool_exhaustion_suppressed: dict[str, int] = {}
 
+# Rate limit for the "process serves more databases than its pool covers" line, on the
+# same window as the exhaustion WARNING. `None` until the first one fires.
+_pool_overcommit_lock = threading.Lock()
+_pool_overcommit_warned_at: Optional[float] = None
+
+
+def _warn_read_pool_overcommit(open_dbs: int, covered: int) -> None:
+    """Name the dimensioning gap once per window: how many open databases are degraded and
+    the `HERMES_STATE_READ_POOL_PROCESS_MAX` value that would cover them all."""
+    global _pool_overcommit_warned_at
+    now = time.monotonic()
+    with _pool_overcommit_lock:
+        if _pool_overcommit_warned_at is not None and (
+            now - _pool_overcommit_warned_at < _POOL_EXHAUSTION_WARN_INTERVAL_S
+        ):
+            return
+        _pool_overcommit_warned_at = now
+    logger.warning(
+        "read_pool_overcommit db_abertos=%d bancos_cobertos=%d bancos_degradados=%d; reads on the "
+        "surplus databases fall back to their writer connection. Raise "
+        "HERMES_STATE_READ_POOL_PROCESS_MAX to at least %d to cover all %d (read_pool_max=%d, "
+        "subject to descriptor headroom).",
+        open_dbs, covered, open_dbs - covered, _READ_POOL_MAX * open_dbs, open_dbs,
+        _READ_POOL_MAX,
+    )
+
 
 def note_read_pool_exhausted(db_path) -> None:
     """Log (rate-limited) that a read degraded to the locked writer connection for ``db_path``."""
     key = str(db_path)
     now = time.monotonic()
+    global _writer_wait_reads
+    with _read_stats_lock:
+        _writer_wait_reads += 1
     with _pool_exhaustion_lock:
         last = _pool_exhaustion_warned_at.get(key)
         if last is not None and now - last < _POOL_EXHAUSTION_WARN_INTERVAL_S:
@@ -278,11 +396,14 @@ def note_read_pool_exhausted(db_path) -> None:
             return
         _pool_exhaustion_warned_at[key] = now
         suppressed = _pool_exhaustion_suppressed.pop(key, 0)
+    open_dbs, in_use, waits = _read_pool_stats_snapshot()
     logger.warning(
         "read pool at capacity (%d) for %s; serving this read from the locked writer connection, so it waits "
         "behind every in-flight write%s. Sustained, this means long writes or slow storage (a network "
-        "filesystem) are holding readers too. Logged at most once per %.0fs per database.",
+        "filesystem) are holding readers too. Logged at most once per %.0fs per database. "
+        "db_abertos=%d read_permits_em_uso=%d esperas_por_escritor=%d read_pool_max=%d process_max=%d",
         _READ_POOL_MAX, db_path,
         f" ({suppressed} more reads since the last warning)" if last is not None else "",
         _POOL_EXHAUSTION_WARN_INTERVAL_S,
+        open_dbs, in_use, waits, _READ_POOL_MAX, _READ_POOL_PROCESS_MAX,
     )
