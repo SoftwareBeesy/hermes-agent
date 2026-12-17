@@ -15,16 +15,27 @@ import time
 from typing import TYPE_CHECKING, Any, Optional
 
 import hermes_cli.kanban_db as _kb
+from hermes_cli.kanban_work_state import (
+    WorkState,
+    find_work_state,
+    missing_fields,
+    render_work_state,
+    strip_work_state,
+)
 
 if TYPE_CHECKING:
     from hermes_cli.kanban_db import Attachment, Comment, Task
 
-# build_worker_context() caps, sized for a ~100k-char prompt with headroom.
+# build_worker_context() caps, sized for a ~100k-char prompt with headroom. The
+# work-state section renders right after the header — before attachments, prior
+# attempts and the comment thread — so a resuming worker reads the card's own
+# state first; its per-field cap keeps that block bounded on its own.
 _CTX_MAX_PRIOR_ATTEMPTS = 10      # most recent N prior runs shown in full
 _CTX_MAX_COMMENTS       = 30      # most recent N comments shown in full
 _CTX_MAX_FIELD_BYTES    = 4 * 1024   # per summary/error/metadata/result
 _CTX_MAX_BODY_BYTES     = 8 * 1024   # per task.body (opening post)
 _CTX_MAX_COMMENT_BYTES  = 2 * 1024   # per comment
+_CTX_MAX_WORK_STATE_BYTES = 2 * 1024  # per work-state field
 
 
 def _relative_age(ts: Optional[int], now: Optional[int] = None) -> str:
@@ -103,10 +114,48 @@ def _ctx_header(lines: list[str], task: Task) -> None:
     if task.branch_name:
         lines.append(f"Branch:   {task.branch_name}")
     lines.append("")
-    if task.body and task.body.strip():
+    # A body-carried work-state block is rendered by _ctx_work_state, not here, so
+    # the newest snapshot is not duplicated (or contradicted) under ## Body.
+    body = strip_work_state(task.body)
+    if body.strip():
         lines.append("## Body")
-        lines.append(_ctx_cap(task.body, _CTX_MAX_BODY_BYTES))
+        lines.append(_ctx_cap(body, _CTX_MAX_BODY_BYTES))
         lines.append("")
+
+
+def _ctx_work_state(lines: list[str], task: Task, comments: list[Comment], now: int) -> None:
+    """Render the card's own work state so a resuming worker reads it first.
+
+    Silent when the card carries no state (body or snapshot comment), so an old
+    card keeps exactly today's text. The newest snapshot wins; the caller filters
+    snapshot comments out of the comment thread so this section is their only
+    rendering.
+    """
+    state = find_work_state(task.body, comments)
+    if state is None:
+        return
+    missing = missing_fields(state.fields)
+    lines.append("## Estado de trabalho (leia antes de qualquer ferramenta)")
+    lines.append("")
+    if state.source == "body":
+        lines.append("fonte: corpo do card")
+    else:
+        author = (state.author or "").replace("`", "")
+        age = _relative_age(state.written_at, now)
+        stamp = f" em {age}" if age else ""
+        lines.append(f"fonte: comentário de `{author}`{stamp}")
+    lines.append("")
+    capped = WorkState(
+        fields={
+            key: (_ctx_cap(value, _CTX_MAX_WORK_STATE_BYTES) if value else value)
+            for key, value in state.fields.items()
+        },
+        source=state.source,
+        author=state.author,
+        written_at=state.written_at,
+    )
+    lines.extend(render_work_state(capped, missing))
+    lines.append("")
 
 
 def _ctx_attachments(lines: list[str], attachments: list[Attachment]) -> None:
