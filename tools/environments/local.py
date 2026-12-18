@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from hermes_constants import get_process_hermes_home
+from tools.environments import fleet_guard_path
 from tools.environments.base import BaseEnvironment, _SHELL_ENV_NAME_RE
 from tools.environments.base_output import _pipe_stdin
 from hermes_cli._subprocess_compat import windows_hide_flags
@@ -323,7 +324,13 @@ def _finalize_child_env(env: dict) -> dict:
     strip_supervised_process_identity(env)
     _apply_windows_msys_bash_env_defaults(env)
     from agent.delegation_context import delegated_child_subprocess_env
-    return delegated_child_subprocess_env(env)
+    finalized = delegated_child_subprocess_env(env)
+    path_key = _path_env_key(finalized)
+    if path_key is not None and path_key in finalized:
+        # Also applied in _user_tools_first (idempotent): the background-process
+        # path re-sorts PATH after this scrub, so both ordering points need it.
+        finalized[path_key] = fleet_guard_path.guard_first(finalized[path_key])
+    return finalized
 
 
 def _scrubbed_env(parts, plugin_strip: frozenset, fix_path) -> dict:
@@ -696,7 +703,10 @@ def _user_tools_first(existing_path: str) -> str:
     bash_dirs = _git_bash_bin_dirs()
     keys = {os.path.normcase(d) for d in bash_dirs}
     rest = [p for p in path.split(os.pathsep) if p and os.path.normcase(p) not in keys]
-    return os.pathsep.join([*bash_dirs, *rest]) if bash_dirs else path
+    ordered = os.pathsep.join([*bash_dirs, *rest]) if bash_dirs else path
+    # Also applied in _finalize_child_env (idempotent): this function owns tool
+    # order and runs after the background-process path re-sorts the child env.
+    return fleet_guard_path.guard_first(ordered)
 
 
 # POSIX-sh-family shells that understand spawn_local's ``[shell, "-lic", "set +m; …"]``
