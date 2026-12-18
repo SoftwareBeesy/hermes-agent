@@ -36,6 +36,9 @@ if mode == "no-login":
 if mode == "transport":
     sys.stderr.write("dial tcp: lookup api.github.com on 127.0.0.53:53: no such host\\n")
     sys.exit(1)
+if mode == "tls":
+    sys.stderr.write("x509: certificate signed by unknown authority\\n")
+    sys.exit(1)
 if mode == "http-500":
     sys.stderr.write("HTTP 502: Bad Gateway (https://api.github.com/graphql)\\n")
     sys.exit(1)
@@ -259,6 +262,7 @@ def test_absolute_real_gh_wins_over_a_refusing_wrapper_first_on_path(worker, mon
 @pytest.mark.platforms("linux")
 @pytest.mark.parametrize("mode,classification", [
     ("transport", "infra"),
+    ("tls", "infra"),
     ("http-500", "infra"),
     ("http-403", "auth"),
 ])
