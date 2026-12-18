@@ -3998,26 +3998,32 @@ def schedule_task(
 # --- Worker context builder (what a spawned worker sees) ---
 
 def build_worker_context(conn: sqlite3.Connection, task_id: str) -> str:
-    """Everything a worker should read about its task: header, body,
-    attachments, prior attempts, done-parent handoffs, the assignee's recent
-    work, comments. Lists are tail-capped and fields char-capped
-    (``_CTX_MAX_*``) so the prompt stays bounded on pathological boards."""
+    """Everything a worker should read about its task: it opens with the card's
+    own work state (when the card carries one), then header, body, attachments,
+    prior attempts, done-parent handoffs, the assignee's recent work, comments.
+    Lists are tail-capped and fields char-capped (``_CTX_MAX_*``) so the prompt
+    stays bounded on pathological boards."""
     task = get_task(conn, task_id)
     if not task:
         raise ValueError(f"unknown task {task_id}")
     from hermes_cli.kanban_db_context import (
         _ctx_attachments, _ctx_comments, _ctx_header, _ctx_parent_results, _ctx_prior_attempts,
-        _ctx_role_history,
+        _ctx_role_history, _ctx_work_state,
     )
+    from hermes_cli.kanban_work_state import is_state_comment
     # One clock reading so every relative age in this rendering agrees.
     now = int(time.time())
     lines: list[str] = []
+    # Read the comments once: the work-state section picks the newest snapshot
+    # from them, and the thread renders the rest without repeating it.
+    comments = list_comments(conn, task_id)
     _ctx_header(lines, task)
+    _ctx_work_state(lines, task, comments, now)
     _ctx_attachments(lines, list_attachments(conn, task_id))
     _ctx_prior_attempts(lines, conn, task_id, now)
     _ctx_parent_results(lines, conn, task_id, now)
     _ctx_role_history(lines, conn, task, now)
-    _ctx_comments(lines, list_comments(conn, task_id), now)
+    _ctx_comments(lines, [c for c in comments if not is_state_comment(c.body)], now)
     return "\n".join(lines).rstrip() + "\n"
 
 
