@@ -1,179 +1,183 @@
-# MGRSEAT2 — retrabalho do PR #112: cadeira de gestor (assign, leitura multi-board, registro cross-board)
+# GWRB1 (dev) — runbook `gateway-restart` + rollback para o gateway da frota
 
 ## Resumo
 
-Retrabalho do PR #112 sobre `release/v0.23.5.1`, cobrindo os quatro pontos da revisão do
-MGRSEAT1:
+Par de runbooks para o único caminho aprovado de reinício do gateway da frota (58 perfis sob a
+unit de usuário `hermes-gateway`):
 
-1. **Validar o `origin_task_id` antes da mutação** — a checagem existia só depois da escrita, então
-   um id inválido deixava a mutação aplicada e devolvia `unknown task` em cima de uma escrita já
-   feita.
-2. **Falha de registro pós-escrita explícita** — se o comentário de registro no card de origem
-   falha, o retorno agora diz que a escrita **já foi aplicada** e não deve ser repetida.
-3. **Payload `board` correto** — `board=None` vira `null` no JSON, nunca a string `"None"`.
-4. **Provas de cerca reais** — o teste do worker passou a fingerprintar o arquivo do board de
-   destino e a lê-lo por `db_path` explícito (sem pin), em vez de reler o próprio board de origem.
+- `gateway-restart` reinicia a unit, espera `active` com `MainPID` novo e **prova na mesma
+  execução** que o processo novo subiu com o guard de PATH da frota ativo (`fleet_guard_path
+  --check` → `^ok: `). Guarda o estado e emite recibo JSON na última linha da stdout.
+- `gateway-restart-rollback` devolve a unit a `active` se o restart a deixou parada; é
+  idempotente (`ROLLBACK JA APLICADO` sem reiniciar) e repete as mesmas provas.
 
-Branch local: `front/MGRSEAT2-dev-562d08d9903` (sem push/PR, conforme instrução do runner).
+Ambos recusam rodar de dentro da própria unit alvo (guard de cgroup), porque o restart
+mataria o runbook e o executor.
 
-- Base: `562d08dc25b90c1326e0caf21c2199529077aa9b`
-- Round 1 (MGRSEAT1 portado): `7aba76f6`
-- Round 2 (este retrabalho): `50ccb18e`
+Branch local `front/GWRB1-dev-4699b6ba0e4`, base `4699b6bd2fe211b630e632e050915e3ac738df0f`
+(`release/v0.23.5.1`), commit na branch atual sem push/PR, conforme o runner.
 
-```
-$ git log --oneline -3
-50ccb18e fix(kanban): validate cross-board origin before writing (MGRSEAT2)
-7aba76f6 feat(kanban): manager seat assign verb + cross-board audit (MGRSEAT1)
-562d08dc CCTRIM1: cap summarizer handoff and stub reproducible tool results (#110)
-```
+## Entregáveis
 
-## Cherry-pick do round 1
-
-Origem: `3b464f95dc40dc87ca31bbeda1635f1c0df26ba3`. O clone é **shallow** (`.git/shallow` lista os
-dois commits), então `git cherry-pick` não encontrou merge base e marcou conflito add/add nos
-quatro arquivos do porte. Resolvido com `git checkout --theirs`, e a identidade com a origem foi
-conferida:
-
-```
-$ git diff --stat 3b464f95dc40dc87ca31bbeda1635f1c0df26ba3 7aba76f6
-(vazio)
-```
-
-## Mudanças do round 2
-
-### `tools/kanban_tools.py`
-
-- `_require_cross_board_origin()` agora **valida antes da mutação**: abre `_board(None)` (o board
-  da sessão) e exige `kb.get_task(conn, origin)`. Id de destino, id inexistente ou vazio é
-  recusado com `Nothing was written.` antes de qualquer `add_comment`/`assign_task`.
-- Novo `_record_cross_board_write()`: executa o registro pós-escrita e, em falha, devolve
-  `tool_error(..., applied=True, board=..., task_id=..., origin_task_id=...)` com o texto
-  `the write WAS ALREADY APPLIED to board=...` e a instrução de **não repetir** a escrita.
-  `_handle_comment` e `_handle_assign` propagam esse erro em vez de engolir a falha.
-- Novo `_board_label()`: `board=None` permanece `null`; `board=""`/espaços vira `None`; nunca
-  `"None"`. `_handle_assign` usa esse helper no payload de sucesso.
-
-### `.github/beesy-ci-targets/kanban-manager-seat.txt`
-
-- Removido `tests/hermes_cli/test_kanban_boards.py` do alvo de CI; restam os três arquivos que
-  cobrem o contrato (manager seat, tools e prioridade de caminho de board).
-
-### `tests/tools/test_kanban_manager_seat.py`
-
-Helpers novos: `_board_db()` (`kb.board_dir(slug)/kanban.db`), `_fingerprint()` (sha256 +
-`st_mtime_ns`) e `_comments_by_path()` (`kbc.connect(db_path=...)`, sem pin). Provas adicionadas:
-
-| Teste | O que prova |
+| Arquivo | Papel |
 |---|---|
-| `test_manager_seat_comments_across_board_and_records_origin` | comentário cai no destino **e** o card de origem ganha o registro `board=destino tool=kanban_comment target=...` |
-| `test_worker_comment_on_other_board_still_refused` (reescrito) | worker não altera o **arquivo** do board de destino (fingerprint) e a leitura por `db_path` explícito continua vazia |
-| `test_assign_claimed_card_is_refused_without_mutation` | card `running` com `claim_lock` não é reatribuído; `status`/`claim_lock`/`assignee` intactos |
-| `test_list_rejects_malformed_and_oversized_boards` | `../etc` e 9 slugs viram erro de tool, sem traceback e sem criar board em disco |
-| `test_assign_origin_from_destination_board_is_refused` | `origin_task_id` de outro board é recusado e o destino não muda |
-| `test_assign_cross_board_with_unknown_origin_writes_nothing` | origem inexistente é recusada **antes** da escrita (`Nothing was written`, assignee continua `None`) |
-| `test_cross_board_audit_failure_reports_write_already_applied` | falha do registro devolve `applied=True`, `board="destino"`, `task_id`, `origin_task_id` e `ALREADY APPLIED`; a escrita já está no destino |
-| `test_assign_same_board_needs_no_origin` (assert novo) | `board` no payload é `None`, não `"None"` |
+| `ops/runbooks/gateway-restart.sh` | script do runbook principal |
+| `ops/runbooks/gateway-restart.runbook.yaml` | manifesto (args, exit_codes, smoke, rollback) |
+| `ops/runbooks/gateway-restart-rollback.sh` | rollback idempotente |
+| `ops/runbooks/gateway-restart-rollback.runbook.yaml` | manifesto do rollback |
+| `ops/runbooks/README.md` | 2 seções novas (`## gateway-restart`, `## gateway-restart-rollback`) |
+| `tests/ops/test_gateway_restart.py` | teste de comportamento (dublês `systemctl`/`python3`) |
+| `.github/beesy-ci-targets/hermes-gwrestart.txt` | alvo de CI com o arquivo de teste |
 
-## Diff contra a base
-
-```
-$ git diff --stat 562d08dc
- .github/beesy-ci-targets/kanban-manager-seat.txt |   5 +
- agent/transports/hermes_tools_mcp_server.py      |   2 +-
- tests/tools/test_kanban_manager_seat.py          | 330 +++++++++++++++++++++++
- tools/kanban_tools.py                            | 162 ++++++++++-
- tools/kanban_tools_schemas.py                    |  28 ++
- toolsets.py                                      |   1 +
- 6 files changed, 521 insertions(+), 7 deletions(-)
-```
-
-Escopo exclusivo do round 2 (sobre `7aba76f6`):
+`sha256` gravado nos manifestos:
 
 ```
-$ git diff --stat 7aba76f6
- .github/beesy-ci-targets/kanban-manager-seat.txt |   1 -
- tests/tools/test_kanban_manager_seat.py          | 161 +++++++++++++++++++++-
- tools/kanban_tools.py                            |  53 +++++++-
- 3 files changed, 207 insertions(+), 8 deletions(-)
+e0b9830b80fa700b59010b8892bcce046e2874af7f21a5418bf4b7a8d70f4be6  gateway-restart.sh
+723664190806378cacbd55995705573de54b6aeef1b3f7b8db8575f221ecc841  gateway-restart-rollback.sh
 ```
 
-Não tocados (por instrução): `tests/hermes_cli/test_kanban_boards.py`,
-`hermes_cli/kanban_db_dispatch.py`, `tools/process_registry.py`, textos de schema,
-`tests/fixtures/prompt_surface/`, `config.yaml`, hooks e `.github/workflows/**`.
+## Contrato
 
-## Testes
+Executor: `/bin/bash ops/runbooks/gateway-restart.sh <flags>`.
 
-Comando canônico, com `HOME` apontando para um diretório descartável (o CI não tem `~/.hermes`;
-ver nota de ambiente):
+- **apply** (sem `--dry-run`/`--smoke`): `systemctl --user restart <unit>` → espera `active` +
+  `MainPID` novo (timeout `--timeout-espera`, default 60s) → provas → estado → recibo.
+- **`--dry-run`**: imprime linhas `plano: ...` (unit, `mainpid_atual`, `cgroup`, caminho do guard,
+  os 3 passos) e sai 0 sem mutar nada.
+- **`--smoke`**: só leitura e idempotente; confere `active` e que o `MainPID` bate com o
+  `mainpid_depois` do estado (sem estado, avisa em stderr e segue), repete as provas e termina com
+  `SMOKE OK` (última linha).
+- Flags: `--unit`, `--install-dir`, `--hermes-home`, `--timeout-espera`, `--card`, além de
+  `--dry-run`/`--smoke`.
+
+Provas (todas rodam na própria execução do apply):
+
+1. `systemctl --user show` → `ActiveState=active` e `MainPID > 0`.
+2. linha `PATH=` de `/proc/<MainPID>/environ`.
+3. `fleet_guard_path --check` (rc 0 e `^ok: `).
+
+Estado: `<hermes-home>/.state/gateway-restart.<RUNBOOK_PROFILE|prod>.json` com `unit`,
+`mainpid_antes`, `mainpid_depois`, `active_enter`, `path_do_gateway`, `fleet_guard_check`, `card`,
+`at`.
+
+Recibo (última linha da stdout no apply/ok): JSON com `runbook`, `verdict`, `mainpid_antes`,
+`mainpid_depois`, `path_do_gateway`, `fleet_guard_check`, `card`.
+
+Streams: `log()` → stderr; `plano:` (dry-run) → stdout; `SMOKE OK`/recibo → stdout (recibo por
+último). Falha de prova ⇒ exit 3.
+
+Exit codes: `0` ok, `2` precondição/abort, `3` falha operacional. Nos manifestos só `0` e `2` são
+mapeados de propósito: o `3` fica sem mapping, vira `failure` no executor e dispara o
+`gateway-restart-rollback`.
+
+## Guard de cgroup
+
+Se o processo atual roda **dentro** da unit alvo (`.../<unit>.service`), `systemctl --user
+restart` mata o runbook e o executor (`KillMode=mixed` + `ExecStop`/`systemd_stop_mark`/
+`cgroup_cleanup` + `TimeoutStopSec=70`) antes do smoke. O script recusa com exit 2 e ensina a rodar
+de unit transiente. O rollback tem o mesmo guard (o `start` dentro da unit também seria fatal).
+
+O cgroup é lido de `GATEWAY_RESTART_SELFCGROUP` quando a variável existe (arquivo de uma ou mais
+linhas no formato de `/proc/self/cgroup` — seam de teste), senão de `/proc/self/cgroup`. Em CI não
+há gateway real rodando, então o guard só é exercitado por esse seam; em produção o
+`/proc/self/cgroup` real decide.
+
+Ordem do preflight (apply): perfil → guard de cgroup → `LoadState=loaded` → existência do guard de
+PATH. `--dry-run`/`--smoke` medem o cgroup (e imprimem no log) mas não abortam por ele.
+
+## Decisões e desvios
+
+- **`python3` do PATH vs `/usr/bin/python3`.** O brief pedia `/usr/bin/python3` para o `--check`,
+  mas o teste precisa que um dublê `python3` no `PATH` intercepte a prova. O script usa `python3`
+  do `PATH` **só** para o `fleet_guard_path --check` (o dublê intercepta) e `/usr/bin/python3`
+  (`PY_INTERNAL`) para os helpers internos (realpath do perfil, JSON de estado e recibo), evitando
+  colisão com um Python de venv/dublê no `PATH`. Desvio registrado aqui.
+- **`--dry-run` no host precisa de `--install-dir "$PWD"`.** A instalação default da frota
+  (`/home/beesy/.hermes/hermes-agent`) não existe neste host de dev; o dry-run e o smoke resolvem
+  o guard a partir de `--install-dir`.
+- **`pytest.mark.spawns_gateway_lookalike`.** `tests/conftest.py` lê `systemctl --user
+  restart/start hermes-gateway` no argv como spawn de gateway real. O teste dirige uma unit stub
+  via `systemctl` falso no `PATH` e colhe os próprios `sleep`; o marcador documenta isso.
+- O teste roda o script como o executor (`/bin/bash <script> <flags>`), com `PATH` mínimo e
+  `systemctl`/`python3` dublês; nada de `sudo`, rede ou `~/.hermes` real.
+
+## Provas executadas
+
+Sintaxe:
 
 ```
-$ HOME=<scratch-home> scripts/run_tests.sh \
-    tests/tools/test_kanban_manager_seat.py \
-    tests/tools/test_kanban_tools.py \
-    tests/hermes_cli/test_kanban_board_path_priority.py -q
+$ bash -n ops/runbooks/gateway-restart.sh; echo "main rc=$?"
+main rc=0
+$ bash -n ops/runbooks/gateway-restart-rollback.sh; echo "rollback rc=$?"
+rollback rc=0
+```
+
+Dry-run (host de dev, guard resolvido do próprio checkout):
+
+```
+$ bash ops/runbooks/gateway-restart.sh --dry-run --install-dir "$PWD" \
+    --hermes-home "$TMPH" --unit hermes-gateway
+cgroup medido: /user.slice/user-1001.slice/session-180407.scope
+plano: unit=hermes-gateway
+plano: mainpid_atual=0
+plano: cgroup=/user.slice/user-1001.slice/session-180407.scope
+plano: fleet_guard_path=/srv/bee-data/dev/bee-runs/GWRB1-dev/tools/environments/fleet_guard_path.py
+plano: 1. systemctl --user restart hermes-gateway
+plano: 2. aguarda active + MainPID novo por ate 60s
+plano: 3. provas: show MainPID/ActiveState, PATH de /proc/<pid>/environ, fleet_guard_path --check
+DRY-RUN: nada foi mutado
+rc=0
+```
+
+```
+$ bash ops/runbooks/gateway-restart-rollback.sh --dry-run --install-dir "$PWD" \
+    --hermes-home "$TMPH" --unit hermes-gateway
 ...
-[ 18.2% |    14/~77 | ✓14 | ✗ 0] ✓ tests/hermes_cli/test_kanban_board_path_priority.py (14✓, 4.8s)
-[ 33.8% |    26/~77 | ✓26 | ✗ 0] ✓ tests/tools/test_kanban_manager_seat.py (12✓, 21.8s)
-[100.0% |    77/~77 | ✓80 | ✗ 0] ✓ tests/tools/test_kanban_tools.py (54✓, 62.2s)
-
-=== Summary: 3 files, 80 tests passed, 0 failed (100% complete) in 62.3s (16 workers) ===
+plano: 1. se is-active != active: systemctl --user start hermes-gateway
+...
+DRY-RUN: nada foi mutado
+rc=0
 ```
 
-| Arquivo | Resultado |
-|---|---|
-| `tests/tools/test_kanban_manager_seat.py` | 12 passed |
-| `tests/tools/test_kanban_tools.py` | 54 passed |
-| `tests/hermes_cli/test_kanban_board_path_priority.py` | 14 passed |
-| **Total** | **80 passed, 0 failed** |
-
-### Nota de ambiente (artefato do `home_io_guard`)
-
-Com o `HOME` real desta máquina, o run canônico de `tests/tools/test_kanban_tools.py` morre ao
-renderizar o traceback de `test_create_respects_auto_subscribe_on_create_false`: o
-`tests/home_io_guard.py` recusa o `os.stat` que o pytest faz no próprio código do venv, que fica
-sob o `~/.hermes` real (`/home/dev/.hermes/installs/.../test-environment/.../venv/...`). O teste
-não tem relação com este PR:
+Guard de cgroup (seam, aborta sem restart):
 
 ```
-$ git diff 562d08dc -- tests/tools/test_kanban_tools.py
-(vazio)
+$ GATEWAY_RESTART_SELFCGROUP="$CF" bash ops/runbooks/gateway-restart.sh --apply \
+    --install-dir "$PWD" --hermes-home "$TMPH" --unit hermes-gateway
+ABORTADO: este processo roda dentro de hermes-gateway.service (cgroup /user.slice/user-1000.slice/user@1000.service/app.slice/hermes-gateway.service); o restart mataria o runbook e o executor. Rode de unit transiente: systemd-run --user --collect --unit=gw-restart-<ts> /usr/local/bin/runbook-exec ...
+rc=2
 ```
 
-e as mudanças em `tools/kanban_tools.py` não tocam `_handle_create`/auto-subscribe. Rodando com
-`HOME` descartável (equivalente ao runner de CI, sem um `~/.hermes` real), o mesmo arquivo passa
-integralmente (54/54). Este é o mesmo artefato já registrado no `result.md` da base (KANBLINT2):
-com o `.venv` do próprio checkout ou com `HOME` isolado, todos os arquivos ficam verdes.
-
-## Lint
+Testes (runner canônico, `HOME` descartável como no CI — sem um `~/.hermes` real):
 
 ```
-$ scripts/hermes-python -m scripts.code_health.ruff_runner check \
-    tools/kanban_tools.py tests/tools/test_kanban_manager_seat.py
+$ HOME=<scratch-home> scripts/run_tests.sh tests/ops/test_gateway_restart.py -q
+[100.0% |    10/~10 | ✓11 | ✗ 0] ✓ tests/ops/test_gateway_restart.py (11✓, 2.6s)
+=== Summary: 1 files, 11 tests passed, 0 failed (100% complete) in 2.7s (16 workers) ===
+rc=0
+```
+
+Cobrem: dry-run sem restart; apply verde com recibo/`mainpid_antes`→`mainpid_depois`/PATH do
+processo/`ok: `; smoke `SMOKE OK`; guard de cgroup exit 2; falha do `--check` exit 3; rollback
+no-op quando `active`; rollback que dá `start` numa unit parada; schema dos dois manifestos;
+`sha256` do manifesto igual ao do script; alvo de rollback existente.
+
+Lint do teste:
+
+```
+$ uv run --frozen --group dev ruff check tests/ops/test_gateway_restart.py
 All checks passed!
 ```
 
-`scripts/check` completo continua com falhas **pré-existentes na base** em arquivos que este PR
-não toca (ver seção seguinte).
+## Notas de ambiente
 
-## `scripts/check`
+- Com o `HOME` real desta máquina, o runner de testes encontra o `tests/home_io_guard.py` recusando
+  um `os.stat` do próprio pytest sob `~/.hermes/installs/.../venv/...` (artefato conhecido da base,
+  ver `result.md` anterior). Com `HOME` descartável, os 11 testes passam — equivalente ao CI sem
+  `~/.hermes` real.
+- `systemctl --user show hermes-gateway -p LoadState` = `LoadState=loaded`; `MainPID=0`,
+  `ActiveState=inactive` (gateway parado neste host). Por isso o apply real **não** foi executado
+  aqui: só dry-run, guard e testes com dublês.
+- Não foi feito push, PR, troca de branch, `sudo`, nem toque em `/home/beesy/.hermes` real.
 
-```
-$ scripts/check --base 562d08dc
-...
-scripts/check: 22 checks, FAILED: no-tmp, ruff
-```
-
-- `no-tmp`: `docs/beesy/recibos/WKSAFEPATH.md:85` — arquivo inalterado pelo PR.
-- `ruff`: 6 erros em `tests/hermes_cli/test_kanban_pr_acceptance_provenance.py`,
-  `tests/hermes_cli/test_kanban_worker_safepath.py`, `tests/ops/test_painel_deploy.py` e
-  `tests/tools/test_kanban_complete_metadata_schema.py` — todos inalterados pelo PR
-  (`git diff 562d08dc -- <esses arquivos>` vazio).
-- `health`/`blob-size` verdes com `--base`; sem ele, o clone shallow não tem merge-base.
-
-## Observações
-
-- O pin de dispatcher (`HERMES_KANBAN_TASK`/`HERMES_KANBAN_DB`) continua fechando a cerca: sob pin,
-  `board=` resolve para o mesmo DB da sessão, então `_is_cross_board_write()` é falso e o worker
-  nunca vira escritor cross-board.
-- O registro cross-board é sempre no card de origem (board da sessão), com autor persistido —
-  nunca no board de destino.
+Entrega: runbook gateway-restart + rollback + teste, pronto para revisão
