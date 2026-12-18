@@ -7,6 +7,7 @@ does not install there, so callers compose tables without OS branches.
 
 from __future__ import annotations
 
+import os
 import sys
 
 _POSIX = sys.platform != "win32"
@@ -31,6 +32,20 @@ def node_tool_dirs() -> tuple[str, ...]:
 
 def hermes_vendored_dirs() -> tuple[str, ...]:
     return ("~/.hermes/bin",) if _POSIX else ("%USERPROFILE%/.hermes/bin",)
+
+
+def fleet_guard_dirs() -> tuple[str, ...]:
+    """Dir do wrapper da frota (guard de argv do `gh`), só se existir no host.
+
+    O guard precisa liderar o PATH do bot: o `pm.user_facing` rebaixa os stores
+    do PM e deixa ``~/.local/bin`` na frente, e o `gh` de bot resolvia o binário
+    real (keyring pessoal) em vez do wrapper. Host sem frota devolve ``()``, para
+    não ganhar entrada de PATH vazia.
+    """
+    if not _POSIX:
+        return ()
+    path = os.path.expanduser("~/.hermes/frota/bin")  # health: allow HX001 -- fleet guard lives under the account home, shared by profiles
+    return (path,) if os.path.isdir(path) else ()
 
 
 def machine_marker_files() -> tuple[str, ...]:
