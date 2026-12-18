@@ -1,0 +1,6 @@
+# Alvos do beesy-ci para o PR KANSKIP1 (check exigido skipped/neutral no aceite de PR).
+tests/hermes_cli/test_kanban_pr_acceptance.py
+tests/hermes_cli/test_kanban_pr_acceptance_identity.py
+tests/hermes_cli/test_kanban_pr_acceptance_provenance.py
+tests/hermes_cli/test_kanban_status_provenance.py
+tests/tools/test_kanban_complete_metadata_schema.py
