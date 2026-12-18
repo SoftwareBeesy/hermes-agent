@@ -11,10 +11,13 @@ org's private repos (#122689).
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 from pathlib import Path
 from urllib.parse import quote
+
+logger = logging.getLogger(__name__)
 
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
@@ -69,8 +72,28 @@ def validate_contract(value: str | None) -> str:
     return value
 
 
+def _gh_path() -> str | None:
+    """The ``gh`` the acceptance gate's PATH resolves, or None when none does."""
+    try:
+        from hermes_platform.resolver import locate_command
+
+        resolution = locate_command("gh")
+    except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
+        return None
+    command = resolution.command
+    return str(command[0]) if command else None
+
+
+def _gh_refusal_detail(returncode: int) -> str:
+    binary = _gh_path() or "gh"
+    return (
+        f"the gh binary at {binary} refused the acceptance read (exit {returncode}) before any "
+        "HTTP response; fix that binary's identity/credentials or the wrapper that stands in for it"
+    )
+
+
 def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
-         profile_home: str | None = None):
+         profile_home: str | None = None, warn: bool = True):
     command = ["gh", "api", endpoint, "--hostname", "github.com"]
     if query is not None:
         command += ["-f", "query=" + query]
@@ -89,7 +112,26 @@ def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
             raise _GateAuthError(f"HTTP {denied[1]} on {endpoint.split('?')[0]}") from None
         if exc.returncode == 4:  # gh's authentication-required exit: this profile has no login
             raise _GateAuthError(f"gh has no login for {endpoint.split('?')[0]}") from None
-        raise
+        if re.search(r"HTTP \d{3}", exc.stderr or ""):
+            # A real API response that was not an identity denial (5xx and friends): transient.
+            raise
+        # No HTTP response at all: a wrapper/binary on PATH refused before reaching GitHub.
+        # Repeating the same call cannot fix that; name the binary and exit code in the receipt.
+        if warn:
+            logger.warning(
+                "gh acceptance read failed: %s returncode=%s argv=%s",
+                type(exc).__name__, exc.returncode, command,
+            )
+        raise _GateGhRefusedError(_gh_refusal_detail(exc.returncode)) from None
+    except FileNotFoundError as exc:
+        if warn:
+            logger.warning(
+                "gh acceptance read failed: %s argv=%s", type(exc).__name__, command,
+            )
+        raise _GateGhRefusedError(
+            "no gh executable was found on the acceptance gate's PATH; "
+            "install gh or put it on PATH"
+        ) from None
     value = json.loads(result.stdout)
     if isinstance(value, dict) and value.get("errors"):
         raise ValueError("GitHub returned incomplete GraphQL evidence")
@@ -100,6 +142,11 @@ class _GateAuthError(RuntimeError):
     """gh was refused at HTTP 401/403/404 (or GraphQL returned no repository):
     this profile's login cannot see the repo — an identity problem to fix, not
     an infrastructure blip to retry."""
+
+
+class _GateGhRefusedError(_GateAuthError):
+    """gh on PATH refused before any HTTP call (wrapper exit, or no binary):
+    also an identity/environment problem, never a retryable API blip."""
 
 
 # Every key gh can read a login from, github.com and GitHub Enterprise alike. All of them are
@@ -199,7 +246,7 @@ def _gh_login_identity(profile_home: str | None) -> tuple[str | None, str]:
     Best effort by contract: this never raises and never changes the gate's verdict.
     """
     try:
-        data = _api("user", profile_home=profile_home) or {}
+        data = _api("user", profile_home=profile_home, warn=False) or {}
     except _GateAuthError as exc:
         return None, "no-login" if "no login" in str(exc) else "unknown"
     except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
@@ -233,7 +280,7 @@ def acceptance_receipt(published_pr: str | None, assignee: str | None = None, *,
     return {"ok": False, "classification": "missing", "head_sha": None,
             "pr_url": published_pr, "checks": [],
             "assignee": assignee, "gh_login": None, "gh_identity": "unknown",
-            "recovery": recovery}
+            "gh_path": _gh_path(), "recovery": recovery}
 
 
 def stamp_identity(receipt: dict, assignee: str | None, *,
@@ -466,7 +513,12 @@ def _login_phrase(receipt: dict, assignee: str | None) -> str:
 
 def fault_receipt(receipt: dict, exc: BaseException | None, assignee: str | None) -> dict:
     """Classifica uma leitura de aceitação falha no recibo do chamador: auth vs infra."""
-    if isinstance(exc, _GateAuthError):
+    if isinstance(exc, _GateGhRefusedError):
+        receipt.update(classification="auth", detail=str(exc), recovery=(
+            "Point the acceptance gate at a gh binary that can read the card's repository, "
+            "or fix the wrapper that stands in for it; repeating the same call cannot help."
+        ))
+    elif isinstance(exc, _GateAuthError):
         login = _login_phrase(receipt, assignee)
         receipt.update(classification="auth",
                        detail=f"GitHub refused the acceptance read ({exc}) as {login}; "

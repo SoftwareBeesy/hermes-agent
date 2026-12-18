@@ -76,7 +76,21 @@ own — or one that no longer exists — is refused `not logged in` rather than
 falling through to `~/.config/gh`; unassigned cards still use the ambient
 login. A login that cannot see the repository is rejected with
 `classification=auth`, naming the profile and repository, instead of a
-retryable infra failure.
+retryable infra failure. A `gh` that fails before any HTTP response — a wrapper
+on `PATH` exiting 2, or no `gh` binary at all — is also `classification=auth`:
+the receipt names the resolved binary (`gh_path`) and exit code, while the
+failing argv is logged internally. Fix that binary or wrapper; a real HTTP 5xx,
+timeout or malformed response stays `infra`.
+
+**Who measures the PR.** The gate resolves the card's assignee profile, reads
+that profile's secret scope (`GH_TOKEN` / `GH_CONFIG_DIR` from its `.env`), and
+runs the `gh` that `PATH` resolves (recorded as `gh_path` in the receipt).
+`classification=auth` means identity or credentials — fix the profile, login or
+binary; repeating the call cannot help. `classification=infra` means a transient
+read failure (5xx, timeout, malformed response) — rerun checks or wait, then
+retry. `hermes kanban complete <id> --force --metadata '{"published_pr":"…"}'`
+does not skip this measurement: it reads again and records a fresh receipt, so it
+is not an escape hatch for a PR with missing or red required checks.
 
 Rejection retains the active card and workspace. Durable `pr_acceptance` events
 store PR URL, SHA, required contexts, check IDs/URLs, classifications and recovery
