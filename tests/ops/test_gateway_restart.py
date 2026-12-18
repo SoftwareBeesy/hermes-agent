@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,6 +90,12 @@ exit 0
 """
 
 FAKE_PYTHON = """#!/usr/bin/env bash
+if [ -n "${PROOF_RECORD:-}" ]; then
+  {
+    printf 'self=%s\\n' "$0"
+    printf 'PATH=%s\\n' "${PATH:-}"
+  } >> "$PROOF_RECORD"
+fi
 if [ -f "${CHECK_FAIL_SENTINEL:-/nonexistent}" ]; then
   echo "FALHA: frota/bin/gh fora do primeiro lugar (test)" >&2
   exit 1
@@ -122,6 +129,12 @@ def fleet(tmp_path: Path) -> SimpleNamespace:
     (install / "tools" / "environments").mkdir(parents=True)
     (install / "tools" / "environments" / "fleet_guard_path.py").write_text("# fake guard\n")
 
+    venv_bin = install / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    venv_python = venv_bin / "python3"
+    venv_python.write_text(FAKE_PYTHON)
+    venv_python.chmod(0o755)
+
     home = root / "hermes-home"
     home.mkdir()
 
@@ -140,13 +153,16 @@ def fleet(tmp_path: Path) -> SimpleNamespace:
     sysctl_dir = root / "sysctl"
     sysctl_dir.mkdir()
 
-    marker_path = f"{root}/wrapper-marker:{SYSTEM_PATH}"
+    # O PATH do gateway dublê carrega o marcador e o bin/ do teste: assim a prova
+    # enxerga o python3 de fallback (sem .venv) e o PATH medido é distinguível.
+    marker_path = f"{root}/wrapper-marker:{bin_dir}:{SYSTEM_PATH}"
     sleep_a = _spawn_sleep(marker_path)
     sleep_b = _spawn_sleep(marker_path)
 
     fleet_ns = SimpleNamespace(
         root=root,
         install=install,
+        venv_python=venv_python,
         home=home,
         exec_home=exec_home,
         bin=bin_dir,
@@ -156,6 +172,7 @@ def fleet(tmp_path: Path) -> SimpleNamespace:
         marker=str(root / "wrapper-marker"),
         check_fail=root / "check-fail.sentinel",
         selftest_cgroup=root / "self.cgroup",
+        proof_record=root / "proof-record.log",
     )
     _reset(fleet_ns, active="inactive", mainpid=sleep_a.pid, nextpid=sleep_b.pid)
     try:
@@ -179,6 +196,8 @@ def _reset(fleet: SimpleNamespace, *, active: str, mainpid: int, nextpid: int) -
         transitions.unlink()
     if fleet.check_fail.exists():
         fleet.check_fail.unlink()
+    if fleet.proof_record.exists():
+        fleet.proof_record.unlink()
 
 
 def _env(fleet: SimpleNamespace, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -191,6 +210,7 @@ def _env(fleet: SimpleNamespace, extra: dict[str, str] | None = None) -> dict[st
         "RUNBOOK_PROFILE": "lab",
         "FAKE_SYSCTL_DIR": str(fleet.sysctl),
         "CHECK_FAIL_SENTINEL": str(fleet.check_fail),
+        "PROOF_RECORD": str(fleet.proof_record),
     }
     if extra:
         env.update(extra)
@@ -228,6 +248,24 @@ def _args(fleet: SimpleNamespace, *extra: str) -> list[str]:
     ]
 
 
+def _proof_record(fleet: SimpleNamespace) -> dict[str, str]:
+    if not fleet.proof_record.exists():
+        return {}
+    data: dict[str, str] = {}
+    for line in fleet.proof_record.read_text().splitlines():
+        key, _, value = line.partition("=")
+        data[key] = value
+    return data
+
+
+def _proc_path_value(pid: int) -> str:
+    raw = Path(f"/proc/{pid}/environ").read_bytes()
+    for entry in raw.split(b"\0"):
+        if entry.startswith(b"PATH="):
+            return entry[len(b"PATH=") :].decode()
+    raise AssertionError(f"PATH ausente em /proc/{pid}/environ")
+
+
 def _transitions(fleet: SimpleNamespace) -> list[str]:
     path = fleet.sysctl / "transitions"
     if not path.exists():
@@ -261,6 +299,34 @@ def test_apply_green_receipt_and_proofs(fleet: SimpleNamespace) -> None:
     assert "restart" in _transitions(fleet)
 
 
+def test_proof_uses_checkout_venv(fleet: SimpleNamespace) -> None:
+    proc = _run(RUNBOOK, ["--apply", *_args(fleet)], fleet)
+    assert proc.returncode == 0, proc.stderr
+    assert _proof_record(fleet)["self"] == str(fleet.venv_python)
+
+
+def test_proof_falls_back_to_path_python_without_venv(fleet: SimpleNamespace) -> None:
+    shutil.rmtree(fleet.install / ".venv")
+    proc = _run(RUNBOOK, ["--apply", *_args(fleet)], fleet)
+    assert proc.returncode == 0, proc.stderr
+    assert _proof_record(fleet)["self"] == str(fleet.bin / "python3")
+
+
+def test_proof_gets_gateway_path_not_script_path(fleet: SimpleNamespace) -> None:
+    proc = _run(RUNBOOK, ["--apply", *_args(fleet)], fleet)
+    assert proc.returncode == 0, proc.stderr
+    record = _proof_record(fleet)
+    assert record["PATH"] == _proc_path_value(fleet.sleep_b.pid)
+    assert record["PATH"] != _env(fleet)["PATH"]
+
+
+def test_rollback_proof_uses_checkout_venv(fleet: SimpleNamespace) -> None:
+    _reset(fleet, active="inactive", mainpid=0, nextpid=fleet.sleep_b.pid)
+    proc = _run(ROLLBACK, _args(fleet), fleet)
+    assert proc.returncode == 0, proc.stderr
+    assert _proof_record(fleet)["self"] == str(fleet.venv_python)
+
+
 def test_smoke_green_prints_smoke_ok(fleet: SimpleNamespace) -> None:
     applied = _run(RUNBOOK, ["--apply", *_args(fleet)], fleet)
     assert applied.returncode == 0, applied.stderr
@@ -288,7 +354,7 @@ def test_check_failure_exits_3(fleet: SimpleNamespace) -> None:
     fleet.check_fail.write_text("fail\n")
     proc = _run(RUNBOOK, ["--apply", *_args(fleet)], fleet)
     assert proc.returncode == 3, proc.stderr
-    assert "FAIL" in proc.stderr
+    assert "FAIL: fleet_guard_path --check rc=" in proc.stderr
 
 
 def test_rollback_noop_when_already_active(fleet: SimpleNamespace) -> None:
