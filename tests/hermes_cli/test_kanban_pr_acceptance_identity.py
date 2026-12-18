@@ -20,6 +20,14 @@ from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_connect import connect
 
 
+@pytest.fixture(autouse=True)
+def _path_shim_only(monkeypatch):
+    """These tests install a ``gh`` shim on PATH; never let absolute resolution run a system gh."""
+    from hermes_cli import kanban_pr_acceptance as kpa
+
+    monkeypatch.setattr(kpa, "_gh_candidate_dirs", lambda: ())
+
+
 @pytest.fixture
 def github(tmp_path, monkeypatch):
     state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": [],
