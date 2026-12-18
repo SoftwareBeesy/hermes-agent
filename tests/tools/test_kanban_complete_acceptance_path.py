@@ -1,9 +1,12 @@
-"""KANACCEPT1: the acceptance gate reports the ``gh`` that actually answered.
+"""KANACCEPT1/KANACCEPT2: the acceptance gate runs the real ``gh`` and classifies why it failed.
 
 Regression for the worker session whose ``PATH`` put a bot ``gh`` wrapper first: the
 wrapper refuses with exit 2 (no HTTP call at all) and the gate called it a retryable
-``infra`` failure. These tests drive the real ``kanban_complete`` tool handler with a
-hermetic shim on ``PATH`` — no network, no real ``gh``, no real ``kanban.db``.
+``infra`` failure. KANACCEPT2 also resolves the real binary by absolute install path
+(``_gh_candidate_dirs``), so a wrapper first on ``PATH`` is never consulted, and it tells
+a transport failure (DNS/connect, ``infra``) apart from a wrapper/identity refusal
+(``auth``). These tests drive the real ``kanban_complete`` tool handler with hermetic
+shims — no network, no real ``gh``, no real ``kanban.db``.
 """
 from __future__ import annotations
 
@@ -30,6 +33,15 @@ endpoint = sys.argv[2] if len(sys.argv) > 2 else ""
 if mode == "no-login":
     sys.stderr.write("gh: not logged in\\n")
     sys.exit(4)
+if mode == "transport":
+    sys.stderr.write("dial tcp: lookup api.github.com on 127.0.0.53:53: no such host\\n")
+    sys.exit(1)
+if mode == "http-500":
+    sys.stderr.write("HTTP 502: Bad Gateway (https://api.github.com/graphql)\\n")
+    sys.exit(1)
+if mode == "http-403":
+    sys.stderr.write("HTTP 403: Forbidden (https://api.github.com/graphql)\\n")
+    sys.exit(1)
 if mode == "refuse" or not os.environ.get("GH_TOKEN"):
     sys.stderr.write("gh (wrapper de bot): recusado - GH_TOKEN vazio.\\n")
     sys.exit(2)
@@ -75,9 +87,16 @@ def _install_gh(directory):
 @pytest.fixture
 def worker(tmp_path, monkeypatch):
     """A worker session: isolated home, claimed card assigned to a resolvable profile,
-    plus a ``wrapper`` dir (the bot gh) and a ``cli`` dir (the green gh)."""
+    plus a ``wrapper`` dir (the bot gh) and a ``cli`` dir (the green gh).
+
+    ``_gh_candidate_dirs`` defaults to ``()`` here so PATH-based tests stay on their
+    shims; the absolute-resolution tests opt in with their own monkeypatch.
+    """
     from pathlib import Path
 
+    from hermes_cli import kanban_pr_acceptance as kpa
+
+    monkeypatch.setattr(kpa, "_gh_candidate_dirs", lambda: ())
     home = tmp_path / ".hermes"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
@@ -203,3 +222,59 @@ def test_red_or_missing_required_check_is_still_refused(worker, monkeypatch, env
     receipt = _receipt(worker["tid"])
     assert receipt["ok"] is False
     assert receipt["classification"] == classification
+
+
+def _install_refusing_wrapper(worker):
+    """Turn the PATH wrapper into one that always refuses, whatever the env says."""
+    worker["wrapper"].write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "sys.stderr.write('gh (wrapper de bot): recusado - GH_TOKEN vazio.\\n')\n"
+        "sys.exit(2)\n",
+        encoding="utf-8")
+    worker["wrapper"].chmod(0o755)
+
+
+@pytest.mark.platforms("linux")
+def test_absolute_real_gh_wins_over_a_refusing_wrapper_first_on_path(worker, monkeypatch):
+    from hermes_cli import kanban_pr_acceptance as kpa
+
+    (worker["profile"] / ".env").write_text("GH_TOKEN=profile-token\n", encoding="utf-8")
+    _install_refusing_wrapper(worker)
+    monkeypatch.setattr(
+        kpa, "_gh_candidate_dirs", lambda: (str(worker["cli"].parent),))
+    monkeypatch.setenv("PATH", os.pathsep.join(
+        [str(worker["wrapper"].parent), os.environ["PATH"]]))
+    monkeypatch.setenv("FAKE_GH_MODE", "green")
+
+    out = _complete()
+
+    assert out.get("ok") is True, out
+    receipt = _receipt(worker["tid"])
+    assert receipt["classification"] == "success"
+    assert receipt["ok"] is True
+    assert receipt["gh_path"] == str(worker["cli"])
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("mode,classification", [
+    ("transport", "infra"),
+    ("http-500", "infra"),
+    ("http-403", "auth"),
+])
+def test_failure_classification_comes_from_ghs_reason(worker, monkeypatch, mode, classification):
+    (worker["profile"] / ".env").write_text("GH_TOKEN=profile-token\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", os.pathsep.join(
+        [str(worker["cli"].parent), os.environ["PATH"]]))
+    monkeypatch.setenv("FAKE_GH_MODE", mode)
+
+    out = _complete()
+
+    assert "error" in out
+    assert f"PR acceptance {classification}:" in out["error"]
+    receipt = _receipt(worker["tid"])
+    assert receipt["classification"] == classification
+    assert receipt["ok"] is False
+    serialized = json.dumps(receipt)
+    assert "no such host" not in serialized
+    assert "HTTP 502" not in serialized

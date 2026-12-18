@@ -7,6 +7,11 @@ receipts only after rechecking the captured run/status/contract under its lock.
 login: :func:`_gh_env` resolves that profile's own credentials/config for the
 subprocess — a multi-profile host's default ``gh`` login cannot read another
 org's private repos (#122689).
+
+The binary itself is resolved by absolute install path (:func:`_gh_path`), not by
+the caller's ``PATH``: a fleet/bot worker session can put a refusal wrapper for
+``gh`` ahead of the real binary, and this gate measures a PR with the assignee
+profile's login — it must never be answered by a PATH shim's identity policy.
 """
 from __future__ import annotations
 
@@ -72,29 +77,77 @@ def validate_contract(value: str | None) -> str:
     return value
 
 
-def _gh_path() -> str | None:
-    """The ``gh`` the acceptance gate's PATH resolves, or None when none does."""
-    try:
-        from hermes_platform.resolver import locate_command
+# OS-user install locations of the real ``gh`` live in ``hermes_platform``'s one path table
+# (``known_dirs.github_cli_dirs``). A PATH shim (a bot/fleet wrapper) is never trusted here: the
+# gate measures the PR with the assignee profile's login.
 
-        resolution = locate_command("gh")
+def _gh_candidate_dirs() -> tuple[str, ...]:
+    """Absolute install dirs searched (in order) before the caller's ``PATH``.
+
+    A seam, not config: tests point it at a temp dir so they never execute a real ``gh``.
+    """
+    from hermes_platform.resolver import known_dirs
+
+    return known_dirs.github_cli_dirs()
+
+
+def _gh_path() -> str | None:
+    """The real ``gh`` binary, or None when none is installed.
+
+    Resolved by absolute install path (``_gh_candidate_dirs``) *before* ``PATH``: a worker
+    session's ``PATH`` can put a bot wrapper first (it refuses when ``GH_TOKEN`` is empty,
+    which the gate's ``inherit_credentials=False`` env guarantees), and the gate must run the
+    real binary with the assignee profile's own login. Only when no absolute candidate exists
+    does this fall back to the caller's ``PATH`` (the historical behaviour).
+    """
+    try:
+        from hermes_platform.resolver import LookupContext, locate_command
+
+        absolute = locate_command("gh", LookupContext(path=""), known_dirs=_gh_candidate_dirs())
+        resolution = absolute if absolute.command else locate_command("gh")
     except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
         return None
     command = resolution.command
     return str(command[0]) if command else None
 
 
-def _gh_refusal_detail(returncode: int) -> str:
-    binary = _gh_path() or "gh"
+def _gh_refusal_detail(returncode: int, binary: str) -> str:
     return (
         f"the gh binary at {binary} refused the acceptance read (exit {returncode}) before any "
         "HTTP response; fix that binary's identity/credentials or the wrapper that stands in for it"
     )
 
 
+# A gh process can exit before any HTTP response for two very different reasons: a PATH
+# wrapper/identity refusal (permanent, ``auth``) or a transport failure on the way to
+# GitHub (transient, ``infra``). These markers identify the latter in gh's stderr, which is
+# read in memory only to classify — it is never persisted (credentials/host details).
+_TRANSPORT_FAILURE_MARKERS = (
+    "could not resolve host",
+    "no such host",
+    "temporary failure in name resolution",
+    "server misbehaving",
+    "connection refused",
+    "network is unreachable",
+    "no route to host",
+    "connection timed out",
+    "i/o timeout",
+    "tls handshake timeout",
+    "proxyconnect tcp",
+    "dial tcp",
+    "dial udp",
+)
+
+
+def _is_transport_failure(stderr: str) -> bool:
+    lowered = stderr.lower()
+    return any(marker in lowered for marker in _TRANSPORT_FAILURE_MARKERS)
+
+
 def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
          profile_home: str | None = None, warn: bool = True):
-    command = ["gh", "api", endpoint, "--hostname", "github.com"]
+    binary = _gh_path() or "gh"
+    command = [binary, "api", endpoint, "--hostname", "github.com"]
     if query is not None:
         command += ["-f", "query=" + query]
     if paginate:
@@ -115,21 +168,30 @@ def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
         if re.search(r"HTTP \d{3}", exc.stderr or ""):
             # A real API response that was not an identity denial (5xx and friends): transient.
             raise
-        # No HTTP response at all: a wrapper/binary on PATH refused before reaching GitHub.
-        # Repeating the same call cannot fix that; name the binary and exit code in the receipt.
+        if _is_transport_failure(exc.stderr or ""):
+            # gh tried to reach GitHub and the network refused it (DNS, connect, proxy, TLS):
+            # a transient infrastructure failure, not the wrapper/identity refusal below.
+            if warn:
+                logger.warning(
+                    "gh acceptance read failed: %s returncode=%s argv=%s",
+                    type(exc).__name__, exc.returncode, command,
+                )
+            raise
+        # No HTTP response and no transport failure: a wrapper/binary refused before reaching
+        # GitHub. Repeating the same call cannot fix that; name the binary and exit code.
         if warn:
             logger.warning(
                 "gh acceptance read failed: %s returncode=%s argv=%s",
                 type(exc).__name__, exc.returncode, command,
             )
-        raise _GateGhRefusedError(_gh_refusal_detail(exc.returncode)) from None
+        raise _GateGhRefusedError(_gh_refusal_detail(exc.returncode, binary)) from None
     except FileNotFoundError as exc:
         if warn:
             logger.warning(
                 "gh acceptance read failed: %s argv=%s", type(exc).__name__, command,
             )
         raise _GateGhRefusedError(
-            "no gh executable was found on the acceptance gate's PATH; "
+            "no gh executable was found (absolute install paths and PATH); "
             "install gh or put it on PATH"
         ) from None
     value = json.loads(result.stdout)
@@ -145,8 +207,9 @@ class _GateAuthError(RuntimeError):
 
 
 class _GateGhRefusedError(_GateAuthError):
-    """gh on PATH refused before any HTTP call (wrapper exit, or no binary):
-    also an identity/environment problem, never a retryable API blip."""
+    """The gh binary refused before any HTTP call (a PATH wrapper exit, or no binary):
+    an identity/environment problem, never a retryable API blip. A transport failure
+    (DNS/connect/proxy) also exits without an HTTP status, but is classified ``infra``."""
 
 
 # Every key gh can read a login from, github.com and GitHub Enterprise alike. All of them are
@@ -188,6 +251,10 @@ def _gh_env(profile_home: str | None) -> dict[str, str] | None:
     `.env`, gh reads `~/.config/gh/hosts.yml` — the box's login. So per-profile acceptance holds
     only where the profile has a login of its own; the receipt states which login answered
     (`gh_login` / `gh_identity`) instead of implying isolation that may not exist.
+
+    This only builds the child's environment. The binary it runs is ``_gh_path()``'s absolute
+    real ``gh``, deliberately not the caller's ``PATH`` (a bot wrapper there would answer with
+    its own identity policy instead of the profile's login).
     """
     if not profile_home:
         return None
