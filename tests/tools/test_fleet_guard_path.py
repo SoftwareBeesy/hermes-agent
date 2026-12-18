@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from hermes_constants import get_default_hermes_root
 from hermes_platform.resolver import known_dirs
 from tools.environments import fleet_guard_path
 from tools.environments import local as local_mod
@@ -46,14 +47,11 @@ def test_guard_first_empty_and_missing_guard_are_safe(monkeypatch, tmp_path):
 @pytest.fixture
 def fleet_home(monkeypatch, tmp_path):
     local_bin = tmp_path / ".local" / "bin"
-    guard = tmp_path / ".hermes" / "frota" / "bin"
+    guard = get_default_hermes_root() / "frota" / "bin"
     local_bin.mkdir(parents=True)
     guard.mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
     monkeypatch.setenv("HERMES_PROFILE", "fleet-test")
     monkeypatch.setenv("PATH", os.pathsep.join([str(local_bin), "/usr/local/bin", "/usr/bin", "/bin", str(guard)]))
-    monkeypatch.setattr(known_dirs, "fleet_guard_dirs", lambda: (str(guard),))
     monkeypatch.setattr(local_mod, "_git_bash_bin_dirs", list)
     monkeypatch.setattr(local_mod, "_managed_runtime_path_entries", list)
     monkeypatch.setattr(local_mod, "_resolve_hermes_bin_dir", lambda: None)
@@ -116,13 +114,25 @@ def test_audit_ok_without_guard_dir(monkeypatch, capsys):
     assert "sem wrapper da frota" in capsys.readouterr().out
 
 
-def test_fleet_guard_dirs_returns_fragment_only_when_dir_exists(monkeypatch, tmp_path):
-    guard = tmp_path / ".hermes" / "frota" / "bin"
-    monkeypatch.setenv("HOME", str(tmp_path))
+def test_fleet_guard_dirs_derives_from_hermes_root_not_home(monkeypatch, tmp_path):
+    """Regression: the guard dir comes from the Hermes root, never ``expanduser("~")``.
+
+    A harness that repoints HOME (the CI runner's ``/home/runner``) must not make the
+    existence probe touch that account's real ``.hermes``; with an isolated
+    HERMES_HOME the probe stays under ``get_default_hermes_root()``.
+    """
+    fake_home = tmp_path / "arbitrary-home"
+    (fake_home / ".hermes" / "frota" / "bin").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(fake_home))
+
+    root = get_default_hermes_root()
+    assert not Path(root).is_relative_to(fake_home)
     assert known_dirs.fleet_guard_dirs() == ()
 
+    guard = Path(root) / "frota" / "bin"
     guard.mkdir(parents=True)
     dirs = known_dirs.fleet_guard_dirs()
 
-    assert str(guard) in dirs
-    assert any("frota/bin" in entry for entry in dirs)
+    assert dirs == (str(guard),)
+    assert Path(dirs[0]).is_relative_to(root)
+    assert not Path(dirs[0]).is_relative_to(fake_home)

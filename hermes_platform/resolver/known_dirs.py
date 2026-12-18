@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import sys
 
+from hermes_constants import get_default_hermes_root
+
 _POSIX = sys.platform != "win32"
 _WIN = sys.platform == "win32"
 
@@ -41,10 +43,15 @@ def fleet_guard_dirs() -> tuple[str, ...]:
     do PM e deixa ``~/.local/bin`` na frente, e o `gh` de bot resolvia o binário
     real (keyring pessoal) em vez do wrapper. Host sem frota devolve ``()``, para
     não ganhar entrada de PATH vazia.
+
+    O diretório sai do root do Hermes (``get_default_hermes_root``), não de
+    ``expanduser("~")``: o root é o de conta mesmo com perfil ativo, e sob
+    ``HERMES_HOME`` isolado (testes) o probe cai no home temporário em vez de
+    tocar o ``.hermes`` real.
     """
     if not _POSIX:
         return ()
-    path = os.path.expanduser("~/.hermes/frota/bin")  # health: allow HX001 -- fleet guard lives under the account home, shared by profiles
+    path = str(get_default_hermes_root() / "frota" / "bin")
     return (path,) if os.path.isdir(path) else ()
 
 
