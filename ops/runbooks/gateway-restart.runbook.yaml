@@ -1,0 +1,26 @@
+name: gateway-restart
+description: Reinicia a unit hermes-gateway da frota e prova MainPID + PATH + fleet_guard_path --check.
+sha256: "e0b9830b80fa700b59010b8892bcce046e2874af7f21a5418bf4b7a8d70f4be6"
+timeout_s: 300
+args:
+  unit: {flag: --unit, kind: value, default: hermes-gateway, pattern: '^[A-Za-z0-9][A-Za-z0-9_.@-]{1,60}$'}
+  install_dir: {flag: --install-dir, kind: value, default: /home/beesy/.hermes/hermes-agent}
+  hermes_home: {flag: --hermes-home, kind: value, default: /home/beesy/.hermes}
+  timeout_espera: {flag: --timeout-espera, kind: value, default: '60', pattern: '^[0-9]{1,3}$'}
+  card: {flag: --card, kind: value}
+  dry_run: {flag: --dry-run, kind: switch}
+  smoke: {flag: --smoke, kind: switch}
+exit_codes:
+  '0': ok
+  '2': aborted
+  # 3 de proposito sem mapa: vira failure e o executor chama gateway-restart-rollback
+smoke:
+  - type: cmd
+    argv:
+      - /bin/bash
+      - ops/runbooks/gateway-restart.sh
+      - --smoke
+    expect_stdout: '^SMOKE OK$'
+    timeout_s: 120
+rollback:
+  runbook: gateway-restart-rollback

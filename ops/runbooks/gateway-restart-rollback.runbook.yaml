@@ -1,0 +1,24 @@
+name: gateway-restart-rollback
+description: Devolve a unit hermes-gateway ao estado active se o restart a deixou parada (no-op se ja active).
+sha256: "723664190806378cacbd55995705573de54b6aeef1b3f7b8db8575f221ecc841"
+timeout_s: 300
+args:
+  unit: {flag: --unit, kind: value, default: hermes-gateway, pattern: '^[A-Za-z0-9][A-Za-z0-9_.@-]{1,60}$'}
+  install_dir: {flag: --install-dir, kind: value, default: /home/beesy/.hermes/hermes-agent}
+  hermes_home: {flag: --hermes-home, kind: value, default: /home/beesy/.hermes}
+  timeout_espera: {flag: --timeout-espera, kind: value, default: '60', pattern: '^[0-9]{1,3}$'}
+  card: {flag: --card, kind: value}
+  dry_run: {flag: --dry-run, kind: switch}
+  smoke: {flag: --smoke, kind: switch}
+exit_codes:
+  '0': ok
+  '2': aborted
+  # 3 de proposito sem mapa: vira failure e o executor registra a falha
+smoke:
+  - type: cmd
+    argv:
+      - /bin/bash
+      - ops/runbooks/gateway-restart-rollback.sh
+      - --smoke
+    expect_stdout: '^SMOKE OK$'
+    timeout_s: 120

@@ -107,6 +107,51 @@ Depois do sucesso grava `ROLLED_BACK` e apaga o `ULTIMO`. O smoke só roda com `
 /bin/bash ops/runbooks/painel-deploy-rollback.sh --smoke --port 9120
 ```
 
+## gateway-restart
+
+Único caminho aprovado para reiniciar o gateway da frota (58 perfis sob a unit de
+usuário `hermes-gateway`). Reinicia a unit, espera `active`, prova o `MainPID` novo, lê a
+linha `PATH=` de `/proc/<pid>/environ` e roda `fleet_guard_path --check` (tem de sair 0 e
+imprimir `^ok: `). Grava estado em `<hermes-home>/.state/gateway-restart.<profile>.json`
+(default `prod`) com `mainpid_antes`/`mainpid_depois`, `active_enter`, `path_do_gateway`,
+`fleet_guard_check` e `card`; a última linha da stdout é um recibo JSON `{"runbook":
+"gateway-restart", "verdict": "ok", ...}`.
+
+Guard de cgroup: se o processo atual roda **dentro** da própria unit alvo
+(`.../<unit>.service`), `systemctl --user restart` mataria o runbook e o executor
+(`KillMode=mixed` + `ExecStop`/`systemd_stop_mark`/`cgroup_cleanup` + `TimeoutStopSec=70`),
+então o script recusa com exit 2 e ensina a rodar de unit transiente
+(`systemd-run --user --collect --unit=gw-restart-<ts> /usr/local/bin/runbook-exec ...`). O
+cgroup é lido de `GATEWAY_RESTART_SELFCGROUP` quando a variável existe (seam de teste),
+senão de `/proc/self/cgroup`.
+
+```
+/bin/bash ops/runbooks/gateway-restart.sh --dry-run
+/bin/bash ops/runbooks/gateway-restart.sh
+/bin/bash ops/runbooks/gateway-restart.sh --smoke
+```
+
+Qualquer prova falhando (inclusive timeout de `active`) é exit 3: o `3` fica sem mapping
+no manifesto de propósito, então o executor trata como `failure` e roda o
+`gateway-restart-rollback`. O `--smoke` é só leitura: recheca `active`, confere que o
+`MainPID` bate com o `mainpid_depois` do estado (sem estado, avisa em stderr e segue) e
+repete as três provas, terminando com `SMOKE OK`.
+
+## gateway-restart-rollback
+
+Devolve a unit `hermes-gateway` ao estado `active` quando o `gateway-restart` a deixou
+parada. É idempotente: se `is-active` já é `active`, imprime `ROLLBACK JA APLICADO` e sai 0
+**sem** reiniciar nada. Caso contrário roda `systemctl --user start <unit>`, espera
+`active`, prova `MainPID` + a linha `PATH` de `/proc/<pid>/environ` + `fleet_guard_path
+--check` (`^ok: `); falha ⇒ exit 3. Mesmo guard de cgroup e mesmo preflight de perfil do
+script principal (o `start` dentro da unit também seria fatal).
+
+```
+/bin/bash ops/runbooks/gateway-restart-rollback.sh --dry-run
+/bin/bash ops/runbooks/gateway-restart-rollback.sh
+/bin/bash ops/runbooks/gateway-restart-rollback.sh --smoke
+```
+
 ## Exit codes
 
 | código | significado | efeito no executor |
