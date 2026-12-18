@@ -139,20 +139,29 @@ def github(tmp_path, monkeypatch):
 @pytest.mark.platforms("linux")
 def test_pr_completion_requires_current_required_evidence(github):
     with connect() as conn:
-        for conclusion in ("failure", "pending", "cancelled", "timed_out", "action_required", "neutral", "skipped", None, "success"):
+        for conclusion in ("failure", "pending", "cancelled", "timed_out", "action_required", None):
             github.update(conclusion=conclusion, head="a" * 40)
             tid = kb.create_task(conn, title="Publish", completion_contract="acme/repo")
             ok = kb.complete_task(conn, tid, result="done", metadata={"published_pr": "https://github.com/acme/repo/pull/7"})
-            assert ok is (conclusion == "success")
+            assert ok is False
             task = kb.get_task(conn, tid)
-            assert (task.status == "done") is ok
+            assert task.status in {"running", "ready", "blocked", "review"}
             receipts = [json.loads(r[0]) for r in conn.execute(
                 "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,))]
             assert receipts and receipts[-1]["head_sha"] == "a" * 40
-            if not ok:
-                assert task.status in {"running", "ready", "blocked", "review"}
-                assert "retry" in receipts[-1]["recovery"]
-                assert receipts[-1]["checks"][0]["id"] == 42
+            assert "retry" in receipts[-1]["recovery"]
+            assert receipts[-1]["checks"][0]["id"] == 42
+        for conclusion in ("success", "neutral", "skipped"):
+            github.update(conclusion=conclusion, head="a" * 40)
+            tid = kb.create_task(conn, title="Publish", completion_contract="acme/repo")
+            ok = kb.complete_task(conn, tid, result="done", metadata={"published_pr": "https://github.com/acme/repo/pull/7"})
+            assert ok is True
+            task = kb.get_task(conn, tid)
+            assert task.status == "done"
+            receipts = [json.loads(r[0]) for r in conn.execute(
+                "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,))]
+            assert receipts and receipts[-1]["head_sha"] == "a" * 40
+            assert receipts[-1]["ok"] is True
         for fault in ("missing", "stale", "head_change"):
             github.update(conclusion="success", head="a" * 40)
             github[fault] = True
@@ -696,6 +705,89 @@ def test_incomplete_check_run_pagination_is_infra(github):
         receipt = _last_receipt(conn, tid)
     assert receipt["classification"] == "infra"
     assert receipt["ok"] is False
+
+
+# --- KANSKIP1: required skipped/neutral checks count as passing like GitHub does ---
+
+
+def _required_runs(conclusions):
+    required = [{"context": f"check-{i}", "app": {"databaseId": 1}}
+                for i in range(len(conclusions))]
+    runs = [_check_run(f"check-{i}", i + 1, conclusion=conclusion,
+                       status="in_progress" if conclusion == "pending" else "completed")
+            for i, conclusion in enumerate(conclusions)]
+    return required, runs
+
+
+@pytest.mark.platforms("linux")
+def test_required_check_skipped_does_not_block_completion(github):
+    required, runs = _required_runs(["success"] * 5 + ["skipped"])
+    github.update(required=required, runs=runs)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="skipped required", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL}) is True
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    assert any(c["classification"] == "skipped" and c["conclusion"] == "skipped"
+               for c in receipt["checks"])
+    assert receipt["non_blocking"] == [{"name": "check-5", "conclusion": "skipped"}]
+
+
+@pytest.mark.platforms("linux")
+def test_required_check_neutral_does_not_block_completion(github):
+    required, runs = _required_runs(["success"] * 5 + ["neutral"])
+    github.update(required=required, runs=runs)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="neutral required", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL}) is True
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    assert any(c["classification"] == "neutral" and c["conclusion"] == "neutral"
+               for c in receipt["checks"])
+    assert receipt["non_blocking"] == [{"name": "check-5", "conclusion": "neutral"}]
+
+
+@pytest.mark.platforms("linux")
+def test_skipped_required_check_still_blocks_on_real_failure(github):
+    required, runs = _required_runs(["failure", "skipped"] + ["success"] * 4)
+    github.update(required=required, runs=runs)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="failure required", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+
+
+@pytest.mark.platforms("linux")
+def test_skipped_required_check_still_blocks_on_pending(github):
+    required, runs = _required_runs(["pending", "skipped"] + ["success"] * 4)
+    github.update(required=required, runs=runs)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="pending required", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "pending"
+
+
+@pytest.mark.platforms("linux")
+def test_skipped_required_check_on_old_head_is_still_stale(github):
+    required, runs = _required_runs(["skipped"] + ["success"] * 5)
+    github.update(required=required, runs=runs, head_change=True)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="stale skipped", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "stale"
 
 
 # --- KANBORNLATER1: a required check born after a merged head is not a failure ---
