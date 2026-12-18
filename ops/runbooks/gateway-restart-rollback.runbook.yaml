@@ -1,6 +1,6 @@
 name: gateway-restart-rollback
 description: Devolve a unit hermes-gateway ao estado active se o restart a deixou parada (no-op se ja active).
-sha256: "723664190806378cacbd55995705573de54b6aeef1b3f7b8db8575f221ecc841"
+sha256: "a52c6d6cccd401e9461b71d20efc289092d43c6d7f4f35d115928bec763bc327"
 timeout_s: 300
 args:
   unit: {flag: --unit, kind: value, default: hermes-gateway, pattern: '^[A-Za-z0-9][A-Za-z0-9_.@-]{1,60}$'}

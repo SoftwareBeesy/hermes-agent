@@ -186,7 +186,15 @@ wait_active() {
 proof_fail() { printf 'FAIL: %s\n' "$1" >&2; exit 3; }
 
 run_proofs() {
-  local out active envfile gc_out rc
+  local out active envfile gc_out rc PY_PROOF
+  # A prova roda o modulo do guard com o python do venv do checkout: o PATH do executor
+  # (PATH_ENV do runbook-exec) nao tem venv e /usr/bin/python3 nao carrega ruamel.yaml.
+  # Resolvido aqui para respeitar o --install-dir.
+  if [ -x "$INSTALL_DIR/.venv/bin/python3" ]; then
+    PY_PROOF=$INSTALL_DIR/.venv/bin/python3
+  else
+    PY_PROOF=python3
+  fi
   out=$(show_unit)
   log "$out"
   MAINPID_DEPOIS=$(prop "$out" MainPID)
@@ -201,7 +209,8 @@ run_proofs() {
   [ -n "$PATH_GATEWAY" ] || proof_fail "PATH ausente em $envfile"
   log "$PATH_GATEWAY"
 
-  gc_out=$( cd "$INSTALL_DIR" && env PYTHONPATH="$INSTALL_DIR" python3 -m tools.environments.fleet_guard_path --check 2>&1 )
+  # PATH_GATEWAY guarda a linha "PATH=..." do /proc; o env recebe so o valor.
+  gc_out=$( cd "$INSTALL_DIR" && env PATH="${PATH_GATEWAY#PATH=}" PYTHONPATH="$INSTALL_DIR" "$PY_PROOF" -m tools.environments.fleet_guard_path --check 2>&1 )
   rc=$?
   log "$gc_out"
   [ "$rc" -eq 0 ] || proof_fail "fleet_guard_path --check rc=$rc: $gc_out"

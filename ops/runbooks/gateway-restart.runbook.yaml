@@ -1,6 +1,6 @@
 name: gateway-restart
 description: Reinicia a unit hermes-gateway da frota e prova MainPID + PATH + fleet_guard_path --check.
-sha256: "e0b9830b80fa700b59010b8892bcce046e2874af7f21a5418bf4b7a8d70f4be6"
+sha256: "f491ba48175883b641b1132d07fb61101271854759ecb0f783db70eb8c5ae1ae"
 timeout_s: 300
 args:
   unit: {flag: --unit, kind: value, default: hermes-gateway, pattern: '^[A-Za-z0-9][A-Za-z0-9_.@-]{1,60}$'}
