@@ -562,6 +562,9 @@ def _gh_authenticated() -> bool:
     """
     from hermes_cli.doctor_tools import _safe_which
 
+    # Deliberately PATH-bound: this verb hands out or attests a credential, so the fleet shim's
+    # refusal (exit 2 without GH_TOKEN, D-001) is the rule here; read-only gh callers that must
+    # survive the shim resolve the absolute binary — see hermes_platform/resolver/github_cli.py.
     if not _safe_which("gh"):
         return False
     try:

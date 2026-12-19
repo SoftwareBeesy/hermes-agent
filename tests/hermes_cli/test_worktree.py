@@ -751,6 +751,7 @@ class TestPrMergedEscapeHatch:
         gh.write_text(f"#!/bin/sh\nprintf '%s' '{stdout}'\nexit {exit_code}\n")
         gh.chmod(0o755)
         monkeypatch.setenv("PATH", f"{gh.parent}:{os.environ['PATH']}")
+        monkeypatch.setattr(worktree_ops, "_gh_candidate_dirs", lambda: (str(gh.parent),))
 
     def test_merged_pr_tree_is_reaped(self, git_repo, tmp_path, monkeypatch):
         import cli
