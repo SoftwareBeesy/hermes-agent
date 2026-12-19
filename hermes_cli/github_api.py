@@ -44,6 +44,9 @@ def _gh_cli_token() -> Optional[str]:
     if _gh_cli_probed:
         return _gh_cli_cache
     _gh_cli_probed = True
+    # Deliberately PATH-bound: this verb hands out or attests a credential, so the fleet shim's
+    # refusal (exit 2 without GH_TOKEN, D-001) is the rule here; read-only gh callers that must
+    # survive the shim resolve the absolute binary — see hermes_platform/resolver/github_cli.py.
     from hermes_cli._subprocess_compat import windows_hide_flags
     try:
         result = subprocess.run(

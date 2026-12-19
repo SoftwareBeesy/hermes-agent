@@ -102,13 +102,11 @@ def _gh_path() -> str | None:
     does this fall back to the caller's ``PATH`` (the historical behaviour).
     """
     try:
-        from hermes_platform.resolver import LookupContext, locate_command
+        from hermes_platform.resolver.github_cli import locate_github_cli
 
-        absolute = locate_command("gh", LookupContext(path=""), known_dirs=_gh_candidate_dirs())
-        resolution = absolute if absolute.command else locate_command("gh")
+        command = locate_github_cli(known_dirs=_gh_candidate_dirs()).command
     except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
         return None
-    command = resolution.command
     return str(command[0]) if command else None
 
 

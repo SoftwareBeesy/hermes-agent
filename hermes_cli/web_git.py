@@ -492,6 +492,9 @@ def review_commit_context(cwd: str, path_allowed: Callable[[Path], bool] | None 
 def _gh(cwd: str, args: list[str]) -> tuple[bool, str, str]:
     """``(ok, stdout, stderr)`` of ``gh`` in ``cwd``. Never raises on non-zero exit —
     the caller decides what a failure means, and the real reason rides in stderr."""
+    # Deliberately PATH-bound: this verb hands out or attests a credential, so the fleet shim's
+    # refusal (exit 2 without GH_TOKEN, D-001) is the rule here; read-only gh callers that must
+    # survive the shim resolve the absolute binary — see hermes_platform/resolver/github_cli.py.
     if not shutil.which("gh"):
         return False, "", ""
     # GH_PROMPT_DISABLED: gh's documented kill-switch for interactive prompts.

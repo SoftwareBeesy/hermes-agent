@@ -26,6 +26,8 @@ from hermes_cli.git_commit_graph import (
     refresh_commit_graph,
     run_bounded_git,
 )
+from hermes_platform.resolver import known_dirs
+from hermes_platform.resolver.github_cli import github_cli_command
 from hermes_constants import get_hermes_home
 from utils import atomic_json_write
 
@@ -684,6 +686,16 @@ def _worktree_current_branch(worktree_path: str, timeout: int) -> Optional[str]:
     return branch if branch and branch != "HEAD" else None  # "HEAD" = detached
 
 
+def _gh_candidate_dirs() -> tuple[str, ...]:
+    """Absolute install dirs searched before PATH. A test seam, not configuration."""
+    return known_dirs.github_cli_dirs()
+
+
+def _github_cli_path() -> str:
+    """Real `gh` (absolute first) — a fleet PATH shim must not decide the reclaim sweep."""
+    return github_cli_command(known_dirs=_gh_candidate_dirs())
+
+
 def _worktree_branch_pr_merged(
     worktree_path: str, timeout: int = 15, cache: Optional[dict[str, bool]] = None,
 ) -> bool:
@@ -705,8 +717,9 @@ def _worktree_branch_pr_merged(
                 if cache.get(cache_key) is True:
                     return True
 
+        gh = _github_cli_path()
         result = subprocess.run(
-            ["gh", "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--limit", "1"],
+            [gh, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--limit", "1"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=worktree_path,
             check=False,
         )
