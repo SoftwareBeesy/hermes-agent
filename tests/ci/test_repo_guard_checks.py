@@ -375,3 +375,16 @@ def test_pr_head_counts_a_head_that_only_the_last_fetch_brings_in(repo, tmp_path
     monkeypatch.setenv("_HERMES_PR_HEAD_SHA", head)
     assert guard.pr_head() == head
     assert len(fetches) == guard.FETCH_ATTEMPTS
+
+
+def test_tracked_run_report_fails_and_a_local_one_passes(repo, step):
+    commit(repo, {".gitignore": "/result.md\n", "README": "x\n"})
+    (repo / "result.md").write_text("# relatório do run\n")   # artefato local, ignorado
+    passed = step.run(repo, "check_run_artifacts.py")
+    assert passed.returncode == 0, passed.stdout
+
+    git(repo, "add", "-f", "result.md")                       # a regra sozinha não barra
+    git(repo, "commit", "-q", "-m", "c")
+    failed = step.run(repo, "check_run_artifacts.py")
+    assert failed.returncode == 1
+    assert "result.md" in failed.stdout

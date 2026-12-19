@@ -144,6 +144,11 @@ web/public/ds-assets/
 .release_notes.md
 mini-swe-agent/
 
+# bee-run grava o relatório do run na raiz do clone em que trabalha; é saída de execução,
+# não produto. A regra sozinha não basta (git add -f a ignora): quem barra é
+# scripts/ci/check_run_artifacts.py.
+/result.md
+
 # Nix
 .direnv/
 .nix-stamps/
