@@ -34,6 +34,9 @@ export interface KanbanTask {
   /** Unblock-loop counter — how many times this task re-blocked for the same
    *  reason after a human unblock. 0/absent on legacy payloads. */
   block_recurrences?: number
+  /** Unix seconds of the CURRENT block event (`kind='blocked'`), stamped by the
+   *  board payload only while status is `blocked`. Absent on older backends. */
+  blocked_at?: null | number
 }
 
 export interface KanbanColumn {

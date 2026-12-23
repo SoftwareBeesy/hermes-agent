@@ -1,0 +1,174 @@
+"""``GET /ongoing`` — one bot's in-flight activities summed over every board.
+
+The "Em andamento" pane follows the FOCUSED bot (a Hermes profile), not a single
+board: the route scans every active board, keeps only the live statuses
+(running/review/blocked/ready/todo/triage/scheduled), and groups them by
+urgency so the pane can render without re-deriving the order from the columns.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from hermes_cli import kanban_db as kb
+from hermes_cli import kanban_db_connect as kbc
+
+
+@pytest.fixture
+def kanban_home(tmp_path, monkeypatch):
+    home = tmp_path / ".hermes"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    kb.init_db()
+    return home
+
+
+@pytest.fixture
+def conn(kanban_home):
+    c = kbc.connect()
+    yield c
+    c.close()
+
+
+def _load_plugin_router():
+    repo_root = Path(__file__).resolve().parents[2]
+    plugin_file = repo_root / "plugins" / "kanban" / "dashboard" / "plugin_api.py"
+    assert plugin_file.exists(), f"plugin file missing: {plugin_file}"
+    spec = importlib.util.spec_from_file_location(
+        "hermes_dashboard_plugin_kanban_ongoing_bot_test", plugin_file,
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod.router
+
+
+@pytest.fixture
+def client(kanban_home):
+    app = FastAPI()
+    app.include_router(_load_plugin_router(), prefix="/api/plugins/kanban")
+    return TestClient(app)
+
+
+def _make(
+    conn, title: str, *, status: str = "running", assignee: str = "bee-dev",
+    block_kind: str | None = None, priority: int = 0, created_at: int | None = None,
+) -> str:
+    tid = kb.create_task(conn, title=title, assignee=assignee, priority=priority)
+    conn.execute(
+        "UPDATE tasks SET status = ?, block_kind = ?, priority = ? WHERE id = ?",
+        (status, block_kind, priority, tid),
+    )
+    if created_at is not None:
+        conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (created_at, tid))
+    conn.commit()
+    return tid
+
+
+@pytest.fixture
+def seeded(conn):
+    """Default board + a second board, with a spread of live and history rows."""
+    kb.create_board("beta", name="Beta Board")
+    beta = kbc.connect(board="beta")
+
+    try:
+        default = {
+            "run_old": _make(conn, "Run old", status="running", created_at=100),
+            "run_new": _make(conn, "Run new", status="running", created_at=300),
+            "review": _make(conn, "Awaiting review", status="review", created_at=200),
+            "needs": _make(conn, "Needs a human", status="blocked", block_kind="needs_input", created_at=200),
+            "stall": _make(conn, "Stalled", status="blocked", block_kind="transient", created_at=50),
+            "ready": _make(conn, "High priority", status="ready", priority=9),
+            "todo": _make(conn, "Mid priority", status="todo", priority=5),
+            "triage": _make(conn, "Low priority", status="triage", priority=1),
+            "done": _make(conn, "Finished", status="done"),
+            "archived": _make(conn, "Archived", status="archived"),
+            "other_bot": _make(conn, "Someone else's", status="running", assignee="jarvis"),
+        }
+        beta_ids = {
+            "b_run": _make(beta, "Beta run", status="running", created_at=400),
+            "b_dep": _make(beta, "Beta dependency", status="blocked", block_kind="dependency", created_at=10),
+            "b_sched": _make(beta, "Beta scheduled", status="scheduled"),
+            "b_done": _make(beta, "Beta finished", status="done"),
+        }
+        # A blocked row's age comes from its block event, not from started_at.
+        kb._append_event(conn, default["needs"], "blocked")
+        conn.commit()
+    finally:
+        beta.close()
+
+    return {"default": default, "beta": beta_ids}
+
+
+def test_ongoing_requires_assignee(client):
+    for query in ("", "?assignee=", "?assignee=%20%20"):
+        response = client.get(f"/api/plugins/kanban/ongoing{query}")
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "assignee is required"
+
+
+def test_ongoing_unknown_board_is_404(client):
+    response = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev", "board": "nope"})
+    assert response.status_code == 404, response.text
+    assert "nope" in response.json()["detail"]
+
+
+def test_ongoing_sums_every_board_and_excludes_history(client, seeded):
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    ids = seeded["default"]
+    beta = seeded["beta"]
+
+    assert body["assignee"] == "bee-dev"
+    assert isinstance(body["now"], int) and body["now"] > 0
+    assert [b["slug"] for b in body["boards"]] == ["default", "beta"]
+    assert body["boards"][1]["name"] == "Beta Board"
+
+    running = body["groups"]["running"]
+    assert [row["id"] for row in running] == [ids["run_old"], ids["run_new"], beta["b_run"], ids["review"]]
+    assert {row["board"] for row in running} == {"default", "beta"}
+    assert all(row["board_name"] for row in running)
+
+    blocked = body["groups"]["blocked"]
+    assert [row["id"] for row in blocked] == [ids["needs"], ids["stall"], beta["b_dep"]]
+    assert [row["block_kind"] for row in blocked] == ["needs_input", "transient", "dependency"]
+    assert isinstance(blocked[0]["blocked_at"], int)
+    assert blocked[0]["board"] == "default"
+
+    queue = body["groups"]["queue"]
+    assert [row["id"] for row in queue] == [ids["ready"], ids["todo"], ids["triage"], beta["b_sched"]]
+    assert beta["b_sched"] in {row["id"] for row in queue}
+
+    every_live = {row["id"] for group in body["groups"].values() for row in group}
+    assert ids["done"] not in every_live
+    assert ids["archived"] not in every_live
+    assert ids["other_bot"] not in every_live
+    assert beta["b_done"] not in every_live
+
+    assert body["counts"] == {"running": 4, "blocked": 3, "queue": 4, "waiting": 2}
+
+
+def test_ongoing_board_filter_leans_on_one_board(client, seeded):
+    body = client.get(
+        "/api/plugins/kanban/ongoing", params={"assignee": "bee-dev", "board": "beta"},
+    ).json()
+
+    assert [b["slug"] for b in body["boards"]] == ["beta"]
+    assert {row["board"] for group in body["groups"].values() for row in group} == {"beta"}
+    assert [row["id"] for row in body["groups"]["running"]] == [seeded["beta"]["b_run"]]
+    assert [row["id"] for row in body["groups"]["blocked"]] == [seeded["beta"]["b_dep"]]
+
+
+def test_ongoing_empty_bot_still_lists_scanned_boards(client, seeded):
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "nobody"}).json()
+
+    assert body["groups"] == {"running": [], "blocked": [], "queue": []}
+    assert body["counts"] == {"running": 0, "blocked": 0, "queue": 0, "waiting": 0}
+    assert [b["slug"] for b in body["boards"]] == ["default", "beta"]
