@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { entryModuleOf, isNewerBuild, mayApplyOnNewChat } from '@/lib/deployed-build'
@@ -21,7 +22,7 @@ describe('telling a newer build apart', () => {
   it('reads the entry module a served index loads, whatever the host injected around it', () => {
     expect(entryModuleOf(index('./assets/index-B1.js'))).toBe('./assets/index-B1.js')
     expect(entryModuleOf('<script src="./legacy.js"></script>')).toBeNull()
-    expect(entryModuleOf('<html><body>bee.bot is unavailable</body></html>')).toBeNull()
+    expect(entryModuleOf('<html><body>Hermes is unavailable</body></html>')).toBeNull()
   })
 
   it('counts only a different entry in the same place as a new build', () => {

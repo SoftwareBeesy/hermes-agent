@@ -173,25 +173,17 @@ it('closes itself shortly after a create, but never calls back once it has unmou
   expect(gone).not.toHaveBeenCalled()
 })
 
-it('does not close into a dead window when the close timer outlives jsdom', async () => {
-  vi.useFakeTimers()
-  const onClose = vi.fn()
-  const created = vi.fn()
-
-  render(<CreateProfileDialog onClose={onClose} onCreated={created} open />)
-  fireEvent.change(screen.getByRole('textbox', { name: en.profiles.nameLabel }), { target: { value: 'dead-window' } })
+it('shows a proxy’s HTML error page as one short sentence, and keeps a gateway’s own reason as is', async () => {
+  const page = `502: <!DOCTYPE html>\n<html lang="en"><head><title>502 Bad Gateway</title></head><body>${'<div>origin unreachable</div>'.repeat(40)}</body></html>`
+  api.createProfile.mockRejectedValueOnce(new Error(page))
+  render(<CreateProfileDialog initialCloneFrom="research" onClose={vi.fn()} open />)
+  fireEvent.change(screen.getByRole('textbox', { name: en.profiles.nameLabel }), { target: { value: 'research-2' } })
   fireEvent.click(screen.getByRole('button', { name: en.profiles.createAction }))
-  await act(async () => {})
 
-  expect(created).toHaveBeenCalledWith('dead-window')
-  vi.advanceTimersByTime(0)
-  vi.stubGlobal('window', undefined)
+  const shown = await screen.findByText(en.notifications.errors.errorPage(502))
+  expect(shown.closest('[role="dialog"]')?.textContent).not.toMatch(/<html|DOCTYPE|origin unreachable/i)
 
-  try {
-    vi.advanceTimersByTime(1000)
-    expect(onClose).not.toHaveBeenCalled()
-  } finally {
-    vi.unstubAllGlobals()
-    vi.useRealTimers()
-  }
+  api.createProfile.mockRejectedValueOnce(new Error("Profile 'research-2' already exists"))
+  fireEvent.click(screen.getByRole('button', { name: en.profiles.createAction }))
+  expect(await screen.findByText("Profile 'research-2' already exists")).toBeTruthy()
 })

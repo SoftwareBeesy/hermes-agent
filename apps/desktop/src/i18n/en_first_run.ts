@@ -2,7 +2,7 @@ import type { FirstRunCopy } from './types_first_run'
 
 export const enFirstRun: FirstRunCopy = {
   guide: {
-    title: 'Set up your agent',
+    title: 'Set up your bot',
     resume: 'Resume setup',
     upgradeRequired:
       'bee.bot on this machine needs an update for sessionless setup. On that machine, run hermes update, restart bee.bot, then retry. Your chats are unchanged.',

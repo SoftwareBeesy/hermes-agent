@@ -12,12 +12,10 @@ afterEach(() => {
 })
 
 // The installer's wing is a port of the desktop's and has no test runner of its own.
-// Regex literals carry the per-surface accessible name: the installer stays "Hermes
-// Agent" (out of this card's scope) and the brand codemod leaves regexes alone.
 it.each([
-  ['desktop', Wing, /^bee\.bot$/],
-  ['installer', InstallerWing, /^Hermes Agent$/]
-])('the %s wing follows the motion preference and releases its pointer work', (_app, Component, name) => {
+  ['desktop', Wing],
+  ['installer', InstallerWing]
+])('the %s wing follows the motion preference and releases its pointer work', (_app, Component) => {
   const media = Object.assign(new EventTarget(), { matches: false })
   const frames = new Map<number, FrameRequestCallback>()
   let id = 0
@@ -32,7 +30,7 @@ it.each([
 
   const move = () => window.dispatchEvent(new MouseEvent('pointermove', { clientX: 800 }))
   const { getByRole, unmount } = render(createElement(Component))
-  const wing = getByRole('img', { name })
+  const wing = getByRole('img', { name: 'Hermes Agent' })
 
   // Two moves before a frame coalesce into one.
   move()

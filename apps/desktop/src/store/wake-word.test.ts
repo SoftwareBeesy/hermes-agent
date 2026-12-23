@@ -123,13 +123,13 @@ describe('toggleWakeWord', () => {
 
     await toggleWakeWord(
       requester(() => {
-        throw new Error('bee.bot gateway unavailable')
+        throw new Error('Hermes gateway unavailable')
       })
     )
 
     expect($wakeWord.get()).toMatchObject({
       listening: false,
-      notice: 'bee.bot gateway unavailable',
+      notice: 'Hermes gateway unavailable',
       pending: false
     })
   })

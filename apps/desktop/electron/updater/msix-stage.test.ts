@@ -83,7 +83,7 @@ describe('checkAppInstallerMainEntry', () => {
 
 describe('readAppInstallerMainEntry', () => {
   it('hands the reader an ASCII-only path so the OEM code page cannot mangle it', async () => {
-    const file = 'C:\\Users\\Zoë 用户\\AppData\\Roaming\\bee.bot\\updates\\canary.appinstaller'
+    const file = 'C:\\Users\\Zoë 用户\\AppData\\Roaming\\Hermes\\updates\\canary.appinstaller'
     const inputs: string[] = []
 
     const entry = await readAppInstallerMainEntry(file, async (_script, input) => {
@@ -239,7 +239,7 @@ const WAITING_FOR_CHECK = {
   event: 'progress',
   stage: 'fetch',
   percent: null,
-  message: 'Waiting for Windows to finish checking this version of bee.bot.'
+  message: 'Waiting for Windows to finish checking this version of Hermes.'
 }
 
 const STAGING = {
@@ -247,7 +247,7 @@ const STAGING = {
   stage: 'fetch',
   phase: 'staging',
   percent: null,
-  message: 'Downloading and staging the bee.bot update.'
+  message: 'Downloading and staging the Hermes update.'
 }
 
 /**
@@ -378,7 +378,7 @@ exit $code
     expect(stderr).toMatch(/^slept=1$/m)
   }, 30_000)
 
-  it('gives up with bee.bot still running when the check does not finish', () => {
+  it('gives up with Hermes still running when the check does not finish', () => {
     const clock = `
 $global:now = [datetime]'2026-12-02T17:00:00Z'
 function Get-Date { $global:now }
@@ -397,7 +397,7 @@ function Start-Sleep { param($Seconds) $global:slept++; $global:now = $global:no
       {
         event: 'error',
         ok: false,
-        error: 'Windows is still checking this version of bee.bot. Try the update again in a few minutes.'
+        error: 'Windows is still checking this version of Hermes. Try the update again in a few minutes.'
       }
     ])
     expect(status).toBe(1)

@@ -17,8 +17,9 @@ export const jaPluginSettings = {
   plugins: {
     openFolder: 'デスクトッププラグインフォルダーを開く',
     installModal: {
+      runInBackground: 'バックグラウンドで実行',
       installUncertain:
-        'bee.bot はインストール結果の待機を終了しましたが、プラグインのインストールはまだ進行中の可能性があります。この画面を閉じ、再インストールする前にプラグイン一覧を再スキャンしてください。',
+        'Hermes はインストール結果の待機を終了しましたが、プラグインのインストールはまだ進行中の可能性があります。この画面を閉じ、再インストールする前にプラグイン一覧を再スキャンしてください。',
       installFromGit: 'Git からインストール',
       reviewRepository: 'リポジトリを確認',
       repoPlaceholder: 'https://github.com/owner/repo',
@@ -57,6 +58,13 @@ export const jaPluginSettings = {
 export const jaPluginsTab = {
   pageBlurb:
     'プラグインはこのアプリ、エージェント、または両方を拡張できます。それぞれに独立したスイッチがあります。',
+  restartRequired: '再起動が必要',
+  restartRequiredTip: 'このプラグインを有効にするには Hermes を再起動してください。',
+  restartRequiredToast: (name: string) => `${name} をオンにしました。反映するには Hermes を再起動してください。`,
+  restartRequiredBanner: (count: number, names: string) =>
+    count === 1
+      ? `${names} を反映するには Hermes の再起動が必要です。`
+      : `${count} 個のプラグインを反映するには Hermes の再起動が必要です：${names}。`,
   folderAccess: {
     title: 'フォルダーへのアクセス',
     hint: (name: string) => `${name} はこれらのフォルダー内のファイルを読み取り、変更できます。取り消しはすぐに反映されます。`,
@@ -67,7 +75,7 @@ export const jaPluginsTab = {
     pickerTitle: (name: string) => `${name} 用のフォルダーを選択`,
     pickerButton: 'アクセスを許可',
     refusedProtected: (name: string) =>
-      `${name} はこのフォルダーを使用できません。bee.bot の設定、キー、またはプラグインデータが含まれています。それらを含まないフォルダーを選択してください。`,
+      `${name} はこのフォルダーを使用できません。Hermes の設定、キー、またはプラグインデータが含まれています。それらを含まないフォルダーを選択してください。`,
     loadFailed: (name: string) => `${name} と共有しているフォルダーを読み込めませんでした。`
   }
 } satisfies NonNullable<NonNullable<TranslationOverrides['skills']>['plugins']>

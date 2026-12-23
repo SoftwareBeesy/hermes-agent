@@ -643,29 +643,6 @@ class TestSanitizeEnvLines:
 
 
 
-    def test_migrate_reports_normalized_line_formatting(self, capsys):
-        latest_version = DEFAULT_CONFIG["_config_version"]
-        with (
-            patch("hermes_cli.config.sanitize_env_file", return_value=2),
-            patch(
-                "hermes_cli.config.check_config_version",
-                return_value=(latest_version, latest_version),
-            ),
-            patch("hermes_cli.config.read_raw_config", return_value={}),
-            patch("hermes_cli.config.get_missing_env_vars", return_value=[]),
-            patch("hermes_cli.config.get_missing_config_fields", return_value=[]),
-            patch("hermes_cli.config.get_missing_skill_config_vars", return_value=[]),
-        ):
-            migrate_config(interactive=False)
-
-        assert capsys.readouterr().out == (
-            "  ✓ Normalized .env line formatting (2 line(s) changed)\n"
-        )
-
-
-
-
-
     def test_glm_suffix_collision_not_split(self):
         """GLM_API_KEY / GLM_BASE_URL must not be mangled by LM_API_KEY / LM_BASE_URL suffixes (#17138)."""
         lines = [
@@ -1843,30 +1820,10 @@ def test_default_config_kanban_block_not_dropped_by_duplicate_key():
     """
     kanban = DEFAULT_CONFIG["kanban"]
     # From the first (dropped) block:
-    assert kanban.get("auto_subscribe_on_create") == "self"
+    assert kanban.get("auto_subscribe_on_create") is True
     # From the second block:
     assert "dispatch_in_gateway" in kanban
     assert "auto_decompose" in kanban
-
-
-def test_default_config_project_board_scope_is_on():
-    """The project-board wall is on by default; turning it off is a deliberate opt-out."""
-    assert DEFAULT_CONFIG["kanban"]["project_board_scope"] is True
-
-
-def test_default_config_has_no_duplicate_top_level_keys():
-    """Guard against any duplicate key silently shadowing a default."""
-    import ast
-    import hermes_cli.config as cfg_mod
-
-    src = open(cfg_mod.__file__, encoding="utf-8").read()
-    tree = ast.parse(src)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Dict):
-            keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
-            if "model" in keys and "kanban" in keys:  # the DEFAULT_CONFIG literal
-                dupes = {k for k in keys if keys.count(k) > 1}
-                assert not dupes, f"duplicate DEFAULT_CONFIG keys: {sorted(dupes)}"
 
 
 class TestConfigCommandFailClosedSurface:

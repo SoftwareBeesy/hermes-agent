@@ -35,7 +35,12 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
   }
 })
 
-import { $canonicalGroupBindings, forgetCanonicalGroup, refreshGatewayGroupRooms } from './canonical-group-registry'
+import {
+  $canonicalGroupBindings,
+  $disbandedGatewayRooms,
+  forgetCanonicalGroup,
+  refreshGatewayGroupRooms
+} from './canonical-group-registry'
 import { renderGatewayRooms } from './gateway-group-rooms-test-harness'
 
 const gatewayState = () => gateway.state as ReturnType<typeof atom<string>>
@@ -45,7 +50,7 @@ const room = { room_id: 'room-1', name: 'Launch crew', members: [], updated_at: 
 beforeEach(() => {
   requestProfile.mockImplementation(async () => {
     if (gatewayState().get() !== 'open') {
-      throw new Error('bee.bot gateway is not connected')
+      throw new Error('Hermes gateway is not connected')
     }
 
     return { rooms: [room], next_offset: null }
@@ -55,6 +60,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   $canonicalGroupBindings.set({})
+  $disbandedGatewayRooms.set(new Set())
   vi.clearAllMocks()
   gatewayState().set('connecting')
   connectionId().set('local')

@@ -182,7 +182,7 @@ const NOTICE_DISPLAY_KINDS = [
   'process_complete',
   'auto_continue',
   'personality_switch',
-  // bee.bot closing a failed turn, not the model speaking.
+  // Hermes closing a failed turn, not the model speaking.
   'failed_turn',
   // A safety-refused turn retained for display: the user's own message, shown
   // greyed with a notice. Rendered through the system path, never a user bubble.
@@ -228,15 +228,70 @@ function failedTurnError(
   metadata: SessionMessage['display_metadata']
 ): null | Pick<ChatMessage, 'error' | 'errorSurface'> {
   const parsed = parseDisplayMetadata(metadata)
-  const errorSurface = parseErrorSurface(parsed?.error_surface)
+  const rawError = typeof parsed?.error === 'string' && parsed.error.trim() ? parsed.error : ''
+  const errorSurface = parseErrorSurface(parsed?.error_surface, rawError)
 
   if (!errorSurface) {
     return null
   }
 
-  const error = typeof parsed?.error === 'string' && parsed.error.trim() ? parsed.error : errorSurface.code
+  const error = rawError || errorSurface.code
 
   return { error, errorSurface }
+}
+
+const FAILED_TURN_RETRY_PHRASE_RE = /\bSend it again\b/
+
+// The notice's own resend invitation is the phrase the inline button replaces.
+// Only the failed-turn boundary carries it, and only when the prompt it closes
+// is still on the transcript (the previous user row), so the retry can resubmit
+// that exact prompt with its original attachment refs.
+function failedTurnRetryField(
+  message: SessionMessage,
+  notice: string | null | undefined,
+  result: ChatMessage[],
+  messages: SessionMessage[],
+  index: number
+): Pick<ChatMessage, 'failedTurnRetry'> | Record<string, never> {
+  if (message.display_kind !== 'failed_turn' || !notice?.trim() || !FAILED_TURN_RETRY_PHRASE_RE.test(notice)) {
+    return {}
+  }
+
+  // A hidden prompt (heartbeat / widget wake) is often dropped from the painted
+  // result entirely. Check the source rows first: binding the notice to an
+  // earlier visible prompt would rewind a different turn.
+  const sourceUser = messages.slice(0, index).findLast(candidate => candidate.role === 'user')
+
+  if (!sourceUser || sourceUser.display_kind === 'hidden') {
+    return {}
+  }
+
+  const userIndex = result.findLastIndex(candidate => candidate.role === 'user')
+  const user = userIndex >= 0 ? result[userIndex] : null
+
+  if (!user || user.hidden) {
+    return {}
+  }
+
+  // The notice closes the prompt directly: a completed reply after that row
+  // means the failure belongs to an older turn, not to this prompt.
+  if (result.slice(userIndex + 1).some(candidate => candidate.role === 'assistant' && !candidate.error)) {
+    return {}
+  }
+
+  const prompt = chatMessageText(user).trim()
+  const attachmentRefs = user.attachmentRefs ?? []
+
+  if (!prompt && !attachmentRefs.length) {
+    return {}
+  }
+
+  return {
+    failedTurnRetry: {
+      prompt,
+      ...(attachmentRefs.length ? { attachmentRefs } : {})
+    }
+  }
 }
 
 function appendFailedTurnCard(result: ChatMessage[], message: SessionMessage, index: number, rowId?: number): boolean {
@@ -738,7 +793,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
     let pendingAbsorbedRows = 0
 
     // A machine notice stored as an assistant row (the failed-turn boundary) is
-    // bee.bot speaking: it must not join the tool-call reply it follows.
+    // Hermes speaking: it must not join the tool-call reply it follows.
     if (displayRole === 'assistant') {
       if (pendingToolParts.length) {
         if (!appendPartsToActiveAssistant(pendingToolParts, message.timestamp ?? pendingToolTimestamp)) {
@@ -803,6 +858,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       ...(reactions.length ? { reactions } : {}),
       ...(message.role === 'assistant' && messageInterrupted(message.display_metadata) ? { interrupted: true } : {}),
       ...(extractedAttachmentRefs ? { attachmentRefs: extractedAttachmentRefs } : {}),
+      ...failedTurnRetryField(message, reply, result, messages, index),
       ...contentRefused
     })
 

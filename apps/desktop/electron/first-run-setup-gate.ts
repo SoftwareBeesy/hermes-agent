@@ -1,9 +1,11 @@
+export type LocalSetupKind = 'none' | 'installed' | 'bundled'
+
 interface FirstRunSetupBackend {
   activeRoot?: string
   kind?: string
   platform?: string
   /** What the local setup card represents: 'none' = installer offer, the rest = use existing. */
-  local?: 'none' | 'installed' | 'bundled'
+  local?: LocalSetupKind
 }
 
 interface FirstRunSetupGateOptions {
@@ -65,7 +67,7 @@ export function createFirstRunSetupGate({
   // never wait for setup or reuse consent from an earlier first-run install.
   const refuseReinstallAfterReady = (backend?: FirstRunSetupBackend | null, repairRequested = false) => {
     if (backend?.kind === 'bootstrap-needed' && localGatewayWasReady && !repairRequested) {
-      throw new Error('Could not verify the existing local bee.bot installation. Retry the gateway connection.')
+      throw new Error('Could not verify the existing local Hermes installation. Retry the gateway connection.')
     }
   }
 
@@ -152,6 +154,8 @@ export function createFirstRunSetupGate({
     localGatewayWasReady = true
   }
 
+  const wasLocalGatewayReady = () => localGatewayWasReady
+
   return {
     abandonForRemoteApply,
     continueLocal,
@@ -161,6 +165,7 @@ export function createFirstRunSetupGate({
     refuseReinstallAfterReady,
     resetForRepair,
     resetForRetry,
-    wait
+    wait,
+    wasLocalGatewayReady
   }
 }

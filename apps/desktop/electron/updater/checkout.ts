@@ -33,6 +33,10 @@ import { type MarkerHelperOp, type MarkerHelperVerdict, readHandoffProtocol, run
 
 import type { UpdaterApplyResultWire, UpdaterMechanism, UpdaterStatusWire, UpdaterStrategy } from './index'
 
+function isValidPid(pid: number | undefined): pid is number {
+  return pid !== undefined && Number.isInteger(pid)
+}
+
 /**
  * Everything the checkout flow needs from the app shell. These are the
  * impure edges only — all update logic lives here.
@@ -63,7 +67,7 @@ export interface CheckoutStrategyDeps {
   rememberLog: (chunk: unknown) => void
   startHermes: () => Promise<unknown>
   stopBackendsForUpdate: () => Promise<void>
-  repairMacUpdaterHelper: (updater: string) => void | Promise<void>
+  repairMacUpdaterHelper: (updater: string | null) => void
   preflightStateDb: (hermesHome: string, rememberLog: (chunk: string) => void) => void | Promise<void>
   runningAppBundle: () => string | null
   markQuittingForHandoff: () => void
@@ -256,7 +260,7 @@ export function createCheckoutStrategy(deps: CheckoutStrategyDeps): CheckoutStra
     }
 
     return refuse(
-      'The updater could not take the update lock, so nothing was changed. bee.bot keeps running on the previous version — try the update again.',
+      'The updater could not take the update lock, so nothing was changed. Hermes keeps running on the previous version — try the update again.',
       'updater-spawn-failed'
     )
   }
@@ -284,7 +288,7 @@ export function createCheckoutStrategy(deps: CheckoutStrategyDeps): CheckoutStra
       }
 
       failure =
-        'The updater did not start, so nothing was changed. bee.bot keeps running on the previous version — try the update again.\n\n' +
+        'The updater did not start, so nothing was changed. Hermes keeps running on the previous version — try the update again.\n\n' +
         `Details: the hand-off script never took the update lock within ${Math.round((deps.handoffClaimTimeoutMs ?? HANDOFF_CLAIM_TIMEOUT_MS) / 1000)} s.`
     }
 
@@ -392,7 +396,7 @@ export function createCheckoutStrategy(deps: CheckoutStrategyDeps): CheckoutStra
     // its own marker moments later.
     // Exclusive create only (A7 rule 3): over any existing marker the
     // pre-write is skipped and the staged updater claims for itself.
-    if (Number.isInteger(child.pid) && stagedUpdaterSupportsPrewrittenMarker(updater)) {
+    if (isValidPid(child.pid) && stagedUpdaterSupportsPrewrittenMarker(updater)) {
       const prewrite = await writeUpdateMarker(deps.hermesHome, child.pid)
 
       if (!prewrite.ok) {
@@ -524,7 +528,7 @@ export function createCheckoutStrategy(deps: CheckoutStrategyDeps): CheckoutStra
     deps.emitUpdateProgress({
       stage: 'restart',
       message:
-        'Updating bee.bot — this window will close and the updater will open. Don’t reopen bee.bot yourself; it restarts automatically when the update finishes.',
+        'Updating Hermes — this window will close and the updater will open. Don’t reopen Hermes yourself; it restarts automatically when the update finishes.',
       percent: 100
     })
     deps.repairMacUpdaterHelper(updater)
@@ -764,7 +768,7 @@ export function createCheckoutStrategy(deps: CheckoutStrategyDeps): CheckoutStra
     deps.emitUpdateProgress({
       stage: 'restart',
       message:
-        'Updating bee.bot — this window will close. Don’t reopen bee.bot yourself; it restarts automatically when the update finishes.',
+        'Updating Hermes — this window will close. Don’t reopen Hermes yourself; it restarts automatically when the update finishes.',
       percent: 100
     })
 

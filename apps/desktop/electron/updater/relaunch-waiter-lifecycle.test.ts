@@ -342,7 +342,7 @@ const powershell = ['pwsh', 'powershell'].find(
 )
 
 test.skipIf(!powershell)(
-  'a staged registration that throws after bee.bot quit still opens the fallback descriptor',
+  'a staged registration that throws after Hermes quit still opens the fallback descriptor',
   (): void => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'relaunch-staged-throw-'))
     const quote = (value: string): string => `'${value.replaceAll("'", "''")}'`
@@ -365,7 +365,7 @@ function Get-AppxPackage {
   return [pscustomobject]@{ Version = $version; PackageFamilyName = 'audit-only_e60prshbsznhj'; PackageFullName = "audit-only_$($version)_x64__e60prshbsznhj" }
 }
 function Get-AppxPackageManifest {
-  return [pscustomobject]@{ Package = [pscustomobject]@{ Applications = [pscustomobject]@{ Application = [pscustomobject]@{ Id = 'bee.bot' } } } }
+  return [pscustomobject]@{ Package = [pscustomobject]@{ Applications = [pscustomobject]@{ Application = [pscustomobject]@{ Id = 'Hermes' } } } }
 }
 function Add-Type { throw 'WinRT projection unavailable' }
 function Start-Process {
@@ -389,7 +389,7 @@ exit $LASTEXITCODE
       assert.equal(result.status, 0, result.stdout + result.stderr)
       assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split(/\r?\n/), [
         fallback,
-        'shell:AppsFolder\\audit-only_e60prshbsznhj!bee.bot'
+        'shell:AppsFolder\\audit-only_e60prshbsznhj!Hermes'
       ])
     } finally {
       fs.rmSync(root, { recursive: true, force: true })

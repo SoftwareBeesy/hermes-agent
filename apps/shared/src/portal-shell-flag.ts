@@ -8,4 +8,4 @@
  *
  * Developers can still preview the redesign locally with `?shell=redesign`.
  */
-export const PORTAL_SHELL_RELEASE_ENABLED: boolean = true
+export const PORTAL_SHELL_RELEASE_ENABLED: boolean = false

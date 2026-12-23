@@ -109,7 +109,7 @@ export const GROUP_SURFACE_RU = {
     statusUnknown: "Статус неизвестен",
     unavailable: "Недоступен",
     retryNow: "Повторить сейчас",
-    rosterUnavailable: reason => `Список недоступен: ${reason}. Если шлюз не поддерживает profiles.list, обновите bee.bot и перезапустите шлюз.`,
+    rosterUnavailable: reason => `Список недоступен: ${reason}. Если шлюз не поддерживает profiles.list, обновите Hermes и перезапустите шлюз.`,
     waitingForGateway: "Ожидание подключения к шлюзу… (удалённые шлюзы могут отвечать несколько секунд; повторная попытка автоматически)"
   },
   sections: {

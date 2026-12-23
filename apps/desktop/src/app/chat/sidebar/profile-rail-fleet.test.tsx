@@ -2,7 +2,10 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { atom } from 'nanostores'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ConfirmHost } from '@/components/confirm-host'
+import { $firstRunRemoteSetupOpen, FirstRunRemoteSetupHost } from '@/components/shell-modal-hosts'
 import type { DesktopAgentRoster, DesktopConnectionsRegistry } from '@/global'
+import { $confirmRequest } from '@/store/confirm'
 
 import { ProfileRail } from './profile-switcher'
 
@@ -48,9 +51,9 @@ vi.mock('@/i18n', () => ({
           gatewayUnreachable: (gateway: string) => `${gateway} · unreachable`,
           installDeviceConfirm: 'Install locally',
           installDeviceDesc:
-            'This will install bee.bot locally, then open a fresh session on this computer. Nothing is installed until you confirm.',
-          installDeviceTitle: 'Install bee.bot on This device?',
-          localDevice: 'This device (local backend — installs bee.bot if missing, otherwise opens a fresh session)',
+            'This will install Hermes locally, then open a fresh session on this computer. Nothing is installed until you confirm.',
+          installDeviceTitle: 'Install Hermes on This device?',
+          localDevice: 'This device (local backend — installs Hermes if missing, otherwise opens a fresh session)',
           onGateway: (name: string, gateway: string) => `${name} · ${gateway}`,
           switchTo: (name: string, gateway: string) => `Open ${name} on ${gateway}`
         },
@@ -124,7 +127,7 @@ vi.mock('./use-profile-rail-refresh-on-active', () => ({
 }))
 
 vi.mock('@/components/remote-setup/first-run', () => ({
-  FirstRunRemoteSetup: () => 'Connect to existing bee.bot'
+  FirstRunRemoteSetup: () => 'Connect to existing Hermes'
 }))
 
 vi.mock('@/hermes', () => ({
@@ -213,7 +216,13 @@ function armFleet() {
 }
 
 async function renderFleet() {
-  const view = render(<ProfileRail />)
+  const view = render(
+    <>
+      <ProfileRail />
+      <ConfirmHost />
+      <FirstRunRemoteSetupHost />
+    </>
+  )
 
   // The roster arrives asynchronously via the Electron bridge.
   await act(async () => {
@@ -236,6 +245,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  $confirmRequest.set(null)
+  $firstRunRemoteSetupOpen.set(false)
   $profileOrder.set([])
   vi.clearAllMocks()
   vi.restoreAllMocks()
@@ -486,7 +497,7 @@ describe('ProfileRail fleet mode', () => {
     const local = screen.getByRole('group', { name: 'Profiles on This device' })
 
     const localDevice = within(local).getByRole('button', {
-      name: 'This device (local backend — installs bee.bot if missing, otherwise opens a fresh session)'
+      name: 'This device (local backend — installs Hermes if missing, otherwise opens a fresh session)'
     })
 
     expect(within(local).getByRole('button', { name: 'builder · This device' })).toBeTruthy()
@@ -559,7 +570,7 @@ describe('ProfileRail fleet mode', () => {
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'This device (local backend — installs bee.bot if missing, otherwise opens a fresh session)'
+        name: 'This device (local backend — installs Hermes if missing, otherwise opens a fresh session)'
       })
     )
 
@@ -574,21 +585,69 @@ describe('ProfileRail fleet mode', () => {
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'This device (local backend — installs bee.bot if missing, otherwise opens a fresh session)'
+        name: 'This device (local backend — installs Hermes if missing, otherwise opens a fresh session)'
       })
     )
 
     expect(selectConnection).not.toHaveBeenCalled()
     expect(
       await screen.findByText(
-        'This will install bee.bot locally, then open a fresh session on this computer. Nothing is installed until you confirm.'
+        'This will install Hermes locally, then open a fresh session on this computer. Nothing is installed until you confirm.'
       )
     ).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect to existing instead' }))
 
     expect(selectConnection).not.toHaveBeenCalled()
-    expect(await screen.findByText('Connect to existing bee.bot')).toBeTruthy()
+    expect(await screen.findByText('Connect to existing Hermes')).toBeTruthy()
+  })
+
+  // The install gate's "Connect to existing" step must outlive the sidebar
+  // picker that opened it: the confirm host and the remote-setup host are
+  // shell-level, so a resize that unmounts the picker mid-question still opens
+  // the setup flow.
+  it('opens connect-to-existing from the shared host after the picker unmounts', async () => {
+    armFleet()
+    probeLocalBackend.mockResolvedValue({ bootstrapNeeded: true })
+
+    const view = render(
+      <>
+        <ProfileRail />
+        <ConfirmHost />
+        <FirstRunRemoteSetupHost />
+      </>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'This device (local backend — installs Hermes if missing, otherwise opens a fresh session)'
+      })
+    )
+
+    expect(
+      await screen.findByText(
+        'This will install Hermes locally, then open a fresh session on this computer. Nothing is installed until you confirm.'
+      )
+    ).toBeTruthy()
+
+    // The sidebar unmounts at the narrow breakpoint; the question and its
+    // secondary action stay answerable.
+    view.rerender(
+      <>
+        <ConfirmHost />
+        <FirstRunRemoteSetupHost />
+      </>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect to existing instead' }))
+
+    expect(selectConnection).not.toHaveBeenCalled()
+    expect(await screen.findByText('Connect to existing Hermes')).toBeTruthy()
   })
 
   it('keeps the active gateway click on the plain profile path', async () => {
@@ -648,7 +707,7 @@ describe('ProfileRail fleet mode', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Profiles' }), { button: 0, ctrlKey: false })
 
     const localDevice = await screen.findByRole('menuitem', {
-      name: 'This device (local backend — installs bee.bot if missing, otherwise opens a fresh session)'
+      name: 'This device (local backend — installs Hermes if missing, otherwise opens a fresh session)'
     })
 
     expect(localDevice.querySelector('.codicon-device-desktop')).toBeTruthy()

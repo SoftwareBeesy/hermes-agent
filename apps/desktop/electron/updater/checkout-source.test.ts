@@ -118,11 +118,11 @@ function channelRecord(channel: 'stable' | 'canary', sequence: number): FixtureR
     nextSequence: sequence + 1,
     identity: {
       token: 'b'.repeat(16),
-      displayName: channel === 'stable' ? 'bee.bot Stable' : 'bee.bot Canary',
-      appNamePascal: 'bee.bot',
-      artifactNamePascal: 'bee.bot',
+      displayName: channel === 'stable' ? 'Hermes Stable' : 'Hermes Canary',
+      appNamePascal: 'Hermes',
+      artifactNamePascal: 'Hermes',
       appId: 'chat.nous.hermes',
-      msixAppIdWithOrg: 'NousResearch.bee.bot',
+      msixAppIdWithOrg: 'NousResearch.Hermes',
       cliName: 'hermes',
       windowsExecutableName: 'hermes'
     },
@@ -144,11 +144,11 @@ function buildManifest(
 ): FixtureManifest {
   const identity: FixtureIdentity = {
     token: 'b'.repeat(16),
-    displayName: channel === 'stable' ? 'bee.bot Stable' : 'bee.bot Canary',
-    appNamePascal: 'bee.bot',
-    artifactNamePascal: 'bee.bot',
+    displayName: channel === 'stable' ? 'Hermes Stable' : 'Hermes Canary',
+    appNamePascal: 'Hermes',
+    artifactNamePascal: 'Hermes',
     appId: 'chat.nous.hermes',
-    msixAppIdWithOrg: 'NousResearch.bee.bot',
+    msixAppIdWithOrg: 'NousResearch.Hermes',
     cliName: 'hermes',
     windowsExecutableName: 'hermes'
   }

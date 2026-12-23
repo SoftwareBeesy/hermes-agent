@@ -39,7 +39,7 @@ test('dashboardIndexUrl preserves dashboard path prefixes', () => {
 })
 
 test('resolveServedDashboardToken uses the served token and logs when it differs', async () => {
-  const logs = []
+  const logs: string[] = []
 
   const token = await resolveServedDashboardToken('http://127.0.0.1:9120', 'spawn-token', {
     fetchText: async url => {
@@ -112,14 +112,14 @@ test('adoptServedDashboardToken refuses a foreign token when our child is dead',
       adoptServedDashboardToken('http://127.0.0.1:9120', 'spawn-token', {
         childAlive: () => false,
         fetchText: async () => '<script>window.__HERMES_SESSION_TOKEN__="squatter-token";</script>',
-        label: 'bee.bot backend for profile "work"'
+        label: 'Hermes backend for profile "work"'
       }),
     /profile "work".*process we did not spawn/
   )
 })
 
 test('adoptServedDashboardToken falls back to the spawn token when the fetch fails', async () => {
-  const logs = []
+  const logs: string[] = []
 
   const token = await adoptServedDashboardToken('http://127.0.0.1:9120', 'spawn-token', {
     childAlive: () => true,

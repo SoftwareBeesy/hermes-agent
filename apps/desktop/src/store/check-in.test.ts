@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $apiRequestScope } from '@/api/client'
@@ -48,7 +49,7 @@ describe('the check-in (C7)', () => {
     expect($checkInDue.get()).toBe(true)
   })
 
-  it('is not for someone who used bee.bot before', () => {
+  it('is not for someone who used Hermes before', () => {
     $guidanceLedger.set({ renameSplash: 'seen', finishedTaskChats: ['a', 'b'] })
 
     expect($checkInDue.get()).toBe(false)

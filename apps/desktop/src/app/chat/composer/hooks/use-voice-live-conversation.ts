@@ -181,12 +181,12 @@ export function useVoiceLiveConversation({
     seedHistory
   }
 
-  // eslint-disable-next-line no-restricted-syntax -- legitimate non-atom ref write (see eslint rule comment)
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
   useEffect(() => {
     enabledRef.current = enabled
   }, [enabled])
 
-  // eslint-disable-next-line no-restricted-syntax -- legitimate non-atom ref write (see eslint rule comment)
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
   useEffect(() => {
     busyRef.current = busy
   }, [busy])
@@ -330,7 +330,7 @@ export function useVoiceLiveConversation({
           refreshStatus()
           void Promise.resolve(latest.current.onSubmit(prompt, voiceContext)).catch(error => {
             notifyError(error, voiceCopy.liveDelegationFailed)
-            session.speak(delegationId, 'Sorry, I could not reach bee.bot for that request.')
+            session.speak(delegationId, 'Sorry, I could not reach Hermes for that request.')
             setDelegation(null)
             refreshStatus()
           })
@@ -385,7 +385,7 @@ export function useVoiceLiveConversation({
   // Drive the reply back into the voice: stream commentary as Hermes writes
   // it (sentence-chunked), quiet tool progress as thinking appends, and clear
   // the delegation when the turn settles.
-  // eslint-disable-next-line no-restricted-syntax -- turn-coordination refs (delegation id / spoken cursor), not atom mirrors
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- turn-coordination refs (delegation id / spoken cursor), not atom mirrors
   useEffect(() => {
     const session = sessionRef.current
     const delegationId = delegationRef.current
@@ -407,7 +407,7 @@ export function useVoiceLiveConversation({
 
       if (tool && tool !== lastToolLabelRef.current) {
         lastToolLabelRef.current = tool
-        session.think(delegationId, `bee.bot is working: ${tool}. Not done yet.`)
+        session.think(delegationId, `Hermes is working: ${tool}. Not done yet.`)
       }
 
       const response = latest.current.pendingResponse()
@@ -455,7 +455,7 @@ export function useVoiceLiveConversation({
       ) {
         // Turn settled without a speakable reply (tool-only, error, interrupted).
         if (spokenLengthRef.current === 0) {
-          session.think(delegationId, 'bee.bot finished that request without a spoken result.')
+          session.think(delegationId, 'Hermes finished that request without a spoken result.')
         }
 
         setDelegation(null)
@@ -483,7 +483,7 @@ export function useVoiceLiveConversation({
     sessionRef.current?.instruct('The user has finished speaking. Respond now to what they said.')
   }, [])
 
-  // eslint-disable-next-line no-restricted-syntax -- legitimate non-atom ref write (see eslint rule comment)
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
   useEffect(() => {
     if (enabled && !wasEnabledRef.current) {
       void start()

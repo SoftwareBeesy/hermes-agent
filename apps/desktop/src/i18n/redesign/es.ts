@@ -3,16 +3,19 @@ import type { RedesignOverlay } from './types'
 // Spanish wording for the redesigned shell: only the keys whose text differs from the base catalog.
 export const esRedesign: RedesignOverlay = {
   inbox: {
-    emptyDesc: 'Cuando termina una rutina, su resultado llega aquí.',
+    emptyDesc:
+      'Esta bandeja de entrada muestra los resultados que las rutinas de este agente envían aquí. Consulta la configuración de entrega y las ejecuciones recientes de una rutina en Rutinas.',
     newResultsTitle: (count: number) => `${count} resultados nuevos de rutinas`
   },
   sharedMetrics: {
+    collectedReliability:
+      'Estado de la app: fallos, velocidad de inicio y de respuesta, actualizaciones, conexiones de mensajería, cuántas máquinas de cada tipo conectas, cómo inician sesión y arrancan, y si la conexión funciona',
     sending:
-      'Si compartes, bee.bot envía las estadísticas a Nous una vez al día con un ID aleatorio para este agente. Salvo un aviso único de que bee.bot se instaló, las estadísticas de antes de aceptar nunca se envían. Puedes cambiarlo cuando quieras en Configuración.',
+      'Si compartes, Hermes envía las estadísticas a Nous una vez al día con un ID aleatorio para este agente. Salvo un aviso único de que Hermes se instaló, las estadísticas de antes de aceptar nunca se envían. Puedes cambiarlo cuando quieras en Configuración.',
     sendDesc:
       'Solo recuentos, enviados una vez al día con un ID aleatorio para este agente. Nunca tus mensajes, archivos, rutas ni textos de error.',
     consentBody:
-      'bee.bot puede contar cómo lo usas: duración de los chats, qué modelos y herramientas se ejecutan y cuándo algo falla. Nunca registra tus mensajes, archivos, rutas ni textos de error.',
+      'Hermes puede contar cómo lo usas: duración de los chats, qué modelos y herramientas se ejecutan y cuándo algo falla. Nunca registra tus mensajes, archivos, rutas ni textos de error.',
     collectedActivity: 'Chats: duración, resultado, tipo de error, tiempo activo por día',
     collectedMilestones:
       'Configuración: qué pasos se completaron, conexiones con proveedores, cuántos skills, plugins y rutinas'
@@ -24,7 +27,6 @@ export const esRedesign: RedesignOverlay = {
       nousLine: 'Las apps de Nous siguen a tu cuenta, no al agente.',
       rulesSignIn: 'Inicia sesión para cambiar lo que el agente puede hacer aquí.',
       appSwitch: (name: string) => `El agente puede usar ${name}`,
-      bothOn: (name: string) => `Ambos están activados, así que el agente ve cada herramienta de ${name} dos veces.`
     },
     accounts: {
       removeBody:
@@ -65,7 +67,7 @@ export const esRedesign: RedesignOverlay = {
   notifications: {
     errors: {
       gatewayAuthFailed:
-        'Este bee.bot ya no acepta tu inicio de sesión guardado. Abre Máquinas y vuelve a iniciar sesión (o pega un nuevo token de acceso) e inténtalo otra vez.'
+        'Este Hermes ya no acepta tu inicio de sesión guardado. Abre Máquinas y vuelve a iniciar sesión (o pega un nuevo token de acceso) e inténtalo otra vez.'
     },
     actions: {
       openGateways: 'Abrir Máquinas'
@@ -87,7 +89,7 @@ export const esRedesign: RedesignOverlay = {
       configFooter:
         'Cambia los ajustes en Ajustes, o edita config.yaml con `hermes config edit` en la máquina conectada.',
       saveLegacyRefused:
-        'No guardado: bee.bot en esta máquina no puede exportar una copia censurada, con nombre o que no sea JSON. Actualiza bee.bot o ejecuta /save sin opciones para escribir el JSON sin procesar en la máquina conectada.',
+        'No guardado: Hermes en esta máquina no puede exportar una copia censurada, con nombre o que no sea JSON. Actualiza Hermes o ejecuta /save sin opciones para escribir el JSON sin procesar en la máquina conectada.',
       savedOnHost: (path: string) => `Guardado en la máquina conectada: ${path}`,
       exportRemote:
         '/export empaqueta un agente desde la máquina conectada, que no es este equipo. Ejecuta `hermes profile export` en esa máquina.',
@@ -110,7 +112,7 @@ export const esRedesign: RedesignOverlay = {
   },
   sendDiagnostics: {
     privacyNotice:
-      'Esto sube un paquete de depuración a un almacenamiento interno de Nous (no a un sitio público). Incluye información del sistema (SO, versiones, proveedor y qué claves API están configuradas, nunca las claves en sí) y los registros completos del agente, del servicio bee.bot y de la app de escritorio (hasta 512 KB cada uno), que probablemente contengan contenido de conversaciones, salidas de herramientas y rutas de archivos. Los secretos se ocultan antes de subirlo. Solo el personal de Nous y los moderadores autorizados de Discord pueden ver el paquete, que se elimina automáticamente a los 14 días.'
+      'Esto sube un paquete de depuración a un almacenamiento interno de Nous (no a un sitio público). Incluye información del sistema (SO, versiones, proveedor y qué claves API están configuradas, nunca las claves en sí) y los registros completos del agente, del servicio Hermes y de la app de escritorio (hasta 512 KB cada uno), que probablemente contengan contenido de conversaciones, salidas de herramientas y rutas de archivos. Los secretos se ocultan antes de subirlo. Solo el personal de Nous y los moderadores autorizados de Discord pueden ver el paquete, que se elimina automáticamente a los 14 días.'
   },
   keybinds: {
     categories: {
@@ -212,13 +214,13 @@ export const esRedesign: RedesignOverlay = {
     about: {
       channel: {
         heldBody: (v: string) =>
-          `Esta versión es más reciente que la versión estable ${v}, y tus chats ya usan un entorno de ejecución de bee.bot que ${v} no puede abrir. bee.bot se queda en esta versión hasta que salga una versión estable más reciente.`
+          `Esta versión es más reciente que la versión estable ${v}, y tus chats ya usan un entorno de ejecución de Hermes que ${v} no puede abrir. Hermes se queda en esta versión hasta que salga una versión estable más reciente.`
       }
     },
     connections: {
       title: 'Máquinas registradas',
       intro:
-        'Gestiona este dispositivo y cada máquina con bee.bot a la que puede llegar mediante conexiones remotas, SSH o Cloud.',
+        'Gestiona este dispositivo y cada máquina con Hermes a la que puede llegar mediante conexiones remotas, SSH o Cloud.',
       stagedNote:
         'Todas las máquinas permanecen conectadas. Los agentes, chats, mensajería y rutinas se quedan en su máquina, y Chats puede mostrarlos todos a la vez.',
       launchModeTitle: 'Al iniciar, volver a Chats en la última máquina usada',
@@ -226,11 +228,11 @@ export const esRedesign: RedesignOverlay = {
       searchPlaceholder: 'Buscar máquinas…',
       noSearchResults: 'Ninguna máquina coincide con tu búsqueda.',
       kindRemote: 'Máquina remota',
-      kindRemoteDesc: 'Una máquina con bee.bot accesible por HTTP(S): LAN, Tailscale o internet.',
+      kindRemoteDesc: 'Una máquina con Hermes accesible por HTTP(S): LAN, Tailscale o internet.',
       urlTitle: 'URL de la máquina',
       headersTitle: 'Encabezados de conexión adicionales',
       headersDesc:
-        'Se envían con cada solicitud HTTP y WebSocket a esta máquina, para proxies de acceso como Cloudflare Access (CF-Access-Client-Id / CF-Access-Client-Secret). Los valores se guardan cifrados. Se ignoran los encabezados que gestiona bee.bot (Authorization, Cookie, Host…).',
+        'Se envían con cada solicitud HTTP y WebSocket a esta máquina, para proxies de acceso como Cloudflare Access (CF-Access-Client-Id / CF-Access-Client-Secret). Los valores se guardan cifrados. Se ignoran los encabezados que gestiona Hermes (Authorization, Cookie, Host…).',
       duplicateUrl: (label: string) => `Ya existe una conexión a la URL de esta máquina (“${label}”).`
     },
     managedUpdates: {
@@ -244,41 +246,37 @@ export const esRedesign: RedesignOverlay = {
       loading: 'Cargando ajustes de la máquina...',
       unavailableTitle: 'Ajustes de la máquina no disponibles',
       webappHostDesc:
-        'La Webapp siempre se ejecuta en la máquina que la sirve. Las conexiones guardadas de abajo son la lista de esta máquina, compartida con la app bee.bot; las demás máquinas se alcanzan a través de esta.',
+        'La Webapp siempre se ejecuta en la máquina que la sirve. Las conexiones guardadas de abajo son la lista de esta máquina, compartida con la app Hermes Desktop; las demás máquinas se alcanzan a través de esta.',
       webappOauthPaste: {
         description:
-          'Si la pestaña de inicio de sesión terminó en una dirección que no carga (este navegador no está en la máquina que ejecuta bee.bot), pega esa dirección aquí.'
+          'Si la pestaña de inicio de sesión terminó en una dirección que no carga (este navegador no está en la máquina que ejecuta Hermes), pega esa dirección aquí.'
       },
       webAccess: {
-        pendingOn: 'Guardado. bee.bot servirá la aplicación web cuando se reinicie.',
-        pendingOff: 'Desactivado, pero bee.bot sigue sirviendo la aplicación web hasta que se reinicie.',
-        unavailableDetail: reason => `bee.bot no pudo servir la aplicación web: ${reason}`,
+        pendingOn: 'Guardado. Hermes servirá la aplicación web cuando se reinicie.',
+        pendingOff: 'Desactivado, pero Hermes sigue sirviendo la aplicación web hasta que se reinicie.',
+        unavailableDetail: reason => `Hermes no pudo servir la aplicación web: ${reason}`,
         restartBusy:
-          'Guardado. Hay un chat en curso, así que bee.bot no se reinició. Elige «Reiniciar bee.bot» cuando termine.',
-        restartFailed: 'Guardado, pero bee.bot no pudo reiniciarse. Elige «Reiniciar bee.bot» para volver a intentarlo.',
-        restartFailedBecause: reason => `bee.bot no pudo reiniciarse: ${reason}`,
-        startTimedOut: 'bee.bot no sirvió la aplicación web en 90 segundos.',
-        stopTimedOut: 'bee.bot no dejó de servir la aplicación web en 90 segundos.',
+          'Guardado. Hay un chat en curso, así que Hermes no se reinició. Elige «Reiniciar Hermes» cuando termine.',
+        restartFailed: 'Guardado, pero Hermes no pudo reiniciarse. Elige «Reiniciar Hermes» para volver a intentarlo.',
+        restartFailedBecause: reason => `Hermes no pudo reiniciarse: ${reason}`,
+        startTimedOut: 'Hermes no sirvió la aplicación web en 90 segundos.',
+        stopTimedOut: 'Hermes no dejó de servir la aplicación web en 90 segundos.',
         startStages: {
-          restarting: 'Reiniciando bee.bot para servir la aplicación web.'
+          restarting: 'Reiniciando Hermes para servir la aplicación web.'
         },
-        restartGateway: 'Reiniciar bee.bot'
+        restartGateway: 'Reiniciar Hermes'
       },
       title: 'Conexión de la máquina',
       intro:
-        'Local por predeterminado. Usa remoto cuando esta app deba ejecutar bee.bot en otro lugar. Conecta una máquina para descubrir sus agentes.',
+        'Local por predeterminado. Usa remoto cuando esta app deba ejecutar Hermes en otro lugar. Conecta una máquina para descubrir sus agentes.',
       localTitle: 'Máquina local',
-      localDesc: 'bee.bot se ejecuta en este ordenador.',
+      localDesc: 'Hermes se ejecuta en este ordenador.',
       cloudDesc: 'Alojado para ti. Nada que instalar.',
-      remoteDesc: 'bee.bot en un servidor que gestionas.',
+      remoteDesc: 'Hermes en un servidor que gestionas.',
       sshDesc: 'Conéctate a una máquina por SSH.',
       remoteTitle: 'Máquina remota',
       remoteAuthHint:
         'Las máquinas alojadas usan OAuth o usuario y contraseña; las autoalojadas pueden usar un token de sesión.',
-      cloudSavedTitle: 'Máquinas de Cloud guardadas',
-      cloudSavedDesc:
-        'Usa una máquina guardada sin cambiar la predeterminada. Inicia sesión abajo para añadir instancias. Gestiona los nombres y el inicio de sesión en la lista de conexiones guardadas.',
-      cloudUseSaved: 'Usar máquina',
       probing: 'Comprobando cómo se autentica esta máquina…',
       authSignedInPassword:
         'Esta máquina usa usuario y contraseña. Ya iniciaste sesión; la sesión se actualiza automáticamente.',
@@ -288,7 +286,7 @@ export const esRedesign: RedesignOverlay = {
       plainTextConfirmTitle: '¿Guardar el token de conexión en texto plano?',
       keychainEncryptionDesc:
         'Desactivado por defecto. Si está activado, los tokens de conexión y las credenciales de inicio de sesión se cifran con el llavero del sistema (Acceso a Llaveros, GNOME Keyring o DPAPI de Windows); es posible que el sistema te pida permiso o una contraseña. Si está desactivado, se guardan como archivos normales que solo tu cuenta de usuario puede leer.',
-      diagnosticsDesc: 'Muestra desktop.log en tu gestor de archivos; útil cuando bee.bot no arranca.',
+      diagnosticsDesc: 'Muestra desktop.log en tu gestor de archivos; útil cuando Hermes no arranca.',
       incompleteTitle: 'Configuración de la máquina remota incompleta',
       restartingTitle: 'Restableciendo la conexión con la máquina',
       savedTitle: 'Ajustes de la máquina guardados',
@@ -298,7 +296,7 @@ export const esRedesign: RedesignOverlay = {
       testFailed: 'Falló la prueba de conexión con la máquina remota',
       applyFailed: 'No se pudieron aplicar los ajustes de la máquina',
       saveFailed: 'No se pudieron guardar los ajustes de la máquina',
-      webappHostTitle: 'Máquina de bee.bot'
+      webappHostTitle: 'Máquina de Hermes'
     },
     profileScope: {
       editsProfile: profile => `Los cambios de esta página se aplican al agente “${profile}”.`
@@ -411,7 +409,7 @@ export const esRedesign: RedesignOverlay = {
   },
   skills: {
     plugins: {
-      agentBlurb: 'Amplían el agente seleccionado: herramientas, hooks, proveedores. Se aplican tras reiniciar bee.bot.',
+      agentBlurb: 'Amplían el agente seleccionado: herramientas, hooks, proveedores. Se aplican tras reiniciar Hermes.',
       halfDesktopHint: 'esta app, igual para todos los agentes',
       halfAgentIn: (profile: string) => `Agente: ${profile}`,
       defaultProfile: 'Agente predeterminado',
@@ -420,12 +418,12 @@ export const esRedesign: RedesignOverlay = {
       empty: 'No hay plugins instalados para este agente.',
       alreadyInstalled: (name: string) => `${name} ya está instalado para este agente.`,
       updated: (name: string) =>
-        `${name} se actualizó al commit fijado actual del catálogo. Reinicia bee.bot para aplicarlo.`,
+        `${name} se actualizó al commit fijado actual del catálogo. Reinicia Hermes para aplicarlo.`,
       autoUpdateTip: (hours: number) =>
-        `Aplicar las actualizaciones de plugins automáticamente cuando bee.bot compruebe (cada ${hours} h). El código nuevo se carga en los chats nuevos.`,
+        `Aplicar las actualizaciones de plugins automáticamente cuando Hermes compruebe (cada ${hours} h). El código nuevo se carga en los chats nuevos.`,
       uninstallConfirmBody: (name: string, profile: string) =>
         `Esto elimina los archivos del plugin del agente ${profile}. Cualquier mitad de escritorio que incluyera se quita con él. Puedes reinstalarlo desde el catálogo o desde Git cuando quieras.`,
-      uninstalled: (name: string) => `${name} desinstalado. Reinicia bee.bot para descargarlo.`,
+      uninstalled: (name: string) => `${name} desinstalado. Reinicia Hermes para descargarlo.`,
       settingsForm: {
         secretStoredAs: (env: string) =>
           `Se guarda en el .env del agente como ${env}, nunca en config.yaml; déjalo en blanco para conservar el valor actual.`
@@ -455,11 +453,11 @@ export const esRedesign: RedesignOverlay = {
     },
     gatewayRunning: 'Mensajería en ejecución',
     gatewayStopped: 'Mensajería detenida',
-    restartGateway: 'Reiniciar bee.bot',
-    gatewayRestartFailed: 'No se pudo reiniciar bee.bot.',
-    sharedGatewayRestartTitle: '¿Reiniciar bee.bot para todos los agentes?',
+    restartGateway: 'Reiniciar Hermes',
+    gatewayRestartFailed: 'No se pudo reiniciar Hermes.',
+    sharedGatewayRestartTitle: '¿Reiniciar Hermes para todos los agentes?',
     sharedGatewayRestartDescription: (bots: string) => `Todos los agentes de este dispositivo se reconectan: ${bots}`,
-    sharedGatewayRestarted: (count: number) => `bee.bot reiniciado (${count} ${count === 1 ? 'agente' : 'agentes'})`,
+    sharedGatewayRestarted: (count: number) => `Hermes reiniciado (${count} ${count === 1 ? 'agente' : 'agentes'})`,
     searchPlaceholder: 'Buscar chats, vistas y acciones',
     goToSession: 'Ir al chat',
     sections: {
@@ -485,28 +483,28 @@ export const esRedesign: RedesignOverlay = {
       backupDesc: 'Comprimir la configuración, memorias, skills y chats en un archivo ZIP'
     },
     newSessionInProject: project => `Nuevo chat en ${project}`,
-    hermesActiveSessions: (version, count) => `bee.bot ${version} · Chats activos ${count}`
+    hermesActiveSessions: (version, count) => `Hermes ${version} · Chats activos ${count}`
   },
   messaging: {
     states: {
       gateway_stopped: 'Mensajería detenida'
     },
-    hintPendingRestart: 'Reinicia bee.bot desde la barra de estado para aplicar este cambio.',
+    hintPendingRestart: 'Reinicia Hermes desde la barra de estado para aplicar este cambio.',
     sharedListenerUrl: 'Disponible en',
-    hintGatewayStopped: 'Inicia bee.bot desde la barra de estado para conectar.',
+    hintGatewayStopped: 'Inicia Hermes desde la barra de estado para conectar.',
     gatewayStopped: 'Mensajería detenida',
-    restartToApply: 'Reinicia bee.bot para que este cambio surta efecto.',
-    restartToReconnect: 'Reinicia bee.bot para reconectar con las credenciales nuevas.',
-    appliedLive: 'Aplicado a bee.bot en ejecución.',
-    connectingLive: 'bee.bot se está conectando con las credenciales nuevas.',
-    restartNeeded: 'Guardado. Reinicia bee.bot para que la nueva configuración surta efecto.',
+    restartToApply: 'Reinicia Hermes para que este cambio surta efecto.',
+    restartToReconnect: 'Reinicia Hermes para reconectar con las credenciales nuevas.',
+    appliedLive: 'Aplicado a Hermes en ejecución.',
+    connectingLive: 'Hermes se está conectando con las credenciales nuevas.',
+    restartNeeded: 'Guardado. Reinicia Hermes para que la nueva configuración surta efecto.',
     relayLink: {
       managedNote: (platform: string) =>
-        `Team Gateway gestiona la mensajería en esta instancia, así que bee.bot desactiva la conexión directa de ${platform} en cada inicio. Para usarla junto al relay, define GATEWAY_RELAY_ALLOW_DIRECT_PLATFORMS=true en el entorno de bee.bot (una conexión directa impide que la instancia escale a cero y puede entregar mensajes dos veces).`
+        `Team Gateway gestiona la mensajería en esta instancia, así que Hermes desactiva la conexión directa de ${platform} en cada inicio. Para usarla junto al relay, define GATEWAY_RELAY_ALLOW_DIRECT_PLATFORMS=true en el entorno de Hermes (una conexión directa impide que la instancia escale a cero y puede entregar mensajes dos veces).`
     },
     telegramQr: {
-      savedRestarting: 'Telegram guardado; reiniciando bee.bot…',
-      savedRestartFailed: (detail: string) => `Telegram guardado; falló el reinicio de bee.bot${detail}`
+      savedRestarting: 'Telegram guardado; reiniciando Hermes…',
+      savedRestartFailed: (detail: string) => `Telegram guardado; falló el reinicio de Hermes${detail}`
     },
     fieldCopy: {
       DISCORD_HOME_CHANNEL: {
@@ -520,11 +518,11 @@ export const esRedesign: RedesignOverlay = {
   webhooks: {
     disabledBody:
       'Los webhooks funcionan con independencia de los canales de chat. Actívalos aquí para aceptar eventos HTTP entrantes; los canales de chat solo son necesarios cuando una suscripción entrega contenido a Telegram, Discord, Slack u otro canal.',
-    restarting: 'Reiniciando bee.bot…',
-    restartNeeded: 'Los webhooks están activados. Reinicia bee.bot para empezar a recibir eventos.',
-    restartGateway: 'Reiniciar bee.bot',
-    restartFailed: detail => `Falló el reinicio de bee.bot${detail}`,
-    enabledRestarting: 'Webhooks activados; reiniciando bee.bot…'
+    restarting: 'Reiniciando Hermes…',
+    restartNeeded: 'Los webhooks están activados. Reinicia Hermes para empezar a recibir eventos.',
+    restartGateway: 'Reiniciar Hermes',
+    restartFailed: detail => `Falló el reinicio de Hermes${detail}`,
+    enabledRestarting: 'Webhooks activados; reiniciando Hermes…'
   },
   profiles: {
     close: 'Cerrar agentes',
@@ -540,7 +538,7 @@ export const esRedesign: RedesignOverlay = {
     failedImport: 'No se pudo importar el agente',
     failedExport: 'No se pudo exportar el agente',
     exportNeedsHost: name =>
-      `El navegador no puede guardar un archivo de agente. En la máquina que ejecuta bee.bot, ejecuta: hermes profile export ${name}`,
+      `El navegador no puede guardar un archivo de agente. En la máquina que ejecuta Hermes, ejecuta: hermes profile export ${name}`,
     allProfiles: 'Todos los agentes',
     showAllProfiles: 'Mostrar todos los agentes',
     manageProfiles: 'Gestionar agentes...',
@@ -548,13 +546,13 @@ export const esRedesign: RedesignOverlay = {
     fleet: {
       allOnGateway: 'Todos los agentes de esta máquina',
       gateway: (gateway: string) => `Agentes en ${gateway}`,
-      localDevice: 'Este dispositivo (backend local: instala bee.bot si falta; si no, abre un chat nuevo)',
+      localDevice: 'Este dispositivo (backend local: instala Hermes si falta; si no, abre un chat nuevo)',
       installDeviceDesc:
-        'Esto instalará bee.bot localmente y luego abrirá un chat nuevo en este equipo. No se instala nada hasta que confirmes.'
+        'Esto instalará Hermes localmente y luego abrirá un chat nuevo en este equipo. No se instala nada hasta que confirmes.'
     },
     remoteOverride: {
       description:
-        'Los chats de este agente se ejecutarán en el bee.bot remoto que indiques, en lugar de en este equipo.',
+        'Los chats de este agente se ejecutarán en el Hermes remoto que indiques, en lugar de en este equipo.',
       collisionWarning: (label: string) =>
         `Ya existe una máquina llamada “${label}” en Configuración. Esta conexión del agente es independiente y no la cambiará.`,
       confirmTitle: '¿Conectar este agente a una máquina remota?',
@@ -567,7 +565,7 @@ export const esRedesign: RedesignOverlay = {
     },
     defaultProfile: 'Agente predeterminado',
     defaultDescription:
-      'Se usa al abrir bee.bot y para los chats nuevos. Los chats existentes se quedan con sus agentes.',
+      'Se usa al abrir Hermes y para los chats nuevos. Los chats existentes se quedan con sus agentes.',
     failedSetDefault: 'No se pudo establecer el agente predeterminado',
     noProfiles: 'Aún no hay agentes.',
     selectPrompt: 'Selecciona un agente para ver sus detalles.',
@@ -660,10 +658,10 @@ export const esRedesign: RedesignOverlay = {
     cronJobs: 'Rutinas',
     storageCorrupt: {
       action:
-        'Sal de bee.bot para este agente y luego inspecciona el archivo sin modificarlo, o restaura una instantánea:',
+        'Sal de Hermes para este agente y luego inspecciona el archivo sin modificarlo, o restaura una instantánea:',
       title: 'La base de datos de chats está dañada',
       body: (profiles: string) =>
-        `bee.bot no puede leer todo el historial de chats de ${profiles}. Los chats que faltan en esta lista no se eliminaron; el archivo donde se guardan está dañado.`
+        `Hermes no puede leer todo el historial de chats de ${profiles}. Los chats que faltan en esta lista no se eliminaron; el archivo donde se guardan está dañado.`
     },
     projects: {
       createdInPreviousContext:
@@ -718,7 +716,7 @@ export const esRedesign: RedesignOverlay = {
       '/model': 'Cambiar el modelo de este chat'
     },
     queueLostDiscardTip:
-      'bee.bot se reinició a mitad del turno y no puede terminarlo. Descártalo para que se ejecuten los turnos en cola que esperan detrás.',
+      'Hermes se reinició a mitad del turno y no puede terminarlo. Descártalo para que se ejecuten los turnos en cola que esperan detrás.',
     newSessionPlaceholders: [
       '¿Qué vamos a construir?',
       'Dale una tarea al agente',
@@ -733,27 +731,28 @@ export const esRedesign: RedesignOverlay = {
     attachUrlDesc: 'El agente obtendrá la página y la incluirá como contexto para este turno.',
     queueDroppedBody:
       'Se descartó esta entrada en segundo plano porque su chat no se pudo reanudar tras varios intentos. El resto de la cola no se ha visto afectado.',
-    browseAllSessions: 'Ver todos los chats…'
+    browseAllSessions: 'Ver todos los chats…',
+    sessionControls: 'Controles del chat'
   },
   updates: {
     bundleOutOfSyncDesc:
-      'El entorno de ejecución de bee.bot se actualizó, pero la app de escritorio sigue siendo una compilación anterior: faltarán funciones nuevas de la interfaz (como el modo Agente) hasta que se actualice. Ejecuta la actualización de abajo para recompilar la app. Si eso no elimina este aviso, reinstala desde el instalador de escritorio más reciente.',
+      'El entorno de ejecución de Hermes se actualizó, pero la app de escritorio sigue siendo una compilación anterior: faltarán funciones nuevas de la interfaz (como el modo Agente) hasta que se actualice. Ejecuta la actualización de abajo para recompilar la app. Si eso no elimina este aviso, reinstala desde el instalador de escritorio más reciente.',
     applyStatus: {
       noReturn:
-        'El backend no volvió a estar disponible. Puede que la actualización no se haya completado; revisa la máquina que ejecuta bee.bot.'
+        'El backend no volvió a estar disponible. Puede que la actualización no se haya completado; revisa la máquina que ejecuta Hermes.'
     }
   },
   install: {
     setupChoiceDesc:
-      'Conecta esta app con una máquina que ya ejecute bee.bot o instala bee.bot localmente en este equipo.',
+      'Conecta esta app con una máquina que ya ejecute Hermes o instala Hermes localmente en este equipo.',
     remoteSetupDesc:
-      'Introduce la URL de tu máquina. bee.bot detectará si necesita un token o iniciar sesión en el navegador.',
+      'Introduce la URL de tu máquina. Hermes Desktop detectará si necesita un token o iniciar sesión en el navegador.',
     remoteUrlTitle: 'URL de la máquina',
-    remoteUrlDesc: 'Usa la URL base de bee.bot en la máquina e incluye https:// si es remota.',
+    remoteUrlDesc: 'Usa la URL base de Hermes en la máquina e incluye https:// si es remota.',
     probing: 'Detectando la autenticación de la máquina…',
     authNeedsOauth: provider => `Inicia sesión con ${provider} antes de probar la conexión con esta máquina.`,
     enterUrlFirst: 'Introduce primero la URL de una máquina.',
-    tokenDesc: 'Pega el token de sesión del archivo .env de bee.bot en la máquina remota.',
+    tokenDesc: 'Pega el token de sesión del archivo .env de Hermes en la máquina remota.',
     incompleteSignInTest: 'Inicia sesión antes de probar la conexión protegida con OAuth a esta máquina.',
     incompleteTokenTest: 'Introduce un token de sesión antes de probar la conexión con esta máquina.',
     connectExistingDesc:
@@ -764,7 +763,7 @@ export const esRedesign: RedesignOverlay = {
       gateway: 'Máquina',
       reconnectGateway: 'Reconectar máquina',
       machineSettings: 'Máquinas',
-      restartTitle: '¿Reiniciar bee.bot en esta máquina?',
+      restartTitle: '¿Reiniciar Hermes en esta máquina?',
       switchToMachine: 'Cambiar a esta máquina',
       restartBody: 'Las respuestas en curso en esta máquina se detendrán. Vuelve en unos segundos y se reconecta sola.'
     },
@@ -775,7 +774,7 @@ export const esRedesign: RedesignOverlay = {
     statusbar: {
       gateway: 'Máquina',
       gatewayReady: 'lista',
-      gatewayRestarting: 'reiniciando bee.bot…',
+      gatewayRestarting: 'reiniciando Hermes…',
       gatewayTitle: 'Máquina',
       cron: 'Rutinas',
       openCron: 'Abrir rutinas',
@@ -857,11 +856,11 @@ export const esRedesign: RedesignOverlay = {
     approval: {
       access: {
         alwaysDescription:
-          'La carpeta se añade al sandbox de este agente. bee.bot no volverá a preguntar por ella en ningún chat.'
+          'La carpeta se añade al sandbox de este agente. Hermes no volverá a preguntar por ella en ningún chat.'
       },
       network: {
         alwaysDescription:
-          'El sitio se añade a los sitios permitidos de este agente. bee.bot no volverá a preguntar por él en ningún chat.'
+          'El sitio se añade a los sitios permitidos de este agente. Hermes no volverá a preguntar por él en ningún chat.'
       },
       timedOutSystemLine:
         'Se agotó el tiempo de aprobación: el comando no se ejecutó. Pide al agente que lo intente de nuevo o sube el límite en Configuración → Seguridad → Tiempo de aprobación.',
@@ -897,7 +896,7 @@ export const esRedesign: RedesignOverlay = {
     newChatsProfile: name => `Los chats nuevos usarán el agente ${name}.`,
     setProfileFailed: 'No se pudo definir el agente',
     resumeStrandedBody:
-      'No se pudo conectar con este chat y se agotaron los reintentos automáticos. Comprueba que bee.bot esté en ejecución en la máquina y vuelve a intentarlo.',
+      'No se pudo conectar con este chat y se agotaron los reintentos automáticos. Comprueba que Hermes esté en ejecución en la máquina y vuelve a intentarlo.',
     poolSlotTimeoutBody:
       'Hay demasiados agentes en ejecución a la vez para el límite de este equipo. Sube el límite en Configuración → Avanzado o espera a que termine uno y reinténtalo.',
     sessionUnavailable: 'Chat no disponible',
@@ -949,7 +948,7 @@ export const esRedesign: RedesignOverlay = {
   firstRun: {
     guide: {
       upgradeRequired:
-        'bee.bot en esta máquina necesita una actualización para configurar sin chat. Ejecuta hermes update en esa máquina, reinicia bee.bot y vuelve a intentarlo. Tus chats no han cambiado.'
+        'Hermes en esta máquina necesita una actualización para configurar sin chat. Ejecuta hermes update en esa máquina, reinicia Hermes y vuelve a intentarlo. Tus chats no han cambiado.'
     },
     intro: {
       greeting: 'Hola, soy tu agente.'
@@ -967,7 +966,7 @@ export const esRedesign: RedesignOverlay = {
     emptyHelp: 'Aquí aparecerán los chats de Claude Code y Codex de esta máquina.',
     searchHelp: 'Prueba con otro título o carpeta, o carga más chats.',
     more: 'Cargar más chats',
-    chooseHelp: 'Elige un chat para leer su historial antes de traerlo a bee.bot.'
+    chooseHelp: 'Elige un chat para leer su historial antes de traerlo a Hermes.'
   },
   titlebar: {
     searchTitle: 'Buscar chats, vistas y acciones',
@@ -1007,13 +1006,13 @@ export const esRedesign: RedesignOverlay = {
   },
   freeTier: {
     unreachableBody:
-      'bee.bot no pudo llegar al servicio de Nous para terminar de iniciar tu sesión. Comprueba tu conexión a internet y vuelve a intentarlo. Tu chat sigue aquí.',
+      'Hermes no pudo llegar al servicio de Nous para terminar de iniciar tu sesión. Comprueba tu conexión a internet y vuelve a intentarlo. Tu chat sigue aquí.',
     setupFailed: {
       locked:
         'Este chat no puede continuar sin iniciar sesión. Inicia sesión o crea una cuenta gratuita de Nous para seguir.'
     },
     busyBody: (wait: string) =>
-      `bee.bot no pudo terminar de iniciar tu sesión porque el servicio de Nous está ocupado. Vuelve a intentarlo en ${wait}. Mientras tanto, tu chat sigue aquí.`
+      `Hermes no pudo terminar de iniciar tu sesión porque el servicio de Nous está ocupado. Vuelve a intentarlo en ${wait}. Mientras tanto, tu chat sigue aquí.`
   },
   interfaceMode: {
     hint: 'Cambia lo que se muestra, no lo que puede hacer el agente.',

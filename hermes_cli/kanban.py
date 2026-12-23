@@ -61,7 +61,7 @@ def _run_state_kwargs(args: argparse.Namespace, cmd: str) -> tuple[Optional[dict
     sn = getattr(args, "state_name", None)
     if (st is None) != (sn is None):
         return None, _err(f"kanban {cmd}: pass both --state-type and --state-name, or omit both", 2)
-    return ({} if st is None else {"state_type": st, "state_name": sn}), 0
+    return ({} if st is None else {"state_type": str(st), "state_name": str(sn)}), 0
 
 
 def _parse_workspace_flag(value: Optional[str]) -> tuple[Optional[str], Optional[str]]:
@@ -361,26 +361,23 @@ def _cmd_create(args: argparse.Namespace) -> int:
         return _err(f"kanban: --max-retries must be >= 1 (got {max_retries}); "
                     "use 1 to trip on the first failure.", 2)
     with kbc.connect_closing() as conn:
-        try:
-            task_id = kb.create_task(
-                conn, title=args.title, body=body, assignee=args.assignee,
-                created_by=args.created_by or _profile_author(),
-                workspace_kind=ws_kind, workspace_path=ws_path, branch_name=branch_name,
-                project_id=getattr(args, "project", None), tenant=args.tenant, priority=args.priority,
-                parents=tuple(args.parent or ()), triage=bool(getattr(args, "triage", False)),
-                idempotency_key=getattr(args, "idempotency_key", None),
-                max_runtime_seconds=max_runtime, skills=getattr(args, "skills", None) or None,
-                max_retries=max_retries, model_override=getattr(args, "model_override", None),
-                provider_override=getattr(args, "provider_override", None),
-                goal_mode=bool(getattr(args, "goal_mode", False)),
-                goal_max_turns=getattr(args, "goal_max_turns", None),
-                completion_contract=getattr(args, "completion_contract", None),
-                initial_status=getattr(args, "initial_status", "running"),
-                creator_task_id=(os.environ.get("HERMES_KANBAN_TASK")
-                                 if is_dispatcher_owned_worker_context() else None),
-            )
-        except ValueError as exc:
-            return _err(f"kanban: {exc}", 2)
+        task_id = kb.create_task(
+            conn, title=args.title, body=body, assignee=args.assignee,
+            created_by=args.created_by or _profile_author(),
+            workspace_kind=ws_kind, workspace_path=ws_path, branch_name=branch_name,
+            project_id=getattr(args, "project", None), tenant=args.tenant, priority=args.priority,
+            parents=tuple(args.parent or ()), triage=bool(getattr(args, "triage", False)),
+            idempotency_key=getattr(args, "idempotency_key", None),
+            max_runtime_seconds=max_runtime, skills=getattr(args, "skills", None) or None,
+            max_retries=max_retries, model_override=getattr(args, "model_override", None),
+            provider_override=getattr(args, "provider_override", None),
+            goal_mode=bool(getattr(args, "goal_mode", False)),
+            goal_max_turns=getattr(args, "goal_max_turns", None),
+            completion_contract=getattr(args, "completion_contract", None),
+            initial_status=getattr(args, "initial_status", "running"),
+            creator_task_id=(os.environ.get("HERMES_KANBAN_TASK")
+                             if is_dispatcher_owned_worker_context() else None),
+        )
         task = kb.get_task(conn, task_id)
     if getattr(args, "json", False):
         _print_json(_task_to_dict(task))
@@ -954,27 +951,18 @@ def _cmd_edit(args: argparse.Namespace) -> int:
     title = getattr(args, "title", None)
     body = getattr(args, "body", None)
     priority = getattr(args, "priority", None)
-    contract = getattr(args, "completion_contract", None)
-    contract_reason = getattr(args, "contract_reason", None)
     if result is None and (summary is not None or raw_metadata is not None):
         return _err("kanban edit: --summary and --metadata require --result", 2)
-    if contract_reason is not None and contract is None:
-        return _err("kanban edit: --contract-reason requires --completion-contract", 2)
-    if all(value is None for value in (title, body, priority, result, contract)):
-        return _err("kanban edit: provide --title, --body, --priority, --result, "
-                    "or --completion-contract", 2)
+    if all(value is None for value in (title, body, priority, result)):
+        return _err("kanban edit: provide --title, --body, --priority, or --result", 2)
     metadata, rc = _parse_metadata_flag(raw_metadata)
     if rc:
         return rc
     with kbc.connect_closing() as conn:
-        try:
-            ok = kb.edit_task(
-                conn, args.task_id, title=title, body=body, priority=priority,
-                result=result, summary=summary, metadata=metadata,
-                completion_contract=contract, contract_reason=contract_reason,
-            )
-        except ValueError as exc:
-            return _err(f"kanban edit: {exc}", 2)
+        ok = kb.edit_task(
+            conn, args.task_id, title=title, body=body, priority=priority,
+            result=result, summary=summary, metadata=metadata,
+        )
     return _ok_or_err(
         ok,
         f"cannot edit {args.task_id} (unknown id, or --result used on a task that is not done)",
@@ -1019,13 +1007,21 @@ def _cmd_block(args: argparse.Namespace) -> int:
 
 
 def _cmd_schedule(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_db_schedule import resolve_deadline
+
     reason = _joined_words(args.reason)
+    until = getattr(args, "until", None)
+    try:
+        # Validate before any write so a bad --until never half-applies a bulk park.
+        resolve_deadline(reason, until)
+    except ValueError as e:
+        return _err(f"kanban schedule: {e}")
     author = _profile_author()
     ids = _bulk_ids(args)
     suffix = f": {reason}" if reason else ""
     with kbc.connect_closing() as conn:
         op = _commented(conn, reason, author, "SCHEDULED", lambda tid: kb.schedule_task(
-            conn, tid, reason=reason, expected_run_id=_worker_run_id_for(tid)))
+            conn, tid, reason=reason, expected_run_id=_worker_run_id_for(tid), until=until))
         return _bulk_apply(ids, op, lambda tid: f"Scheduled {tid}{suffix}", lambda tid: f"cannot schedule {tid}")
 
 
@@ -1387,7 +1383,7 @@ Common subcommands:
   `attach <id> <path>`  Attach a local file; `attachments <id>` to list
   `complete <id>…`      Mark task(s) done
   `request-review <id>` Enter first-class review; `request-changes <id> <reason>` returns an active review to its implementer
-  `block <id> [reason]` Mark blocked; `schedule <id> [reason]` parks time-delay work; `unblock <id>` to revive
+  `block <id> [reason]` Mark blocked; `schedule <id> [reason]` parks time-delay work (with --until, the dispatcher wakes it at the deadline); `unblock <id>` to revive
   `assign <id> <profile>`  Reassign
   `boards list`         Show all boards
   `assignees`           Known profiles + counts

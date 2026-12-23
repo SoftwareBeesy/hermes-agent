@@ -23,7 +23,7 @@ export const esDelegationRouting: DelegationRoutingTranslations = {
   pluginMissing: 'Rutas de modelo y Rutas de perfil provienen del plugin Advanced Delegation.',
   pluginDisabled: 'Advanced Delegation está instalado, pero desactivado para este perfil.',
   pluginNotLoaded:
-    'Advanced Delegation está activado, pero bee.bot aún no lo ha cargado. Reinicia bee.bot para terminar.',
+    'Advanced Delegation está activado, pero Hermes aún no lo ha cargado. Reinicia Hermes para terminar.',
   installPlugin: 'Instalar plugin',
   installUnavailable:
     'Advanced Delegation aún no está en el catálogo de plugins. Instálalo desde Capacidades › Plugins.',
@@ -33,11 +33,11 @@ export const esDelegationRouting: DelegationRoutingTranslations = {
   loadFailed: 'No se pudo cargar el enrutamiento de subagentes',
   blockedPill: 'No funciona',
   blockedDetail:
-    'Este modo está guardado, así que bee.bot rechaza cada subagente en lugar de usar Predeterminado sin avisar.',
+    'Este modo está guardado, así que Hermes rechaza cada subagente en lugar de usar Predeterminado sin avisar.',
   blockedMissing: 'Los subagentes no se iniciarán hasta que Advanced Delegation esté instalado.',
   blockedDisabled: 'Los subagentes no se iniciarán hasta que Advanced Delegation esté activado para este perfil.',
   blockedNotLoaded:
-    'Los subagentes no se iniciarán hasta que bee.bot cargue Advanced Delegation. Reinicia bee.bot para terminar.',
+    'Los subagentes no se iniciarán hasta que Hermes cargue Advanced Delegation. Reinicia Hermes para terminar.',
   blockedUnavailable: label =>
     `Los subagentes no se iniciarán hasta que ${label} pueda funcionar aquí. Su plugin indica que no puede.`,
   blockedUnregistered: name =>
@@ -84,6 +84,10 @@ export const esDelegationRouting: DelegationRoutingTranslations = {
   daybreakHint: 'Acceso de confianza de OpenAI con menos restricciones, solo para esta ruta.',
   daybreakUnlisted: 'Este modelo no figura para Daybreak en tu cuenta. Desactívalo o elige otro modelo.',
   daybreakNeedsPlugin: 'Tu plugin Advanced Delegation aún no ejecuta rutas Daybreak. Actualízalo o desactiva esto.',
+  contextLabel: 'Contexto',
+  contextStandard: 'Estándar',
+  contextExtended: (size: string) => `Ampliado (${size})`,
+  contextHint: 'Una ventana de contexto mayor solo para esta ruta; consume más de tu plan por turno.',
   optional: 'opcional',
   errors: { required: 'Obligatorio', spaces: 'Sin espacios', duplicate: 'Otra ruta ya usa este nombre' },
   saveRoute: 'Guardar ruta',
