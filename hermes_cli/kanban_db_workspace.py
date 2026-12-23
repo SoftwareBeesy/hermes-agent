@@ -156,29 +156,58 @@ def _other_board_uses_path(db_file: Path, task_id: str, key: str) -> bool:
         other.close()
 
 
-def _short_error(exc: BaseException, limit: int = 200) -> str:
-    """One-line, bounded description of *exc* for the durable event payload."""
+def _short_error(exc: object, limit: int = 200) -> str:
+    """One-line, bounded description of *exc* (or a raw path) for the event payload."""
     text = " ".join(str(exc).split())
-    return (text or exc.__class__.__name__)[:limit]
+    return (text or type(exc).__name__)[:limit]
 
 
 _INERT_DB_ERRORS = ("no such table: tasks", "file is not a database")
+
+
+def _has_data_sidecar(db_file: Path) -> bool:
+    """True when a ``-wal``/``-shm`` next to *db_file* holds bytes.
+
+    A zero-byte main file with a populated sidecar is a partial backup restore
+    (old main + recent wal), not an empty board: replaying that wal after gc
+    could revive a sharer row.
+    """
+    for suffix in ("-wal", "-shm"):
+        sidecar = db_file.with_name(db_file.name + suffix)
+        try:
+            if sidecar.is_file() and sidecar.stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _zero_byte_with_sidecar(db_file: Path) -> bool:
+    """True for a 0-byte main DB whose ``-wal``/``-shm`` still holds bytes."""
+    try:
+        return (
+            db_file.stat().st_size == 0
+            and _has_data_sidecar(db_file)
+        )
+    except OSError:
+        return False
 
 
 def _is_inert_board_db(db_file: Path, exc: BaseException) -> bool:
     """True when *db_file* cannot hold a task, so a failed read must not defer.
 
     An inert sibling board cannot reference the workspace: missing or
-    non-file, a zero-byte file, a database without a ``tasks`` table, or a file
-    that is not a SQLite database. Anything else (``database is locked``,
-    ``disk I/O error``, corruption of a real board) is opaque and stays
+    non-file, a zero-byte file with no data in its ``-wal``/``-shm`` sidecars, a
+    database without a ``tasks`` table, or a file that is not a SQLite database.
+    Anything else (``database is locked``, ``disk I/O error``, corruption of a
+    real board, a zero-byte main with a populated sidecar) is opaque and stays
     fail-closed — that board may still name a live task holding the path.
     """
     if not db_file.is_file():
         return True
     try:
         if db_file.stat().st_size == 0:
-            return True
+            return not _has_data_sidecar(db_file)
     except OSError:
         return False
     if isinstance(exc, sqlite3.DatabaseError):
@@ -205,7 +234,7 @@ def _workspace_in_use_by_other(
         key = _path_key(Path(path).expanduser().resolve(strict=False))
     except OSError as exc:
         _kb._log.warning("Cannot resolve workspace %s for task %s: %s", path, task_id, exc)
-        return f"unknown:resolve:{path}:{_short_error(exc)}"
+        return f"unknown:resolve:{_short_error(path)}:{_short_error(exc)}"
     if not key:
         return None
     try:
@@ -218,8 +247,15 @@ def _workspace_in_use_by_other(
         siblings = _sibling_board_db_files(conn)
     except OSError as exc:
         _kb._log.warning("Cannot list kanban boards for task %s: %s", task_id, exc)
-        return f"unknown:listdir:{_kb.boards_root()}:{_short_error(exc)}"
+        return f"unknown:listdir:{_short_error(_kb.boards_root())}:{_short_error(exc)}"
     for db_file in siblings:
+        if _zero_byte_with_sidecar(db_file):
+            # A populated sidecar may replay a sharer row into the "empty" main.
+            _kb._log.warning(
+                "Cannot read board db %s for task %s: zero-byte main with populated sidecar",
+                db_file, task_id,
+            )
+            return f"unknown:board={_short_error(db_file)}:zero-byte-with-sidecar"
         try:
             if _other_board_uses_path(db_file, task_id, key):
                 return "shared"
@@ -229,7 +265,7 @@ def _workspace_in_use_by_other(
             _kb._log.warning(
                 "Cannot read board db %s for task %s: %s", db_file, task_id, exc,
             )
-            return f"unknown:board={db_file}:{_short_error(exc)}"
+            return f"unknown:board={_short_error(db_file)}:{_short_error(exc)}"
     return None
 
 

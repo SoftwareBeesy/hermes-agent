@@ -177,6 +177,39 @@ def test_cmd_gc_keeps_a_scratch_dir_a_live_task_still_uses(board):
         assert _deferred_reasons(conn, archived) == ["shared"]
 
 
+@pytest.mark.parametrize("spelling", ["tilde", "symlink"])
+def test_cmd_gc_detects_sharer_spelled_with_tilde_or_symlink(board, monkeypatch, spelling):
+    """A live sharer stored as ``~/...`` or through a symlink holds the same dir."""
+    monkeypatch.setenv("HOME", str(Path.home()))
+    with kbc.connect_closing() as conn:
+        archived = kb.create_task(conn, title="archived sharer")
+        live = kb.create_task(conn, title="live sharer")
+        shared = kb.workspaces_root() / "spelled-shared"
+        shared.mkdir(parents=True)
+        (shared / "note.txt").write_text("still needed", encoding="utf-8")
+        if spelling == "tilde":
+            live_path = "~/" + str(shared.relative_to(Path.home()))
+        else:
+            link = kb.workspaces_root() / "spelled-link"
+            link.symlink_to(shared, target_is_directory=True)
+            live_path = str(link)
+        with kb.write_txn(conn):
+            conn.execute(
+                "UPDATE tasks SET status='archived', workspace_kind='scratch', "
+                "workspace_path=? WHERE id=?",
+                (str(shared), archived),
+            )
+            conn.execute(
+                "UPDATE tasks SET status='ready', workspace_kind='scratch', "
+                "workspace_path=? WHERE id=?",
+                (live_path, live),
+            )
+    assert kanban_ops._cmd_gc(_args()) == 0
+    assert (shared / "note.txt").read_text(encoding="utf-8") == "still needed"
+    with kbc.connect_closing() as conn:
+        assert _deferred_reasons(conn, archived) == ["shared"]
+
+
 def test_cleanup_workspace_keeps_scratch_when_other_boards_cannot_be_listed(board, monkeypatch):
     """A named board's live task uses the dir; if boards cannot be listed, refuse the delete."""
     from hermes_cli import kanban_db_workspace as kbw
@@ -274,6 +307,30 @@ def test_gc_removes_scratch_when_sibling_board_is_inert(board, make_sibling):
     assert not ws.exists()
     with kbc.connect_closing() as conn:
         assert _deferred_reasons(conn, tid) == []
+
+
+def _sibling_board_zero_byte_with_wal() -> Path:
+    """A 0-byte main DB whose recent ``-wal`` still holds frames (partial restore)."""
+    board_dir = kb.boards_root() / "zero-byte-wal"
+    board_dir.mkdir(parents=True)
+    db_file = board_dir / "kanban.db"
+    db_file.write_bytes(b"")
+    (board_dir / "kanban.db-wal").write_bytes(b"recent wal frames")
+    return db_file
+
+
+def test_gc_keeps_scratch_when_zero_byte_board_has_sidecar(board):
+    """0-byte main + non-empty ``-wal`` is opaque: replaying it could revive a sharer."""
+    sib_db = _sibling_board_zero_byte_with_wal()
+    with kbc.connect_closing() as conn:
+        tid, ws = _archived_scratch_task(conn)
+    assert kanban_ops._cmd_gc(_args()) == 0
+    assert (ws / "scratch.txt").exists()
+    with kbc.connect_closing() as conn:
+        reasons = _deferred_reasons(conn, tid)
+    assert reasons and all(r.startswith("unknown:board=") for r in reasons)
+    assert any(str(sib_db) in r for r in reasons)
+    assert any("zero-byte-with-sidecar" in r for r in reasons)
 
 
 def test_gc_keeps_scratch_when_sibling_board_read_is_opaque(board, monkeypatch):
