@@ -227,6 +227,27 @@ type KanbanMessages = {
     openKanban: string
     artifacts: (n: number) => string
   }
+  // "Em andamento" pane — one ongoing-work view over the board's fronts.
+  ongoing: {
+    title: string
+    subtitle: (profile: string, time: string) => string
+    pickBot: string
+    empty: string
+    /** Backend predates `GET /ongoing` (`-32601`/404) — not an empty readout.
+     *  Optional: locales that have not translated it fall back to `en`. */
+    unavailable?: string
+    /** Any other failed read — never disguised as "nothing in progress". */
+    loadFailed?: string
+    retry?: string
+    groupRunning: string
+    groupBlocked: string
+    groupQueue: string
+    waiting: (n: number) => string
+    needs: string
+    stuck: string
+    dependency: string
+    age: (age: string) => string
+  }
 }
 
 export const en: KanbanMessages = {
@@ -458,6 +479,23 @@ export const en: KanbanMessages = {
     timedOutTitle: 'Task took too long — Hermes will retry it automatically',
     openKanban: 'Open Kanban',
     artifacts: (n: number) => `${n} artifacts`
+  },
+  ongoing: {
+    title: 'In progress',
+    subtitle: (profile, time) => `bot ${profile} · live kanban data, measured at ${time}`,
+    pickBot: 'Focus a bot chat to see what it is working on.',
+    empty: 'This bot has nothing in progress.',
+    unavailable: 'This bot has no progress data — the bee.bot backend is out of date.',
+    loadFailed: 'Could not load this bot’s progress.',
+    retry: 'Try again',
+    groupRunning: 'Running',
+    groupBlocked: 'Blocked',
+    groupQueue: 'Queued',
+    waiting: n => `${n} ${n === 1 ? 'activity waiting on you' : 'activities waiting on you'}`,
+    needs: 'waiting on you',
+    stuck: 'stuck',
+    dependency: 'dependency',
+    age: age => `for ${age}`
   }
 }
 
@@ -689,6 +727,20 @@ const ja: KanbanMessages = {
     timedOutTitle: 'タスクに時間がかかりすぎました — Hermes が自動で再試行します',
     openKanban: 'かんばんを開く',
     artifacts: (n: number) => `成果物 ${n} 件`
+  },
+  ongoing: {
+    title: '進行中',
+    subtitle: (profile, time) => `ボット ${profile} · かんばんの実データ、${time} 時点`,
+    pickBot: 'ボットのチャットを開くと、その作業が表示されます。',
+    empty: 'このボットに進行中の作業はありません。',
+    groupRunning: '実行中',
+    groupBlocked: 'ブロック中',
+    groupQueue: '待機中',
+    waiting: n => `${n} 件の作業があなたを待っています`,
+    needs: 'あなた待ち',
+    stuck: '停滞',
+    dependency: '依存待ち',
+    age: age => `${age} 前`
   }
 }
 
@@ -917,6 +969,20 @@ const zh: KanbanMessages = {
     timedOutTitle: '任务耗时过长 — Hermes 将自动重试',
     openKanban: '打开看板',
     artifacts: (n: number) => `${n} 个产物`
+  },
+  ongoing: {
+    title: '进行中',
+    subtitle: (profile, time) => `机器人 ${profile} · 看板真实数据，测量于 ${time}`,
+    pickBot: '聚焦一个机器人聊天以查看它在做什么。',
+    empty: '此机器人没有进行中的作业。',
+    groupRunning: '运行中',
+    groupBlocked: '受阻',
+    groupQueue: '排队中',
+    waiting: n => `${n} 项作业正在等待你`,
+    needs: '等待你',
+    stuck: '受阻',
+    dependency: '依赖等待',
+    age: age => `${age} 前`
   }
 }
 
@@ -1145,11 +1211,38 @@ const zhHant: KanbanMessages = {
     timedOutTitle: '任務耗時過長 — Hermes 將自動重試',
     openKanban: '開啟看板',
     artifacts: (n: number) => `${n} 個產物`
+  },
+  ongoing: {
+    title: '進行中',
+    subtitle: (profile, time) => `機器人 ${profile} · 看板真實資料，測量於 ${time}`,
+    pickBot: '聚焦一個機器人聊天以查看它在做什麼。',
+    empty: '此機器人沒有進行中的作業。',
+    groupRunning: '執行中',
+    groupBlocked: '受阻',
+    groupQueue: '排隊中',
+    waiting: n => `${n} 項作業正在等待你`,
+    needs: '等待你',
+    stuck: '受阻',
+    dependency: '依賴等待',
+    age: age => `${age} 前`
+  }
+}
+
+// pt-BR rides the en bundle except for the strings this brief ships: an old
+// bee.bot backend answers `-32601`/404 to `GET /ongoing`, and "nothing in
+// progress" would be a lie — the bot may well be busy, we cannot see it.
+const pt: KanbanMessages = {
+  ...en,
+  ongoing: {
+    ...en.ongoing,
+    unavailable: 'Este bot não tem dados de andamento — o backend do bee.bot está desatualizado.',
+    loadFailed: 'Não foi possível carregar o andamento deste bot.',
+    retry: 'Tentar de novo'
   }
 }
 
 /** Registered via `ctx.i18n.register` at plugin load (disposer tracked). */
-export const KANBAN_LOCALES: PluginLocaleBundles = { en, ja, zh, 'zh-hant': zhHant }
+export const KANBAN_LOCALES: PluginLocaleBundles = { en, ja, zh, 'zh-hant': zhHant, pt }
 
 // Bind the message SHAPE to a plugin translator: string leaves resolve now,
 // function leaves forward their args through t(path, …). One tiny generic
