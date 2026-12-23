@@ -4,6 +4,7 @@
  * `translateNow` sampled then. The strip label must come from `tabTitle`,
  * which subscribes to the live locale.
  */
+import { PORTAL_SHELL_RELEASE_ENABLED } from '@hermes/shared'
 import type { ReactElement, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -69,6 +70,17 @@ describe('the Sessions pane tab label', () => {
   })
 })
 
+describe('the Sessions pane tab lead', () => {
+  it('carries the bee.bot brand mark as an image', () => {
+    const sessions = registry.getArea('panes').find(c => c.id === 'sessions')!
+    const tabLead = (sessions.data as { tabLead?: () => ReactNode }).tabLead
+    expect(tabLead).toBeTypeOf('function')
+    const html = renderToStaticMarkup(<>{tabLead!()}</>)
+    expect(html).toContain('<img')
+    expect(html).toContain('apple-touch-icon.png')
+  })
+})
+
 describe('the workspace tab lead', () => {
   it('follows the runtime shell and the bot scope', () => {
     const leadType = () => {
@@ -90,10 +102,12 @@ describe('the workspace tab lead', () => {
       expect(leadType()).toBe(SessionStatusDot)
 
       setPortalPreferred(true)
-      expect(leadType()).toBe(BotChatTabLead)
+      // The redesign ships behind PORTAL_SHELL_RELEASE_ENABLED; off release an
+      // explicit opt-in is ignored and the classic status dot stays.
+      expect(leadType()).toBe(PORTAL_SHELL_RELEASE_ENABLED ? BotChatTabLead : SessionStatusDot)
 
       $botChatScopes.set({})
-      expect(leadType()).toBeUndefined()
+      expect(leadType()).toBe(PORTAL_SHELL_RELEASE_ENABLED ? undefined : SessionStatusDot)
     } finally {
       $botChatScopes.set({})
       $selectedStoredSessionId.set(null)

@@ -21,6 +21,7 @@ import { OverviewPane } from '@/app/redesign/overview-pane'
 import { usePortalZoneHeader } from '@/app/redesign/portal-conversation-header'
 import { type StatusbarItem } from '@/app/shell/statusbar-controls'
 import { InlinePreviewDirective } from '@/components/assistant-ui/inline-preview-directive'
+import { BrandMark } from '@/components/brand-mark'
 import { BotChatTabLead, isCanonicalBotChatSession } from '@/components/chat-agent-tab'
 import { IdleMount } from '@/components/idle-mount'
 import { $layoutEditMode, toggleLayoutEditMode } from '@/components/pane-shell/edit-mode'
@@ -235,6 +236,7 @@ const sessionsPane = {
     hideOnly: true,
     tabTitle: () => <LocalizedTabTitle select={t => t.sidebar.sessions} />,
     tabTitleText: () => translateNow('sidebar.sessions'),
+    tabLead: () => <BrandMark className="size-4" />,
     width: `var(--sessions-pane-width, ${SIDEBAR_DEFAULT_WIDTH}px)`,
     // The redesign's rows and New-session split need more room (portal-sidebar.css).
     minWidth: `var(--sessions-pane-min-width, ${SIDEBAR_DEFAULT_WIDTH}px)`,
