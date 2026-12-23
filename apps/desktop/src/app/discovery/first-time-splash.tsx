@@ -23,6 +23,7 @@ import { MakeItYours } from './make-it-yours'
 import { NavSpotlight } from './nav-spotlight'
 import { useRenamedNames } from './renamed-names'
 import { useSplashFrame } from './splash-surface'
+import { WebAppNudge } from './web-app-nudge'
 
 /** Closed by its own controls, focus goes where the person was headed: back to the bell that
  *  reopened it, else into the composer to get to work. A nav click already put focus where it went;
@@ -179,6 +180,7 @@ function Places({ nextRef, onNext, subtitleId, titleId }: PlacesProps) {
           </Button>
         )}
       </div>
+      <WebAppNudge />
       {place && (
         <NavSpotlight
           anchor={activeRowRef}
@@ -265,7 +267,7 @@ interface FirstTimeSplashProps {
   reopened: boolean
 }
 
-/** "Welcome to Hermes" (Figma Onboarding 18695:17147 → 18695:18059): the places in the nav, then
+/** "Welcome to bee.bot" (Figma Onboarding 18695:17147 → 18695:18059): the places in the nav, then
  *  "Make it yours" and the way in (sign up where it is required). Its own controls, Escape and any
  *  click in the nav close it; it has no ×. */
 export function FirstTimeSplash({ reopened }: FirstTimeSplashProps) {

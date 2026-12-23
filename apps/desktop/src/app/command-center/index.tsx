@@ -126,7 +126,7 @@ function RowIconButton({
   )
 }
 
-/** The System card's Update button. Hermes Cloud updates its agents itself, so it has none there. */
+/** The System card's Update button. bee.bot Cloud updates its agents itself, so it has none there. */
 function UpdateHermesButton({ label, onClick }: { label: string; onClick: () => void }) {
   if (useStore($cloudOwnsUpdates).backend) {
     return null
@@ -484,7 +484,7 @@ export function CommandCenterView({
                             <span
                               className={cn(
                                 'size-2 shrink-0 rounded-full',
-                                status.gateway_running ? 'bg-emerald-500' : 'bg-amber-500'
+                                status.gateway_running ? 'bg-ds-success' : 'bg-ds-warning'
                               )}
                             />
                             <span className="text-[length:var(--conversation-text-font-size)] font-medium text-foreground">
@@ -591,7 +591,8 @@ interface UsagePanelProps {
   usage: AnalyticsResponse | null
 }
 
-function UsagePanel({ error, loading, onRefresh, period, usage }: UsagePanelProps) {
+/** Today's Usage panel, rendered as-is by the Command Center (classic) and Settings ▸ Usage (redesign). */
+export function UsagePanel({ error, loading, onRefresh, period, usage }: UsagePanelProps) {
   const { t } = useI18n()
   const cc = t.commandCenter
   const daily = useMemo(() => usage?.daily ?? [], [usage])
@@ -653,6 +654,7 @@ function UsagePanel({ error, loading, onRefresh, period, usage }: UsagePanelProp
             <span className="inline-flex items-center gap-1">
               <span className="size-2 rounded-[1px] bg-[color:var(--dt-primary)]/60" /> {cc.input}
             </span>
+            {/* The output series' chart hue (with its bars below), not a success status. */}
             <span className="inline-flex items-center gap-1">
               <span className="size-2 rounded-[1px] bg-emerald-500/70" /> {cc.output}
             </span>

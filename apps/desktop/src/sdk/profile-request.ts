@@ -11,7 +11,7 @@ export interface PluginProfileRoute {
   primary?: true
   /** Desktop profile used to select the connection route. */
   profile: string
-  /** Backend Hermes profile served by that route. */
+  /** Backend bee.bot profile served by that route. */
   targetProfile: string
 }
 

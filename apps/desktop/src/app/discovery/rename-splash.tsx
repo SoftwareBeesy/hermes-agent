@@ -76,7 +76,7 @@ function RenamedGlyph({ row }: { row: RenamedDestination }) {
   return <Codicon aria-hidden className="discovery-welcome-glyph" name={name} />
 }
 
-/** "Hermes got a new look" (Figma E5 18677:29814): each classic noun beside the name the redesign
+/** "bee.bot got a new look" (Figma E5 18677:29814): each classic noun beside the name the redesign
  *  gives it, what it is for, and the user's own count of it, in the welcome's card. */
 export function RenameSplash({ reopened }: RenameSplashProps) {
   const { t, locale } = useI18n()
@@ -97,7 +97,8 @@ export function RenameSplash({ reopened }: RenameSplashProps) {
       <section
         aria-describedby={subtitleId}
         aria-labelledby={titleId}
-        className="discovery-welcome-stage"
+        className="discovery-splash"
+        data-slot="discovery-splash"
         data-splash="rename"
         data-step="style"
         ref={styleFrame}

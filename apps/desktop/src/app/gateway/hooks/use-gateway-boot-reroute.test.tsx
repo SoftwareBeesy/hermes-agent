@@ -1109,7 +1109,7 @@ describe('a local profile moves while the window is on another gateway', () => {
 
   const teamDefault = { ...teamWork, profile: 'default' }
 
-  // This computer's `work`: Hermes's own backend, then the plugin's launcher.
+  // This computer's `work`: bee.bot's own backend, then the plugin's launcher.
   const hostWork = {
     ...launcherConn,
     baseUrl: 'http://127.0.0.1:9120',

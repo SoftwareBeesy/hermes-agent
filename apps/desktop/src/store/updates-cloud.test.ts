@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The update store's own entry points refuse a Cloud-owned target, so no button,
-// toast or flow left anywhere can start an update Hermes Cloud owns.
+// toast or flow left anywhere can start an update bee.bot Cloud owns.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { HermesConnection } from '@/global'

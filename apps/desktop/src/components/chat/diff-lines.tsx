@@ -65,7 +65,7 @@ const PREVIEW_OVERSCAN_LINES = 400
 // the page (no scroll-trap); `overscroll-x-contain` keeps a trackpad's sideways
 // overscroll on long code lines from firing browser back/forward navigation.
 const DIFF_BOX_CLASS =
-  '-mx-1.5 -mb-1.5 max-h-[12rem] max-w-none min-w-0 overflow-auto overscroll-x-contain overscroll-y-auto font-mono text-[0.7rem] leading-relaxed text-(--ui-text-secondary)'
+  '-mx-1.5 -mb-1.5 max-h-[12rem] max-w-none min-w-0 overflow-auto overscroll-x-contain overscroll-y-auto font-mono text-[length:calc(0.7rem*var(--conversation-meta-scale,1))] leading-relaxed text-(--ui-text-secondary)'
 
 function diffKind(line: string): DiffKind {
   if (line.startsWith('+') && !line.startsWith('+++')) {
@@ -90,7 +90,7 @@ function stripDiffMarker(line: string): string {
 }
 
 // Git-style unified diffs arrive with a file-header preamble — `diff --git`,
-// `index …`, `--- a/path`, `+++ b/path`, and Hermes' own `a/path → b/path`
+// `index …`, `--- a/path`, `+++ b/path`, and bee.bot' own `a/path → b/path`
 // arrow line. That preamble just repeats the path (which the tool row already
 // shows) and reads especially badly for absolute paths (`a//Users/…`). Strip
 // the leading header zone up to the first hunk.

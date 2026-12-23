@@ -1,6 +1,37 @@
+import type { HermesGateway } from '@/hermes'
 import { translateNow } from '@/i18n'
 
 export type GatewayReconnectSource = 'manual' | 'restart-followthrough'
+
+export interface PrimaryGatewayRecoveryResult {
+  gateway: HermesGateway | null
+  reauthError: unknown
+}
+
+type PrimaryGatewayRecoveryHandler = () => Promise<PrimaryGatewayRecoveryResult>
+
+const primaryRecoveryHandlers = new WeakMap<HermesGateway, PrimaryGatewayRecoveryHandler>()
+
+export function registerPrimaryGatewayRecovery(
+  gateway: HermesGateway,
+  handler: PrimaryGatewayRecoveryHandler
+): () => void {
+  primaryRecoveryHandlers.set(gateway, handler)
+
+  return () => {
+    if (primaryRecoveryHandlers.get(gateway) === handler) {
+      primaryRecoveryHandlers.delete(gateway)
+    }
+  }
+}
+
+export function recoverRegisteredPrimaryGateway(
+  gateway: HermesGateway
+): Promise<PrimaryGatewayRecoveryResult> | null {
+  const handler = primaryRecoveryHandlers.get(gateway)
+
+  return handler ? handler() : null
+}
 
 export interface GatewayReconnectOptions {
   /**
@@ -50,7 +81,7 @@ export function reconnectGateway(options?: GatewayReconnectOptions): Promise<voi
 }
 
 /** Toast button that re-dials the active connection — attached wherever a
- *  send fails because Hermes is offline (sudo/secret/approval prompts …). */
+ *  send fails because bee.bot is offline (sudo/secret/approval prompts …). */
 export function reconnectAction(): { label: string; onClick: () => void } {
   return {
     label: translateNow('prompts.reconnect'),

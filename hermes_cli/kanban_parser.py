@@ -310,12 +310,6 @@ _SPECS = [
         _arg("--body", help="Replace the task body"),
         _arg("--priority", type=int, help="Replace the task priority"),
         _arg("--result", help="Backfilled task result text for a done task"),
-        _arg("--completion-contract", metavar="VALUE",
-             help="Rebind an UNEXECUTABLE (placeholder) completion contract to the real <owner>/<repo> "
-                  "or the exact PR URL already recorded as acceptance evidence. Refused for contracts "
-                  "that are already executable, and for local-only."),
-        _arg("--contract-reason", metavar="TEXT",
-             help="Why the contract is being rebound (recorded in the contract_rebound event)"),
         *_STEP_HANDOFF,
     ], help="Edit task fields or recovery fields on an already-completed task"),
     _cmd("block", [
@@ -332,6 +326,9 @@ _SPECS = [
     _cmd("schedule", [
         _TASK_ID,
         _arg("reason", nargs="*", help="Reason/timing note (also appended as a comment)"),
+        _arg("--until", metavar="ISO8601",
+             help="Wake deadline (ISO8601, e.g. 2026-10-14T09:30+03:00); the dispatcher "
+                  "auto-promotes the task when it passes. No offset = the configured Hermes timezone."),
         _bulk_ids("schedule"),
     ], help="Park one or more tasks in Scheduled (waiting on time, not human input)"),
     _cmd("unblock", [

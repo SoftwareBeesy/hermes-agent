@@ -227,7 +227,7 @@ function windowsChildPath(home: string, name: string): string {
  */
 function buildPosixManagedUpdateLaunch(target: RemoteUpdateTarget, correlationId: string): string {
   const correlation = validateCorrelationId(correlationId)
-  const home = validateRemoteValue(target.hermesHome, 'bee.bot home')
+  const home = validateRemoteValue(target.hermesHome, 'Hermes home')
   const hermesPath = validateRemoteValue(target.hermesPath, 'launcher path')
   const statusPath = posixChildPath(home, `.update_exit_code.${correlation}`)
   const intentPath = posixChildPath(home, `.update_launch_intent.${correlation}`)
@@ -274,7 +274,7 @@ function buildPosixManagedUpdateLaunch(target: RemoteUpdateTarget, correlationId
 /** Windows equivalent of buildPosixManagedUpdateLaunch. */
 function buildWindowsManagedUpdateLaunch(target: RemoteUpdateTarget, correlationId: string): string {
   const correlation = validateCorrelationId(correlationId)
-  const home = validateRemoteValue(target.hermesHome, 'bee.bot home')
+  const home = validateRemoteValue(target.hermesHome, 'Hermes home')
   const hermesPath = validateRemoteValue(target.hermesPath, 'launcher path')
   const statusPath = windowsChildPath(home, `.update_exit_code.${correlation}`)
   const readyPath = windowsChildPath(home, `.update_coordinator_ready.${correlation}`)
@@ -473,7 +473,7 @@ print(json.dumps({'marker':state['state'],'markerPid':state.get('pid'),'launchIn
 
 function buildRemoteUpdateObservationCommand(target: RemoteUpdateTarget, correlationId: string): string {
   const correlation = validateCorrelationId(correlationId)
-  const home = validateRemoteValue(target.hermesHome, 'bee.bot home')
+  const home = validateRemoteValue(target.hermesHome, 'Hermes home')
 
   if (target.platform === 'Windows') {
     const python = validateRemoteValue(target.pythonPath || '', 'Python path')
@@ -517,7 +517,7 @@ function managedUpdateMessage(
 
   const status =
     outcome === 'updated'
-      ? 'Remote bee.bot updated'
+      ? 'Remote Hermes updated'
       : restoreOk
         ? 'The remote update failed, but every managed SSH profile was restored.'
         : 'The remote update transaction could not restore every managed SSH profile.'
@@ -1024,6 +1024,7 @@ function refusedManagedSshUpdate(connectionId: string, correlationId: string, er
 }
 
 const DARWIN_DRAIN_UNSUPPORTED = 'darwin-drain-unsupported'
+const REMOTE_GATEWAY_ATTACHED = 'remote-gateway-attached'
 
 // The POSIX drain signals the owned serve only through a pidfd, which binds the
 // signal to the verified process. Darwin has no equivalent, so
@@ -1032,8 +1033,21 @@ const DARWIN_DRAIN_UNSUPPORTED = 'darwin-drain-unsupported'
 // forwards only to hit the refusal would disrupt healthy sessions for nothing.
 // A macOS remote with no live Desktop-owned serve needs no drain and updates.
 function managedSshDrainBlocker(
-  scopes: Array<{ profile: string; state?: { remotePlatform?: string } | null }>
+  scopes: Array<{ profile: string; state?: { gateway?: unknown; remotePlatform?: string } | null }>
 ): null | { reason: string; message: string } {
+  // A connection attached to the host's own gateway owns nothing to drain, and Desktop never stops
+  // or restarts that gateway (its turns may belong to other clients): the host updates itself.
+  const attached = scopes.filter(scope => scope.state?.gateway).map(scope => scope.profile)
+
+  if (attached.length > 0) {
+    return {
+      reason: REMOTE_GATEWAY_ATTACHED,
+      message:
+        `Skipped: this connection uses the Hermes gateway running on the remote (${attached.join(', ')}), ` +
+        'and Desktop does not stop or restart it. Run `hermes update` on the remote; Desktop reconnects when its gateway is back.'
+    }
+  }
+
   const blocked = scopes.filter(scope => scope.state?.remotePlatform === 'Darwin').map(scope => scope.profile)
 
   if (blocked.length === 0) {
@@ -1043,7 +1057,7 @@ function managedSshDrainBlocker(
   return {
     reason: DARWIN_DRAIN_UNSUPPORTED,
     message:
-      `Skipped: Desktop cannot safely stop its running bee.bot serve on this macOS remote (${blocked.join(', ')}). ` +
+      `Skipped: Desktop cannot safely stop its running Hermes serve on this macOS remote (${blocked.join(', ')}). ` +
       'Disconnect it, or run `hermes update` on the remote, then retry.'
   }
 }

@@ -3,7 +3,7 @@ import type { Translations } from './types'
 // The boot screen's copy (including the update-hold screen), composed by en.ts.
 export const enBoot = {
   boot: {
-    ready: 'bee.bot Desktop is ready',
+    ready: 'bee.bot is ready',
     desktopBootFailedWithMessage: message => `Desktop boot failed: ${message}`,
     steps: {
       connectingGateway: 'Connecting live desktop gateway',
@@ -11,7 +11,7 @@ export const enBoot = {
       loadingSessions: 'Loading recent sessions',
       retryingRemoteBackend: 'Reconnecting to the remote bee.bot backend…',
       startingDesktopConnection: 'Starting desktop connection',
-      startingHermesDesktop: 'Starting bee.bot Desktop…'
+      startingHermesDesktop: 'Starting bee.bot…'
     },
     // The Webapp's boot copy: a browser tab does not name the Desktop app (lib/boot-copy).
     webapp: {
@@ -86,6 +86,7 @@ export const enBoot = {
       signedInMessage: 'Reconnecting to the remote gateway…',
       signInIncompleteTitle: 'Sign-in incomplete',
       signInIncompleteMessage: 'The login window closed before authentication finished.',
+      browserSignInIncompleteMessage: 'Sign-in was not completed in the browser.',
       signInFailed: 'Sign-in failed',
       signInToRemoteGateway: 'Sign in to remote gateway',
       signInWithProvider: provider => `Sign in with ${provider}`,

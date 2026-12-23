@@ -30,6 +30,8 @@ import {
   useValue
 } from '@hermes/plugin-sdk'
 
+import { avatarColor, botAppearance, BotFace } from './avatar'
+import { isBackfilledFacePng } from './avatar-image'
 import {
   $botChatFocused,
   $focusedBotOwner,
@@ -57,6 +59,7 @@ import {
 import { $groupChats, $groupChatWorkspace } from './group-chat'
 import { botGroups, groupLastActivity } from './group-membership'
 import { toggleGroupChatPinned } from './group-pin'
+import { $activeGroupMemberKeys } from './group-presence'
 import { fallbackSelectionAfterHide, isBotHidden, isBotPinned } from './hidden-bots'
 import { useBots } from './i18n'
 import { displayName, stripPreviewMarkdown } from './labels'
@@ -69,10 +72,12 @@ import {
   A2A_PREFIX_RE,
   botCanonicalSessionId,
   botRowOwnsWorkspace,
+  botWorkingMood,
   previewKind,
+  useTurnBusy,
   workerActiveAt
 } from './row-helpers'
-import { openBotScreen } from './screen-open'
+import { openBotScreen, toggleBotScreenAutoOpen } from './screen-open'
 import type { GroupMember, RosterRow } from './types'
 import {
   $botSections,
@@ -126,6 +131,10 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
   // can highlight a remote row, which has no focusable local chat.
   const isActive = botRowOwnsWorkspace(bot, activeGroup, botChatFocused, focusedOwner, selectedRosterKey)
 
+  const { shape, color, image } = botAppearance(bot.name, meta)
+  // Keep user photos/pets. Drop the 160px SVG backfill so the math face can move.
+  const photo = Boolean(image && !isBackfilledFacePng(image))
+  const turnBusy = useTurnBusy()
   // Preview identity must match click identity (#88200): when the backend
   // resolved the pinned canonical chat, preview THAT session — not the
   // profile's most recent (but unrelated) activity. Activity signals
@@ -142,6 +151,8 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
   const workerActive = workerActiveAt(bot)
   const rowAgeTs = Math.max(activitySession?.last_active || 0, bot.worker_session?.last_active || 0)
 
+  const groupKeys = useValue($activeGroupMemberKeys)
+  const botMood = botWorkingMood(bot, focusedOwner, turnBusy, activeConnectionId, Date.now(), groupKeys)
   // Status keys off the canonical Bot Chat — the very session this row opens,
   // so the dot and the click can never describe different conversations.
   const canonicalSessionId = botCanonicalSessionId(bot)
@@ -242,12 +253,22 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
       }}
       onPointerEnter={warm}
     >
+      <div className={cn('shrink-0', !sourceStatus.available && 'grayscale opacity-60')}>
+        <BotFace
+          color={avatarColor(color, bot.name)}
+          image={photo ? image : null}
+          mood={botMood}
+          name={bot.name}
+          shape={shape}
+          size={34}
+        />
+      </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             {/* The session row's own lead cell, so a bot's name sits on the
                 same left edge as every session name above it in the rail. */}
-            <SidebarRowLead className={cn(!sourceStatus.available && 'grayscale opacity-60')}>
+            <SidebarRowLead>
               <SessionStatusDot storedSessionId={canonicalSessionId} />
             </SidebarRowLead>
             {pinned ? (
@@ -268,7 +289,7 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
             <Tip label={botAttentionHint(attention.reason)}>
               <Codicon
                 aria-label={b.roster.needsAttention}
-                className="shrink-0 text-[0.6875rem] text-amber-600 dark:text-amber-300"
+                className="shrink-0 text-[0.6875rem] text-ds-warning"
                 name="warning"
               />
             </Tip>
@@ -306,20 +327,7 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
         <ContextMenuItem onSelect={() => openBotScreen(bot, meta)}>{b.screen.menu}</ContextMenuItem>
         <ContextMenuCheckboxItem
           checked={Boolean(meta?.screenAutoOpen)}
-          onSelect={() => {
-            void ensureBotMetadata(bot)
-              .then(current => {
-                const next = !current.screenAutoOpen
-                void saveBotMeta(bot, { screenAutoOpen: next })
-                host.notify({
-                  kind: 'info',
-                  message: next
-                    ? b.screen.autoOpenOnToast(displayName(bot, current))
-                    : b.screen.autoOpenOffToast(displayName(bot, current))
-                })
-              })
-              .catch(error => host.notifyError?.(error, b.bot.metadataLoadFailed))
-          }}
+          onSelect={() => void toggleBotScreenAutoOpen(bot)}
         >
           {b.screen.autoOpenMenu}
         </ContextMenuCheckboxItem>
@@ -560,7 +568,7 @@ export function GroupRow({ active, group, members, needsYou, onOpen, onDisband, 
           <Tip label={availabilityLabel}>
             <span
               aria-label={availabilityLabel}
-              className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-(--ui-bg-primary) text-[0.625rem] text-amber-600 ring-1 ring-(--ui-stroke-tertiary) dark:text-amber-300"
+              className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-(--ui-bg-primary) text-[0.625rem] text-ds-warning ring-1 ring-(--ui-stroke-tertiary)"
             >
               <Codicon name="debug-disconnect" />
             </span>

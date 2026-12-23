@@ -3,7 +3,7 @@ import type { TranslationOverrides } from './define-locale'
 // The boot screen's copy (including the update-hold screen), composed by de.ts.
 export const deBoot = {
   boot: {
-    ready: 'bee.bot Desktop ist bereit',
+    ready: 'bee.bot ist bereit',
     desktopBootFailedWithMessage: message => `Desktop-Start fehlgeschlagen: ${message}`,
     steps: {
       connectingGateway: 'Live-Desktop-Gateway wird verbunden',
@@ -11,7 +11,7 @@ export const deBoot = {
       loadingSessions: 'Letzte Sessions werden geladen',
       retryingRemoteBackend: 'Wird mit dem Remote-bee.bot-Backend neu verbunden…',
       startingDesktopConnection: 'Desktop-Verbindung wird gestartet',
-      startingHermesDesktop: 'bee.bot Desktop wird gestartet…'
+      startingHermesDesktop: 'bee.bot wird gestartet…'
     },
     // Die Boot-Texte der Webapp: ein Browser-Tab nennt nicht die Desktop-App (lib/boot-copy).
     webapp: {
@@ -82,6 +82,7 @@ export const deBoot = {
       signedInMessage: 'Wird mit dem Remote-Gateway neu verbunden…',
       signInIncompleteTitle: 'Sign-in unvollständig',
       signInIncompleteMessage: 'Das Anmeldefenster wurde geschlossen, bevor die Authentifizierung abgeschlossen war.',
+      browserSignInIncompleteMessage: 'Die Anmeldung wurde im Browser nicht abgeschlossen.',
       signInFailed: 'Sign-in fehlgeschlagen',
       signInToRemoteGateway: 'Beim Remote-Gateway anmelden',
       signInWithProvider: provider => `Mit ${provider} anmelden`,

@@ -1,5 +1,5 @@
 /**
- * Hermes Cloud for Settings ▸ Backup & Transfer: the Nous sign-in, the agent list, and a silent
+ * bee.bot Cloud for Settings ▸ Backup & Transfer: the Nous sign-in, the agent list, and a silent
  * sign-in to one agent saved as a gateway connection. All through `window.hermesDesktop.cloud`
  * (native: the portal browser session in Electron; Webapp: `lib/browser-cloud.ts`) and
  * `window.hermesDesktop.connections`, so a test rig stubs those bridge methods.
@@ -31,11 +31,11 @@ function bridge() {
   return desktop
 }
 
-/** Transfer is offered everywhere except a Webapp Hermes Cloud itself serves: that tab IS a cloud
+/** Transfer is offered everywhere except a Webapp bee.bot Cloud itself serves: that tab IS a cloud
  *  agent. */
 export const transferAvailable = (): boolean => !servedByHermesCloud()
 
-/** `hermes backup` of the whole Hermes home on `owner`, then a save of the archive. */
+/** `hermes backup` of the whole bee.bot home on `owner`, then a save of the archive. */
 export async function backup(owner: TransferEndpoint, onLine?: (line: string) => void): Promise<BackupResult> {
   const archive = await runBackup(transferRequest, owner, onLine)
   const save = bridge().saveGatewayFile

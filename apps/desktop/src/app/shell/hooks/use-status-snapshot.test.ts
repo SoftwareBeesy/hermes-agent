@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { MotionGlobalConfig } from 'motion/react'
 import { createElement, type ReactElement, type ReactNode } from 'react'
@@ -575,7 +576,7 @@ describe('useStatusSnapshot', () => {
     await flushAsync()
     expect(result.current.inferenceStatus).toMatchObject({ ready: false, source: 'runtime_check' })
 
-    // User leaves Hermes for the browser to complete OAuth; no focus event fires.
+    // User leaves bee.bot for the browser to complete OAuth; no focus event fires.
     vi.mocked(document.hasFocus).mockReturnValue(false)
     healthy = true
 

@@ -5,7 +5,7 @@ import type { PortalAccent } from '@/store/portal-accent'
 
 import type { Artwork } from '../redesign/artwork'
 
-/** The redesign's first-run surfaces for someone new to Hermes (Figma "Prod - Desktop" › Onboarding,
+/** The redesign's first-run surfaces for someone new to bee.bot (Figma "Prod - Desktop" › Onboarding,
  *  01 Discover & sign in): the first-time splash and its "Make it yours" step, its tray entries, the
  *  empty chat's heading, the sidebar's sign-up card, and the reply to a message held
  *  until sign up. Only the redesign renders them. The destinations' names (Chats, Agents, ...) are the
@@ -29,9 +29,6 @@ export interface FirstTimeCopy {
       title: string
       subtitle: string
       back: string
-      mode: string
-      light: string
-      dark: string
       color: string
       colors: Record<PortalAccent, string>
       artwork: { title: string; selected: string; names: Record<Artwork, string> }
@@ -41,6 +38,9 @@ export interface FirstTimeCopy {
     signUp: string
     lookAround: string
     start: string
+    /** Under the first step's way on, only with a cloud machine connected: that machine's web app,
+     *  opened in the person's own browser. */
+    webApp: { title: string; body: string; open: string; dismiss: string }
   }
   tray: {
     signUp: { title: string; description: string; action: string }
@@ -48,10 +48,10 @@ export interface FirstTimeCopy {
     checkIn: { title: string; description: string; action: string }
   }
   landing: {
-    /** Over a newcomer's empty chat: Hermes' name where sign up is required (the hosted Portal), and
-     *  the splash's own eyebrow elsewhere. */
-    eyebrowPortal: string
+    /** Over a newcomer's empty chat: the agent's name in the one-line heading. */
     title: string
+    /** The same heading where sign up is required: it names the hosted Portal instead. */
+    titlePortal: string
     /** In the composer while sign up is required. */
     signUp: string
     /** The composer's resting text before a first task, and after. */
@@ -64,7 +64,7 @@ export interface FirstTimeCopy {
     awayTitle: string
     awayLine: string
   }
-  /** "How's Hermes going so far?" (Onboarding C7 18677:28705) on the new chat's landing. */
+  /** "How's bee.bot going so far?" (Onboarding C7 18677:28705) on the new chat's landing. */
   checkIn: {
     eyebrow: string
     title: string
@@ -133,7 +133,7 @@ export interface FirstTimeCopy {
 
 const en: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: 'Welcome to bee.bot',
     subtitle: 'Give it a task. It learns how you work and keeps going while you’re away.',
     listLabel: 'What bee.bot does',
@@ -166,9 +166,6 @@ const en: FirstTimeCopy = {
       title: 'Make it yours',
       subtitle: 'Give it a task. It learns how you work and keeps going while you’re away.',
       back: 'Back',
-      mode: 'Light or dark',
-      light: 'Light',
-      dark: 'Dark',
       color: 'Color',
       colors: {
         blue: 'Blue',
@@ -201,7 +198,13 @@ const en: FirstTimeCopy = {
     footnote: 'Click anywhere in the nav to close. Find this again in notifications.',
     signUp: 'Sign up',
     lookAround: 'Look around',
-    start: 'Let’s get to work'
+    start: 'Let’s get to work',
+    webApp: {
+      title: 'bee.bot works in your browser too',
+      body: 'Open your cloud machine’s agents from any browser, even your phone.',
+      open: 'Open in browser',
+      dismiss: 'Dismiss'
+    }
   },
   tray: {
     signUp: {
@@ -221,8 +224,8 @@ const en: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: 'Welcome to bee.bot',
+    title: 'Welcome to bee.bot Agent',
+    titlePortal: 'Welcome to bee.bot Portal',
     signUp: 'Sign up to start',
     placeholderIdeas: 'Give bee.bot a task',
     placeholderRetired: 'Give your agent a task',
@@ -293,7 +296,7 @@ const en: FirstTimeCopy = {
 
 const fr: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: 'Bienvenue dans bee.bot',
     subtitle: 'Confiez-lui une tâche. Il apprend votre façon de travailler et continue pendant votre absence.',
     listLabel: 'Ce que fait bee.bot',
@@ -326,9 +329,6 @@ const fr: FirstTimeCopy = {
       title: 'À votre image',
       subtitle: 'Confiez-lui une tâche. Il apprend votre façon de travailler et continue pendant votre absence.',
       back: 'Retour',
-      mode: 'Clair ou sombre',
-      light: 'Clair',
-      dark: 'Sombre',
       color: 'Couleur',
       colors: {
         blue: 'Bleu',
@@ -361,7 +361,13 @@ const fr: FirstTimeCopy = {
     footnote: 'Cliquez n’importe où dans la navigation pour fermer. Retrouvez cette page dans les notifications.',
     signUp: 'S’inscrire',
     lookAround: 'Jeter un œil',
-    start: 'Au travail'
+    start: 'Au travail',
+    webApp: {
+      title: 'bee.bot fonctionne aussi dans votre navigateur',
+      body: 'Ouvrez les agents de votre machine cloud depuis n’importe quel navigateur, même sur votre téléphone.',
+      open: 'Ouvrir dans le navigateur',
+      dismiss: 'Fermer'
+    }
   },
   tray: {
     signUp: {
@@ -381,8 +387,8 @@ const fr: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: 'Bienvenue dans bee.bot',
+    title: 'Bienvenue dans bee.bot Agent',
+    titlePortal: 'Bienvenue dans bee.bot Portal',
     signUp: 'S’inscrire pour commencer',
     placeholderIdeas: 'Confiez une tâche à bee.bot',
     placeholderRetired: 'Confiez une tâche à votre agent',
@@ -453,7 +459,7 @@ const fr: FirstTimeCopy = {
 
 const de: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: 'Willkommen bei bee.bot',
     subtitle: 'Gib ihm eine Aufgabe. Er lernt, wie du arbeitest, und macht weiter, während du weg bist.',
     listLabel: 'Was bee.bot kann',
@@ -486,9 +492,6 @@ const de: FirstTimeCopy = {
       title: 'Mach es zu deinem',
       subtitle: 'Gib ihm eine Aufgabe. Er lernt, wie du arbeitest, und macht weiter, während du weg bist.',
       back: 'Zurück',
-      mode: 'Hell oder dunkel',
-      light: 'Hell',
-      dark: 'Dunkel',
       color: 'Farbe',
       colors: {
         blue: 'Blau',
@@ -521,7 +524,13 @@ const de: FirstTimeCopy = {
     footnote: 'Klicke irgendwo in die Navigation, um zu schließen. Du findest das wieder unter Benachrichtigungen.',
     signUp: 'Registrieren',
     lookAround: 'Umschauen',
-    start: 'An die Arbeit'
+    start: 'An die Arbeit',
+    webApp: {
+      title: 'bee.bot läuft auch in deinem Browser',
+      body: 'Öffne die Agenten deiner Cloud-Maschine in jedem Browser, sogar auf deinem Handy.',
+      open: 'Im Browser öffnen',
+      dismiss: 'Schließen'
+    }
   },
   tray: {
     signUp: {
@@ -541,8 +550,8 @@ const de: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: 'Willkommen bei bee.bot',
+    title: 'Willkommen bei bee.bot Agent',
+    titlePortal: 'Willkommen bei bee.bot Portal',
     signUp: 'Registrieren und loslegen',
     placeholderIdeas: 'Gib bee.bot eine Aufgabe',
     placeholderRetired: 'Gib deinem Agenten eine Aufgabe',
@@ -614,7 +623,7 @@ const de: FirstTimeCopy = {
 
 const es: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: 'Te damos la bienvenida a bee.bot',
     subtitle: 'Dale una tarea. Aprende cómo trabajas y sigue mientras no estás.',
     listLabel: 'Qué hace bee.bot',
@@ -647,9 +656,6 @@ const es: FirstTimeCopy = {
       title: 'Hazlo tuyo',
       subtitle: 'Dale una tarea. Aprende cómo trabajas y sigue mientras no estás.',
       back: 'Atrás',
-      mode: 'Claro u oscuro',
-      light: 'Claro',
-      dark: 'Oscuro',
       color: 'Color',
       colors: {
         blue: 'Azul',
@@ -682,7 +688,13 @@ const es: FirstTimeCopy = {
     footnote: 'Haz clic en cualquier parte de la navegación para cerrar. Encuéntralo de nuevo en las notificaciones.',
     signUp: 'Regístrate',
     lookAround: 'Echar un vistazo',
-    start: 'Manos a la obra'
+    start: 'Manos a la obra',
+    webApp: {
+      title: 'bee.bot también funciona en tu navegador',
+      body: 'Abre los agentes de tu máquina en la nube desde cualquier navegador, incluso desde tu teléfono.',
+      open: 'Abrir en el navegador',
+      dismiss: 'Descartar'
+    }
   },
   tray: {
     signUp: {
@@ -702,8 +714,8 @@ const es: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: 'Te damos la bienvenida a bee.bot',
+    title: 'Te damos la bienvenida a bee.bot Agent',
+    titlePortal: 'Te damos la bienvenida a bee.bot Portal',
     signUp: 'Regístrate para empezar',
     placeholderIdeas: 'Dale una tarea a bee.bot',
     placeholderRetired: 'Dale una tarea a tu agente',
@@ -774,7 +786,7 @@ const es: FirstTimeCopy = {
 
 const ja: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: 'bee.bot へようこそ',
     subtitle: 'タスクを任せてください。あなたの働き方を学び、留守の間も進め続けます。',
     listLabel: 'bee.bot にできること',
@@ -807,9 +819,6 @@ const ja: FirstTimeCopy = {
       title: '自分好みに',
       subtitle: 'タスクを任せてください。あなたの働き方を学び、留守の間も進め続けます。',
       back: '戻る',
-      mode: 'ライトまたはダーク',
-      light: 'ライト',
-      dark: 'ダーク',
       color: 'カラー',
       colors: {
         blue: 'ブルー',
@@ -842,7 +851,13 @@ const ja: FirstTimeCopy = {
     footnote: 'ナビゲーションのどこかをクリックすると閉じます。通知からもう一度開けます。',
     signUp: '登録',
     lookAround: '見てまわる',
-    start: 'さっそく始める'
+    start: 'さっそく始める',
+    webApp: {
+      title: 'bee.bot はブラウザでも使えます',
+      body: 'クラウドマシンのエージェントを、スマートフォンを含むどのブラウザからでも開けます。',
+      open: 'ブラウザで開く',
+      dismiss: '閉じる'
+    }
   },
   tray: {
     signUp: {
@@ -862,8 +877,8 @@ const ja: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: 'bee.bot へようこそ',
+    title: 'bee.bot Agent へようこそ',
+    titlePortal: 'bee.bot Portal へようこそ',
     signUp: '登録して始める',
     placeholderIdeas: 'bee.bot にタスクを任せる',
     placeholderRetired: 'エージェントにタスクを任せる',
@@ -934,7 +949,7 @@ const ja: FirstTimeCopy = {
 
 const zh: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: '欢迎使用 bee.bot',
     subtitle: '交给它一个任务。它会了解你的工作方式，并在你离开时继续推进。',
     listLabel: 'bee.bot 能做什么',
@@ -967,9 +982,6 @@ const zh: FirstTimeCopy = {
       title: '打造你的风格',
       subtitle: '交给它一个任务。它会了解你的工作方式，并在你离开时继续推进。',
       back: '返回',
-      mode: '浅色或深色',
-      light: '浅色',
-      dark: '深色',
       color: '颜色',
       colors: {
         blue: '蓝色',
@@ -1002,7 +1014,13 @@ const zh: FirstTimeCopy = {
     footnote: '点击导航中的任意位置即可关闭。可在通知中再次找到此页。',
     signUp: '注册',
     lookAround: '先看看',
-    start: '开始工作'
+    start: '开始工作',
+    webApp: {
+      title: 'bee.bot 也能在浏览器中使用',
+      body: '在任意浏览器中打开你云端机器上的智能体，手机也可以。',
+      open: '在浏览器中打开',
+      dismiss: '关闭'
+    }
   },
   tray: {
     signUp: {
@@ -1022,8 +1040,8 @@ const zh: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: '欢迎使用 bee.bot',
+    title: '欢迎使用 bee.bot Agent',
+    titlePortal: '欢迎使用 bee.bot Portal',
     signUp: '注册并开始',
     placeholderIdeas: '给 bee.bot 布置任务',
     placeholderRetired: '给你的智能体布置任务',
@@ -1094,7 +1112,7 @@ const zh: FirstTimeCopy = {
 
 const zhHant: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: '歡迎使用 bee.bot',
     subtitle: '交給它一項任務。它會了解你的工作方式，並在你離開時繼續進行。',
     listLabel: 'bee.bot 能做什麼',
@@ -1127,9 +1145,6 @@ const zhHant: FirstTimeCopy = {
       title: '打造你的風格',
       subtitle: '交給它一項任務。它會了解你的工作方式，並在你離開時繼續進行。',
       back: '返回',
-      mode: '淺色或深色',
-      light: '淺色',
-      dark: '深色',
       color: '顏色',
       colors: {
         blue: '藍色',
@@ -1162,7 +1177,13 @@ const zhHant: FirstTimeCopy = {
     footnote: '點按導覽中的任何位置即可關閉。可在通知中再次找到此頁。',
     signUp: '註冊',
     lookAround: '先看看',
-    start: '開始工作'
+    start: '開始工作',
+    webApp: {
+      title: 'bee.bot 也能在瀏覽器中使用',
+      body: '在任何瀏覽器中開啟你雲端機器上的代理，手機也可以。',
+      open: '在瀏覽器中開啟',
+      dismiss: '關閉'
+    }
   },
   tray: {
     signUp: {
@@ -1182,8 +1203,8 @@ const zhHant: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: '歡迎使用 bee.bot',
+    title: '歡迎使用 bee.bot Agent',
+    titlePortal: '歡迎使用 bee.bot Portal',
     signUp: '註冊並開始',
     placeholderIdeas: '交辦任務給 bee.bot',
     placeholderRetired: '交辦任務給你的代理',
@@ -1254,7 +1275,7 @@ const zhHant: FirstTimeCopy = {
 
 const ru: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: 'Добро пожаловать в bee.bot',
     subtitle: 'Дайте задачу. bee.bot изучит, как вы работаете, и продолжит, пока вас нет.',
     listLabel: 'Что умеет bee.bot',
@@ -1287,9 +1308,6 @@ const ru: FirstTimeCopy = {
       title: 'Под себя',
       subtitle: 'Дайте задачу. bee.bot изучит, как вы работаете, и продолжит, пока вас нет.',
       back: 'Назад',
-      mode: 'Светлая или тёмная',
-      light: 'Светлая',
-      dark: 'Тёмная',
       color: 'Цвет',
       colors: {
         blue: 'Синий',
@@ -1322,7 +1340,13 @@ const ru: FirstTimeCopy = {
     footnote: 'Нажмите в любом месте навигации, чтобы закрыть. Эту страницу можно снова найти в уведомлениях.',
     signUp: 'Зарегистрироваться',
     lookAround: 'Осмотреться',
-    start: 'За работу'
+    start: 'За работу',
+    webApp: {
+      title: 'bee.bot работает и в браузере',
+      body: 'Открывайте агентов своей облачной машины в любом браузере, даже на телефоне.',
+      open: 'Открыть в браузере',
+      dismiss: 'Закрыть'
+    }
   },
   tray: {
     signUp: {
@@ -1342,8 +1366,8 @@ const ru: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: 'Добро пожаловать в bee.bot',
+    title: 'Добро пожаловать в bee.bot Agent',
+    titlePortal: 'Добро пожаловать в bee.bot Portal',
     signUp: 'Зарегистрироваться',
     placeholderIdeas: 'Дайте bee.bot задачу',
     placeholderRetired: 'Дайте агенту задачу',
@@ -1414,7 +1438,7 @@ const ru: FirstTimeCopy = {
 
 const ar: FirstTimeCopy = {
   splash: {
-    eyebrow: 'bee.bot',
+    eyebrow: 'bee.bot Agent',
     title: 'مرحبًا بك في bee.bot',
     subtitle: 'أعطه مهمة. يتعلّم طريقة عملك ويواصل أثناء غيابك.',
     listLabel: 'ما يفعله bee.bot',
@@ -1447,9 +1471,6 @@ const ar: FirstTimeCopy = {
       title: 'اجعله على ذوقك',
       subtitle: 'أعطه مهمة. يتعلّم طريقة عملك ويواصل أثناء غيابك.',
       back: 'رجوع',
-      mode: 'فاتح أو داكن',
-      light: 'فاتح',
-      dark: 'داكن',
       color: 'اللون',
       colors: {
         blue: 'أزرق',
@@ -1482,7 +1503,13 @@ const ar: FirstTimeCopy = {
     footnote: 'انقر في أي مكان في شريط التنقل للإغلاق. ستجد هذه الصفحة مجددًا في الإشعارات.',
     signUp: 'سجّل',
     lookAround: 'ألقِ نظرة',
-    start: 'لنبدأ العمل'
+    start: 'لنبدأ العمل',
+    webApp: {
+      title: 'يعمل bee.bot في متصفحك أيضًا',
+      body: 'افتح وكلاء جهازك السحابي من أي متصفح، حتى من هاتفك.',
+      open: 'افتح في المتصفح',
+      dismiss: 'إغلاق'
+    }
   },
   tray: {
     signUp: {
@@ -1502,8 +1529,8 @@ const ar: FirstTimeCopy = {
     }
   },
   landing: {
-    eyebrowPortal: 'bee.bot Portal',
-    title: 'مرحبًا بك في bee.bot',
+    title: 'مرحبًا بك في bee.bot Agent',
+    titlePortal: 'مرحبًا بك في bee.bot Portal',
     signUp: 'سجّل للبدء',
     placeholderIdeas: 'أعطِ bee.bot مهمة',
     placeholderRetired: 'أعطِ وكيلك مهمة',

@@ -10,9 +10,12 @@ import { isBrowserWindow } from './windows'
 
 export { PORTAL_SHELL_RELEASE_ENABLED }
 
-/** The persisted explicit choice: null until the user picks, `false` = classic rollback. */
+/** The persisted explicit choice: null until the user picks, `false` = classic rollback.
+ *  While the release kill switch is off, the stored value is ignored on boot (always classic);
+ *  a choice set within this session still resolves (unit tests and the internal escape hatch). */
 export const $shellChoice = persistentAtom<boolean | null>('hermes.desktop.agentShell.v1', null, {
-  decode: raw => (raw === 'true' ? true : raw === 'false' ? false : null),
+  decode: raw =>
+    !PORTAL_SHELL_RELEASE_ENABLED ? null : raw === 'true' ? true : raw === 'false' ? false : null,
   encode: value => (value === null ? null : String(value))
 })
 
@@ -34,14 +37,16 @@ export function forcedShellFromQuery(): boolean | null {
 const $shellForced = atom(forcedShellFromQuery())
 
 /** Resolves the effective shell preference given the release kill switch (`PORTAL_SHELL_RELEASE_ENABLED`),
- *  persisted choice, and one-load `?shell=…` override. When the kill switch is `false`, users always
- *  default to classic regardless of stored preferences; `?shell=redesign` remains a local dev escape hatch. */
+ *  persisted choice, and one-load `?shell=…` override. When the kill switch is `false`, boot resolution
+ *  is classic unconditionally: the persisted choice (see `$shellChoice`) and `?shell=redesign` are both
+ *  ignored, so no window paints the redesign. A choice set within this session still resolves, which
+ *  keeps the redesign's own units testable and the internal escape hatch working. */
 export function resolvePortalPreferred(
   choice: boolean | null,
   forced: boolean | null,
   enabled: boolean = PORTAL_SHELL_RELEASE_ENABLED
 ): boolean {
-  return enabled ? (forced ?? choice) !== false : forced === true
+  return enabled ? (forced ?? choice) !== false : choice === true
 }
 
 /** The redesign preference this window runs with: a forced `?shell=…` boot shell, else the stored

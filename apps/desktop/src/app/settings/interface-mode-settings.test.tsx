@@ -13,9 +13,10 @@ afterEach(() => {
 })
 
 describe('InterfaceModeSettings', () => {
-  it('mounts outside its feedback provider without throwing', () => {
+  it('mounts outside its feedback provider without throwing and hides the shell toggle in classic', () => {
     expect(() => render(<InterfaceModeSettings />)).not.toThrow()
-    expect(screen.getByText(en.simplifiedAgents.title)).toBeTruthy()
+    expect(screen.getByText(en.interfaceMode.title)).toBeTruthy()
+    expect(screen.queryByText(en.simplifiedAgents.title)).toBeNull()
   })
 
   it('hides the redesign toggle when PORTAL_SHELL_RELEASE_ENABLED is false', async () => {
@@ -25,13 +26,19 @@ describe('InterfaceModeSettings', () => {
 
       return { ...actual, PORTAL_SHELL_RELEASE_ENABLED: false }
     })
-    const { InterfaceModeSettings: KilledSettings } = await import('./interface-mode-settings')
-    const { settingSearchTargets } = await import('./settings-manifest')
 
-    render(<KilledSettings />)
-    expect(screen.queryByText(en.simplifiedAgents.title)).toBeNull()
-    expect(screen.getByText(en.interfaceMode.title)).toBeTruthy()
-    expect(settingSearchTargets(en, false).some(target => target.label === en.simplifiedAgents.title)).toBe(false)
+    try {
+      const { InterfaceModeSettings: KilledSettings } = await import('./interface-mode-settings')
+      const { settingSearchTargets } = await import('./settings-manifest')
+
+      render(<KilledSettings />)
+      expect(screen.queryByText(en.simplifiedAgents.title)).toBeNull()
+      expect(screen.getByText(en.interfaceMode.title)).toBeTruthy()
+      expect(settingSearchTargets(en, false).some(target => target.label === en.simplifiedAgents.title)).toBe(false)
+    } finally {
+      vi.doUnmock('@hermes/shared')
+      vi.resetModules()
+    }
   })
 
   it('omits the shell toggle when includeShellToggle is false so Appearance Advanced does not duplicate it', () => {

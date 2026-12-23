@@ -40,7 +40,7 @@ export interface PluginFiles {
   /** Handle of this plugin's private data folder (always available). */
   readonly dataFolder: 'data'
   /** Ask the user for a folder with the app's own picker. `folder` is null on
-   *  cancel. A folder holding Hermes data is refused (`error: 'protected'`)
+   *  cancel. A folder holding bee.bot data is refused (`error: 'protected'`)
    *  and the app tells the user why. */
   requestFolder: () => Promise<PluginFilesResult<{ folder: PluginFolder | null }>>
   /** Folders the user has granted this plugin and not revoked. */

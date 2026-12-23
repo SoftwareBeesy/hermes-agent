@@ -422,9 +422,9 @@ test('Windows managed launcher starts a hidden child and leaves exit 75 to the e
     {
       ssh: { exec: async () => '' },
       platform: 'Windows',
-      hermesPath: 'C:\\bee.bot\\hermes.exe',
+      hermesPath: 'C:\\Hermes\\hermes.exe',
       hermesHome: 'C:\\Users\\alice\\.hermes',
-      pythonPath: 'C:\\bee.bot\\python.exe'
+      pythonPath: 'C:\\Hermes\\python.exe'
     },
     CORRELATION
   )
@@ -572,7 +572,7 @@ test.runIf(process.platform !== 'win32')(
 
       assert.equal(clean.ok, true)
       assert.equal(clean.owed, undefined)
-      assert.equal(clean.message, 'Remote bee.bot updated and every managed SSH profile is ready.')
+      assert.equal(clean.message, 'Remote Hermes updated and every managed SSH profile is ready.')
 
       // The debt survives a failed restoration: update and restore verdicts stay independent.
       const unrestored = await run([{ step: 'dependencies', reason: 'sync failed' }], { restoreFails: true })
@@ -724,9 +724,9 @@ test('Windows coordinator handoff is pending until its marker clears and correla
 
   const target = {
     platform: 'Windows' as const,
-    hermesPath: 'C:\\bee.bot\\hermes.exe',
+    hermesPath: 'C:\\Hermes\\hermes.exe',
     hermesHome: 'C:\\Users\\alice\\.hermes',
-    pythonPath: 'C:\\bee.bot\\python.exe',
+    pythonPath: 'C:\\Hermes\\python.exe',
     ssh: {
       exec: async () => {
         const reply = replies[Math.min(calls, replies.length - 1)]
@@ -1228,6 +1228,22 @@ test('a live Desktop-owned serve on a macOS remote is a per-row skip, not a batc
   assert.equal(row.skipped, true)
   assert.equal(row.reason, 'darwin-drain-unsupported')
   assert.equal(row.detail, blocker!.message)
+  assert.equal(row.error, undefined)
+})
+
+test('a connection attached to the remote host gateway is a per-row skip: Desktop never drains or restarts it', () => {
+  const blocker = managedSshDrainBlocker([
+    { profile: 'default', state: { gateway: {}, remotePlatform: 'Darwin' } },
+    { profile: 'work', state: { gateway: {}, remotePlatform: 'Linux' } },
+    { profile: 'other', state: null }
+  ])
+
+  assert.equal(blocker?.reason, 'remote-gateway-attached')
+  assert.match(blocker?.message || '', /gateway running on the remote \(default, work\)/)
+  assert.match(blocker?.message || '', /Run `hermes update` on the remote/)
+
+  const row: any = managedSshUpdateAllRow({ connectionId: 'box' }, refusedManagedSshUpdate('box', CORRELATION, blocker!.message, blocker!.reason))
+  assert.equal(row.skipped, true)
   assert.equal(row.error, undefined)
 })
 

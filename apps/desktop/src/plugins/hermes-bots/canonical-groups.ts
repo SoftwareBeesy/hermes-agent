@@ -44,6 +44,7 @@ export interface CanonicalRoom {
   disbanded_at?: number | null
   /** Seconds; the last change to the room (`groups.list` orders by it). */
   updated_at?: number
+  revision?: number
 }
 
 export interface CanonicalPendingAction {
@@ -201,7 +202,7 @@ function connectionSuffix(member: GroupMember, rivals: GroupMember[]) {
   return mine[rung < 0 ? 2 : rung]
 }
 
-/** A Bot's own name: its title, else its name (a default profile reads "Hermes"). */
+/** A Bot's own name: its title, else its name (a default profile reads "bee.bot"). */
 const botLabel = (member: GroupMember) => String(member.title || member.display_name || '').trim() ||
   (member.name.trim().toLowerCase() === 'default' ? 'bee.bot' : member.name)
 
@@ -234,6 +235,8 @@ function rosterEntry(member: GroupMember, members: GroupMember[], pin: Canonical
   return { member_id: handle, profile: pin.profile, handle, display_name: peerLabel(member), target: {
     kind: 'peer', peer_id: pin.installationId, installation_id: pin.installationId, profile: pin.profile, capability_digest: pin.catalogDigest } }
 }
+
+export const canonicalLocalGroupMember = (member: GroupMember) => rosterEntry(member, [member], null, false)
 
 /** The members `groups.create` would receive, or why these Bots cannot form a gateway group. A Bot on
  *  another connection is seated only when `peer` pins it to its own gateway (`rosterEntry`). Local

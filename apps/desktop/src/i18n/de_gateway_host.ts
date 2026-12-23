@@ -59,6 +59,22 @@ export const deGatewayHost: GatewayHostTranslations = {
     noLan: 'Dieser Computer hat keine Netzwerkadresse, die andere Geräte erreichen können.',
     modePublic: 'Eigene URL',
     modePublicDetail: port =>
-      `Eine HTTPS-Adresse, die du bereits betreibst, etwa Tailscale Serve oder ein Tunnel, die an http://127.0.0.1:${port} weiterleitet.`
+      `Eine HTTPS-Adresse, die du bereits betreibst, etwa Tailscale Serve oder ein Tunnel, die an http://127.0.0.1:${port} weiterleitet.`,
+    multiAccount: providers =>
+      `Die Anmeldung über ${providers} kann mehr als ein Konto zulassen. Wer sich anmeldet, handelt als du, mit denselben Chats, demselben Gedächtnis, demselben Agenten und demselben Terminal. Gib jeder Person ein eigenes Profil oder eine eigene bee.bot-Instanz.`,
+    multiAccountDocs: 'Ein Besitzer pro bee.bot'
+  },
+  userDevice: {
+    section: 'Dein Computer',
+    title: 'Ausführung auf diesem Computer',
+    description:
+      'Agenten auf deinen anderen Rechnern und in bee.bot Cloud dürfen Befehle ausführen, Dateien lesen und bearbeiten und Apps auf diesem Computer nutzen. Die Befehlsfreigaben von bee.bot gelten weiterhin.',
+    modes: { off: 'Aus', ask: 'Jedes Mal fragen', always: 'Immer erlauben' },
+    status: (os, shell) => `${os} · ${shell}`,
+    noGitBash:
+      'Zum Ausführen von Befehlen wird Git for Windows benötigt. Installiere es von git-scm.com und starte bee.bot neu.',
+    computerUseOn: 'Computersteuerung ist verfügbar.',
+    computerUseOff: 'Computersteuerung ist auf diesem Computer nicht installiert.',
+    failed: 'Einstellung konnte nicht geändert werden'
   }
 }

@@ -47,6 +47,8 @@ interface UseComposerVoiceArgs {
   onInterrupt?: () => Promise<void> | void
   onSubmit: ChatBarProps['onSubmit']
   onTranscribeAudio: ChatBarProps['onTranscribeAudio']
+  /** Dictation that goes straight out as a turn (`↑` in the strip). */
+  onTranscriptAndSend?: (text: string) => void
   sessionId: string | null | undefined
   /** This composer's focus-bus key — voice toggles targeting another
    *  composer (or the active one, when not us) are ignored. */
@@ -69,6 +71,7 @@ export function useComposerVoice({
   onInterrupt,
   onSubmit,
   onTranscribeAudio,
+  onTranscriptAndSend,
   sessionId,
   target
 }: UseComposerVoiceArgs) {
@@ -106,16 +109,17 @@ export function useComposerVoice({
   const previousSessionIdRef = useRef(sessionId)
   const voiceStartRequest = useStore($voiceConversationStartRequest)
 
-  // eslint-disable-next-line no-restricted-syntax -- session-id adopt token, not an atom mirror
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- session-id adopt token, not an atom mirror
   useEffect(() => {
     adoptSpokenReplySession(previousSessionIdRef.current, sessionId)
     previousSessionIdRef.current = sessionId
   }, [sessionId])
 
-  const { dictate, voiceActivityState, voiceStatus } = useVoiceRecorder({
+  const { cancel: cancelDictation, dictate, stopAndSend, voiceActivityState, voiceStatus } = useVoiceRecorder({
     focusInput,
     maxRecordingSeconds,
     onTranscript: insertText,
+    onTranscriptAndSend,
     onTranscribeAudio
   })
 
@@ -184,7 +188,7 @@ export function useComposerVoice({
     await onSubmit(text, { voiceTurn: true })
   }
 
-  /** A GPT-Live delegation → Hermes turn. The bubble and the persisted row are
+  /** A GPT-Live delegation → bee.bot turn. The bubble and the persisted row are
    *  what the user said; the transcript window rides the model input only. */
   const submitLiveDelegation = async (text: string, voiceContext: string) => {
     triggerHaptic('submit')
@@ -202,7 +206,7 @@ export function useComposerVoice({
         .map(m => ({ role: m.role as 'assistant' | 'user', text: chatMessageText(m) }))
     )
 
-  /** The tool Hermes is running right now, for quiet progress in the voice. */
+  /** The tool bee.bot is running right now, for quiet progress in the voice. */
   const activeToolLabel = () => {
     const last = $messages.get().findLast(m => m.role === 'assistant' && !m.hidden)
     const running = last?.parts.findLast(part => part.type === 'tool-call' && part.result === undefined)
@@ -288,7 +292,7 @@ export function useComposerVoice({
     }
   }, [voiceConversationActive])
 
-  // eslint-disable-next-line no-restricted-syntax -- ownership token used only by unmount cleanup
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- ownership token used only by unmount cleanup
   useEffect(() => {
     if (target !== 'main') {
       return
@@ -448,11 +452,14 @@ export function useComposerVoice({
   })
 
   return {
+    cancelDictation,
     conversation,
     dictate,
     endConversation,
     handleToggleAutoSpeak,
     startConversation,
+    stopDictation: dictate,
+    stopAndSend,
     voiceActivityState,
     voiceConversationActive,
     voiceStatus

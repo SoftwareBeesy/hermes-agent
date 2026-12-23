@@ -140,7 +140,7 @@ export function resolveDesktopRemoteRoute({
     if (!envToken) {
       throw new Error(
         'HERMES_DESKTOP_REMOTE_URL is set but HERMES_DESKTOP_REMOTE_TOKEN is not. ' +
-          'Both must be provided to connect to a remote bee.bot backend.'
+          'Both must be provided to connect to a remote Hermes backend.'
       )
     }
 
@@ -173,7 +173,7 @@ export function resolveDesktopRemoteRoute({
     return resolveRegistryPrimaryRoute(registry)
   }
 
-  const kind = config.mode === 'cloud' ? 'cloud' : 'remote'
+  const kind: 'cloud' | 'remote' = config.mode === 'cloud' ? 'cloud' : 'remote'
   const authMode = normAuthMode(config.remote?.authMode)
   const route = { ...config.remote, kind } as StoredRoute
 

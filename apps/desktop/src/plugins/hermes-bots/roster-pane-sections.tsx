@@ -1,10 +1,9 @@
 import { host } from '@hermes/plugin-sdk'
 import type { ReactNode } from 'react'
 
-import { botRosterKey, saveBotMeta } from './data'
-import { isBotPinned } from './hidden-bots'
+import { botRosterKey } from './data'
 import type { useBots } from './i18n'
-import type { deriveRosterRows, RosterGroupRow } from './roster-pane-derivation'
+import type { RosterGroupRow } from './roster-pane-derivation'
 import { GatewayKindGlyph, GatewaySectionHeading, RosterSectionHeader } from './roster-sections'
 import type { ResolvedRosterGatewaySection } from './roster-sections'
 import type { BotMeta, GroupChat, RosterRow } from './types'
@@ -17,7 +16,6 @@ import {
   moveBotSection,
   moveBotsToSection,
   moveGroupChatsToSection,
-  PINNED_SECTION_KEY,
   UNASSIGNED_SECTION_KEY
 } from './user-sections'
 import { SectionDropZone, UserSectionHeader } from './user-sections-ui'
@@ -26,8 +24,6 @@ interface RosterSectionRenderersProps {
   b: ReturnType<typeof useBots>
   userSections: ReturnType<typeof $botSections.get>
   roster: RosterRow[]
-  /** The filtered, ordered rows the pane draws: the source of the global Pinned band. */
-  rosterRows?: ReturnType<typeof deriveRosterRows>['rosterRows']
   allMeta: Record<string, BotMeta>
   groupRooms: Record<string, GroupChat>
   dragging: string | null
@@ -43,7 +39,6 @@ export function rosterSectionRenderers({
   b,
   userSections,
   roster,
-  rosterRows,
   allMeta,
   groupRooms,
   dragging,
@@ -77,60 +72,14 @@ export function rosterSectionRenderers({
   // `keyPrefix` keeps row keys unique across the gateway buckets.
   type UserSectionRow = { bot: RosterRow; kind?: 'bot' } | RosterGroupRow
 
-  const isPinnedRow = (row: UserSectionRow) => row.kind !== 'group' && isBotPinned(row.bot, allMeta)
-
-  // Pinned is a plain foldable band: no rename/delete/move menu and no drop
-  // zone, because it is derived membership, not a section the user owns.
-  const renderPinnedBlock = (rows: UserSectionRow[], key: string) => {
-    const collapsed = rosterSectionCollapsed(key)
-
-    return (
-      <div className="min-w-0" key={key}>
-        <RosterSectionHeader
-          collapsed={collapsed}
-          count={rows.length}
-          icon="pinned"
-          label={b.roster.pinned}
-          onToggle={() => toggleRosterSection(key)}
-        />
-        {collapsed ? null : (
-          <div className="grid min-w-0 gap-0.5">
-            {rows.map(row => (row.kind === 'group' ? renderGroupRow(row) : renderBotRow(row.bot, `${key}:`)))}
-          </div>
-        )}
-      </div>
-    )
-  }
-
-  // Pinned is one band at the top of the whole roster, not one per gateway
-  // bucket, so it is drawn by the pane ahead of every section.
-  const renderPinnedBand = () => {
-    const rows = (rosterRows ?? []).filter(isPinnedRow)
-
-    if (!rows.length) {
-      return null
-    }
-
-    return renderPinnedBlock(rows, PINNED_SECTION_KEY)
-  }
-
   const renderUserSections = (rows: UserSectionRow[], keyPrefix = '') => {
-    // Pinned rows never seat inside a section: they live only in the global
-    // band above, so this drops them at every level (gateway bucket, group
-    // chats and flat list alike).
-    const visible = rows.filter(row => !isPinnedRow(row))
-
     // No sections made: the plain list, exactly as before this feature.
     if (!userSections.length) {
-      return visible.map(row => (row.kind === 'group' ? renderGroupRow(row) : renderBotRow(row.bot, keyPrefix)))
+      return rows.map(row => (row.kind === 'group' ? renderGroupRow(row) : renderBotRow(row.bot, keyPrefix)))
     }
 
     const nested = Boolean(keyPrefix)
-    // `neverPinnedRow` never selects anything; it only makes
-    // `groupRowsBySection` sort by `sectionOrderClass` (suites → repos → other
-    // → Unassigned). Pinned is global now, so no block is minted for it.
-    const neverPinnedRow = () => false
-    const blocks = groupRowsBySection(visible, userSections, allMeta, groupRooms, neverPinnedRow)
+    const blocks = groupRowsBySection(rows, userSections, allMeta, groupRooms)
 
     return (
       blocks
@@ -168,16 +117,7 @@ export function rosterSectionRenderers({
                 const bot = roster.find(row => botRosterKey(row) === rosterKey)
 
                 if (bot) {
-                  // Dropping a pinned bot into a named section (or Unassigned)
-                  // has to unpin it too, or the drop looks like it did nothing.
-                  // Sequential writes: one for the pin, then the section move.
-                  void (async () => {
-                    if (isBotPinned(bot, allMeta)) {
-                      await saveBotMeta(bot, { pinned: false })
-                    }
-
-                    await moveBotsToSection([bot], block.id)
-                  })()
+                  void moveBotsToSection([bot], block.id)
                 }
               }}
             >
@@ -215,24 +155,17 @@ export function rosterSectionRenderers({
   const renderGatewaySection = (section: ResolvedRosterGatewaySection) => {
     const sectionId = `gateway:${section.id}`
     const collapsed = rosterSectionCollapsed(sectionId)
-    // Pinned bots surface in the global band; a bucket left with no unpinned
-    // rows disappears rather than becoming an empty heading.
-    const rows = section.rows.filter(row => !isPinnedRow(row))
-
-    if (rows.length === 0) {
-      return null
-    }
 
     return (
       <div className="min-w-0" key={sectionId}>
         <GatewaySectionHeading
           collapsed={collapsed}
-          count={rows.length}
+          count={section.rows.length}
           onToggle={() => toggleRosterSection(sectionId)}
           option={section.option}
         />
         {collapsed ? null : (
-          <div className="grid min-w-0 gap-0.5">{renderUserSections(rows, `${section.id}:`)}</div>
+          <div className="grid min-w-0 gap-0.5">{renderUserSections(section.rows, `${section.id}:`)}</div>
         )}
       </div>
     )
@@ -272,11 +205,5 @@ export function rosterSectionRenderers({
     </div>
   )
 
-  return {
-    renderUserSections,
-    renderPinnedBand,
-    renderGatewaySection,
-    renderGroupChatSection,
-    renderHiddenGatewaySection
-  }
+  return { renderUserSections, renderGatewaySection, renderGroupChatSection, renderHiddenGatewaySection }
 }

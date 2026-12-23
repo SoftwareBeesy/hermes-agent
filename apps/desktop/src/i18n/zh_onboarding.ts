@@ -1,7 +1,7 @@
 import type { TranslationOverrides } from './define-locale'
 
 export const zhOnboarding: TranslationOverrides['onboarding'] = {
-  headerTitle: '开始设置 bee.bot',
+  headerTitle: '开始设置 bee.bot Agent',
   headerDesc: '连接模型提供方即可开始对话。大多数选项只需一次点击。',
   preparingInstall: 'bee.bot 正在完成安装。首次运行通常不到一分钟。',
   starting: '正在启动 bee.bot…',

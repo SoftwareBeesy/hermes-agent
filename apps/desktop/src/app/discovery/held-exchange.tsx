@@ -8,7 +8,7 @@ import { $signUpRequired, startSignUp } from '@/store/visitor-access'
 import { useFirstTimeCopy } from './first-time-copy'
 
 /**
- * A visitor's message held until sign up, and Hermes' answer to it (Figma 18695:18570): "I can do
+ * A visitor's message held until sign up, and bee.bot' answer to it (Figma 18695:18570): "I can do
  * that. Sign up and I'll start on it right away." Nothing was sent anywhere; this is not a transcript
  * and holds no chat messages, only the held text (store/held-prompt.ts) laid out like the opening of
  * one. A sign up that came back without signing them in says so on its own screen (sign-in-recovery.tsx).

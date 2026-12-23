@@ -42,7 +42,7 @@ function firstBillingLine(text: string): string {
  * gateway forwards the structured descriptor built by `agent/billing_links.py`;
  * we cache it per-session, which drives the out-of-credits banner above the
  * composer. A wall in a session that is NOT on screen also raises one sticky,
- * billing-specific toast — never the generic "Hermes error" — with a smart CTA
+ * billing-specific toast — never the generic "bee.bot error" — with a smart CTA
  * (Nous → in-app Settings → Billing, other providers → their billing page); on
  * screen the banner and the turn's card carry it, so no toast repeats them.
  */
@@ -92,10 +92,12 @@ function turnFailure(payload: GatewayEventPayload | undefined, finalText: string
     return undefined
   }
 
+  const error = coerceGatewayText(payload.error).trim() || finalText || 'bee.bot reported an error'
+
   return {
-    error: coerceGatewayText(payload.error).trim() || finalText || 'bee.bot reported an error',
+    error,
     partial: Boolean(payload.partial),
-    surface: parseErrorSurface(payload.error_surface)
+    surface: parseErrorSurface(payload.error_surface, error)
   }
 }
 

@@ -135,7 +135,7 @@ describe("the review pane's ship request while the chat's reply is paused for it
     $reviewScope.set('uncommitted')
     $reviewScopeTarget.set('main')
     setSessionsLoading(false)
-    // Classic's wording; the redesign names the agent instead of Hermes.
+    // Classic's wording; the redesign names the agent instead of bee.bot.
     $shellChoice.set(false)
   })
 

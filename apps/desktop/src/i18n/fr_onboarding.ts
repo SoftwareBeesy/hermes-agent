@@ -1,7 +1,7 @@
 import type { TranslationOverrides } from './define-locale'
 
 export const frOnboarding: TranslationOverrides['onboarding'] = {
-  headerTitle: 'Configurons bee.bot pour vous',
+  headerTitle: 'Configurons bee.bot Agent pour vous',
   headerDesc:
     'Connectez un fournisseur de modèles pour commencer à discuter. La plupart des options nécessitent un clic.',
   preparingInstall: "bee.bot finalise l'installation. Cela prend généralement moins d'une minute au premier lancement.",

@@ -129,7 +129,7 @@ async function probeWindowsFiles(ssh, explicitHermesPath = '') {
     'if($explicit){Assert-NoReparse $explicit $false;$explicitPython=[IO.Path]::Combine([IO.Path]::GetDirectoryName($explicit), "python.exe");Assert-NoReparse $explicitPython $true}',
     // HERMES_HOME is only trusted when it names a directory on the REMOTE: a stale User-scope
     // value (older install.ps1 persisted one) or a client path leaked over SSH otherwise fails
-    // assertSafeRemoteHome as "Unsafe remote bee.bot home" (#118988).
+    // assertSafeRemoteHome as "Unsafe remote Hermes home" (#118988).
     '$hermesHome=$env:HERMES_HOME',
     'if(-not $hermesHome -or -not (Test-Path -LiteralPath $hermesHome -PathType Container)){$hermesHome=Join-Path $env:LOCALAPPDATA "hermes"}',
     'Assert-NoReparse $hermesHome $true',
@@ -155,9 +155,9 @@ async function probeWindowsFiles(ssh, explicitHermesPath = '') {
     '$candidates+=$fallbackProfileCandidate',
     '$hermes=$null',
     'foreach($candidate in $candidates){Assert-NoReparse $candidate $true;$candidatePython=[IO.Path]::Combine([IO.Path]::GetDirectoryName($candidate), "python.exe");Assert-NoReparse $candidatePython $true;try{$item=Get-Item -LiteralPath $candidate -Force -ErrorAction Stop;if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and -not $item.PSIsContainer){$pair=Test-Path -LiteralPath $candidatePython -PathType Leaf;if($pair -or (Split-Path -Leaf (Split-Path -Parent $candidate)) -ieq "bin"){$hermes=$item.FullName;break}}}catch [Management.Automation.ItemNotFoundException]{continue}}',
-    'if(-not $hermes){throw "bee.bot is not installed on the remote Windows host."}',
+    'if(-not $hermes){throw "Hermes is not installed on the remote Windows host."}',
     'Assert-NoReparse $hermes $false',
-    'if($explicit -and $hermes -ne $explicit){throw "The configured bee.bot path is not an executable file."}',
+    'if($explicit -and $hermes -ne $explicit){throw "The configured Hermes path is not an executable file."}',
     '$python=[IO.Path]::Combine([IO.Path]::GetDirectoryName($hermes), "python.exe")',
     'if(Test-Path -LiteralPath $python -PathType Leaf){Assert-NoReparse $python $false}else{$python=""}',
     '[ordered]@{os="Windows";arch=$env:PROCESSOR_ARCHITECTURE;hermesHome=$hermesHome;hermesPath=$hermes;launcherPath=$hermes;python=$python}|ConvertTo-Json -Compress'
@@ -201,10 +201,10 @@ async function resolveWindowsLauncher(ssh: any, runtime: any) {
     WINDOWS_NO_REPARSE_PS,
     `Assert-NoReparse ${psLiteral(runtime.hermesPath)} $false`,
     `$lines=@(& ${psLiteral(runtime.hermesPath)} '--print-runtime-command');$code=$LASTEXITCODE`,
-    'if($code -ne 0){throw "The bee.bot launcher does not support --print-runtime-command; refresh the Windows installation launcher."}',
+    'if($code -ne 0){throw "The Hermes launcher does not support --print-runtime-command; refresh the Windows installation launcher."}',
     '$command=$lines[-1]|ConvertFrom-Json',
-    'if($command -isnot [array] -or $command.Count -lt 2 -or -not [IO.Path]::IsPathRooted([string]$command[0])){throw "Invalid bee.bot runtime command"}',
-    'foreach($part in $command){if($part -isnot [string] -or $part.Contains([char]0)){throw "Invalid bee.bot runtime argument"}}',
+    'if($command -isnot [array] -or $command.Count -lt 2 -or -not [IO.Path]::IsPathRooted([string]$command[0])){throw "Invalid Hermes runtime command"}',
+    'foreach($part in $command){if($part -isnot [string] -or $part.Contains([char]0)){throw "Invalid Hermes runtime argument"}}',
     'Assert-NoReparse ([string]$command[0]) $false',
     '[ordered]@{python=[string]$command[0];runtimeCommand=@($command)}|ConvertTo-Json -Depth 5 -Compress'
   ].join('\r\n')
@@ -220,7 +220,7 @@ async function resolveWindowsLauncher(ssh: any, runtime: any) {
     }
   } catch (cause: any) {
     if (TRANSPORT_KINDS.has(cause?.kind)) {throw cause}
-    const error: any = new Error('Refresh the remote Windows bee.bot launcher: its boot-selecting runtime could not be resolved.')
+    const error: any = new Error('Refresh the remote Windows Hermes launcher: its boot-selecting runtime could not be resolved.')
     error.kind = 'update-required'
     error.cause = cause
     throw error
@@ -317,7 +317,7 @@ async function assertWindowsRemoteInstallUpdateClear(ssh, hermesHome, python = '
         await ssh.exec(compressedPowerShellCommand(windowsUpdateMarkerProbeScript(hermesHome, python)))
       ).pop() || ''
   } catch (cause) {
-    const error: any = new Error('Could not prove that the remote bee.bot install is clear for SSH startup.')
+    const error: any = new Error('Could not prove that the remote Hermes install is clear for SSH startup.')
     error.kind = 'update-in-progress'
     error.cause = cause
     throw error
@@ -333,8 +333,8 @@ async function assertWindowsRemoteInstallUpdateClear(ssh, hermesHome, python = '
     live
       ? `Remote Hermes update process ${live[1]} is still running; SSH startup is paused.`
       : observation === 'HELD'
-        ? 'A process the remote bee.bot update started still holds the install; SSH startup is paused.'
-        : 'The remote bee.bot update marker is unreadable or malformed; refusing SSH startup.'
+        ? 'A process the remote Hermes update started still holds the install; SSH startup is paused.'
+        : 'The remote Hermes update marker is unreadable or malformed; refusing SSH startup.'
   )
 
   error.kind = 'update-in-progress'
@@ -403,7 +403,7 @@ async function detectRemotePlatform(ssh, explicitHermesPath = '') {
   }
 }
 
-function helperCommand(runtime, operation, args = []) {
+function helperCommand(runtime, operation, args: string[] = []) {
   const argv = windowsHelperArgv(runtime, operation, args)
 
   const script = [
@@ -416,7 +416,7 @@ function helperCommand(runtime, operation, args = []) {
   return powerShellCommand(script)
 }
 
-async function helper(ssh, runtime, operation, args = [], stdinData?) {
+async function helper(ssh, runtime, operation, args: string[] = [], stdinData?) {
   const output = await ssh.exec(helperCommand(runtime, operation, args), stdinData == null ? {} : { stdinData })
 
   const lines = stripPowerShellNoise(output)
@@ -779,7 +779,7 @@ async function connectWindowsRemote(deps) {
   }
 
   if (!inspection.supported) {
-    const error: any = new Error('Update bee.bot on the remote Windows host before connecting with Desktop SSH.')
+    const error: any = new Error('Update Hermes on the remote Windows host before connecting with Desktop SSH.')
     error.kind = 'update-required'
     throw error
   }
@@ -975,7 +975,7 @@ function buildWindowsInteractiveCommand(remoteCwd = '') {
     )
   }
 
-  script.push('$host.UI.RawUI.WindowTitle="bee.bot SSH"', 'powershell.exe -NoLogo')
+  script.push('$host.UI.RawUI.WindowTitle="Hermes SSH"', 'powershell.exe -NoLogo')
 
   return powerShellCommand(script.join(';'))
 }

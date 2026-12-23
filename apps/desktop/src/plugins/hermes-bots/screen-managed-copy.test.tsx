@@ -1,6 +1,6 @@
 /**
- * A `display.*` method-not-found from a Portal-managed (Hermes Cloud) backend must not be
- * rendered as "Update the bot's Hermes": the user cannot update a managed release, and the
+ * A `display.*` method-not-found from a Portal-managed (bee.bot Cloud) backend must not be
+ * rendered as "Update the bot's bee.bot": the user cannot update a managed release, and the
  * managed Cloud tab already reports it is on the latest release (#120852). A self-upgradable
  * (git/remote) backend keeps the update instruction.
  *
@@ -26,6 +26,7 @@ vi.mock('@hermes/plugin-sdk', async () => {
     Button: (props: ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
     Codicon: () => null,
     GlyphSpinner: () => null,
+    onBrowserZoomSettled: () => () => {},
     Tip: ({ children }: { children: ReactNode }) => <>{children}</>,
     EmptyState: ({ title, description }: { title: string; description: string }) => (
       <div>

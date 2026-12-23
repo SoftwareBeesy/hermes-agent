@@ -1,6 +1,6 @@
 /**
- * The first-time splash ("Welcome to Hermes", Figma Onboarding 18695:17147): shown once to someone new
- * to Hermes, reopened from the notifications tray ("Meet Hermes") at will.
+ * The first-time splash ("Welcome to bee.bot", Figma Onboarding 18695:17147): shown once to someone new
+ * to bee.bot, reopened from the notifications tray ("Meet bee.bot") at will.
  *
  * - Newcomer: the existing-user verdict said `fresh` on its first settled look. That look is
  *   recorded once by the rename splash (`renameSplash: not_applicable`), so someone who was new
@@ -59,7 +59,13 @@ function resetShowing(): void {
 function open(reason: 'reopened' | 'shown'): void {
   resetShowing()
   $firstTimeSplash.set(reason)
-  recordIaAction(reason === 'shown' ? 'ia.splash.first_time_shown' : 'ia.splash.first_time_reopened', 'state')
+
+  // A reopen is a tray click, long after the consent answer. The boot showing is counted from the
+  // splash actually on screen (observeSplashesShown, app/discovery/splash-layer.tsx), which also
+  // catches an answer that arrives while it is up.
+  if (reason === 'reopened') {
+    recordIaAction('ia.splash.first_time_reopened', 'state')
+  }
 }
 
 /** Settle the splash on the latest verdict; repeated calls are no-ops once it is decided. */

@@ -337,7 +337,7 @@ export class AppInstallerStrategy {
             this.deps.emitUpdateProgress({
               stage: 'restart',
               percent: 100,
-              message: 'Automatic relaunch could not be registered. Reopen bee.bot after App Installer finishes.'
+              message: 'Automatic relaunch could not be registered. Reopen Hermes after App Installer finishes.'
             })
           }
         }
@@ -368,7 +368,7 @@ export class AppInstallerStrategy {
           if (this.deps.stagePackage && !this.deps.feed) {
             this.deps.emitUpdateProgress({
               stage: 'fetch',
-              message: 'Downloading and staging the bee.bot update.',
+              message: 'Downloading and staging the Hermes update.',
               percent: null
             })
 
@@ -389,8 +389,8 @@ export class AppInstallerStrategy {
         this.deps.emitUpdateProgress({
           stage: 'restart',
           message: stagedHandoff
-            ? 'Restarting bee.bot to finish installing the update.'
-            : 'Applying the bee.bot update — the window will close and the App Installer will finish.',
+            ? 'Restarting Hermes to finish installing the update.'
+            : 'Applying the Hermes update — the window will close and the App Installer will finish.',
           percent: 100
         })
         await stop()

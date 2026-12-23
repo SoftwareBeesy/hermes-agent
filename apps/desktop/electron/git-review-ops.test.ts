@@ -51,7 +51,7 @@ function makeRepo() {
   tempDirs.push(dir)
   execFileSync('git', ['init', '-q'], { cwd: dir })
   execFileSync('git', ['config', 'user.email', 'hermes-test@example.com'], { cwd: dir })
-  execFileSync('git', ['config', 'user.name', 'bee.bot Test'], { cwd: dir })
+  execFileSync('git', ['config', 'user.name', 'Hermes Test'], { cwd: dir })
   fs.writeFileSync(path.join(dir, 'tracked.txt'), 'tracked\n')
   execFileSync('git', ['add', 'tracked.txt'], { cwd: dir })
   execFileSync('git', ['commit', '-qm', 'initial'], { cwd: dir })
@@ -61,6 +61,38 @@ function makeRepo() {
 
 test('resolveRenamePath: plain path is unchanged', () => {
   assert.equal(resolveRenamePath('src/a.ts'), 'src/a.ts')
+})
+
+test('review diffs stay plain unified text whatever the repo sets for color and blank lines', async () => {
+  const dir = makeRepo()
+
+  fs.writeFileSync(path.join(dir, 'tracked.txt'), 'a\n\nb\n')
+  execFileSync('git', ['commit', '-qam', 'three lines'], { cwd: dir })
+
+  for (const [key, value] of [
+    ['color.ui', 'always'],
+    ['color.diff', 'always'],
+    ['diff.suppressBlankEmpty', 'true']
+  ]) {
+    execFileSync('git', ['config', key, value], { cwd: dir })
+  }
+
+  fs.writeFileSync(path.join(dir, 'tracked.txt'), 'A\n\nB\n')
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'fresh\n')
+
+  const diffs = [
+    await reviewDiff(dir, 'tracked.txt', 'uncommitted', null, false, 'git'),
+    await fileDiffVsHead(dir, 'tracked.txt', 'git'),
+    await reviewDiff(dir, 'new.txt', 'uncommitted', null, false, 'git')
+  ]
+
+  for (const diff of diffs) {
+    assert.ok(diff.includes('\n@@ -'), diff)
+    assert.ok(!diff.includes('\u001b['), JSON.stringify(diff))
+  }
+
+  // The blank context line keeps its ' ' marker, so it stays one line of the hunk.
+  assert.ok(diffs[0].includes('-a\n+A\n \n-b\n+B\n'), JSON.stringify(diffs[0]))
 })
 
 test('gitFor accepts an internally resolved git binary path containing spaces', () => {
@@ -92,7 +124,7 @@ test('gitFor accepts a Windows no-console host tuple with restricted characters'
       windowsGitHost: () => ({
         isWindows: true,
         pythonBin: String.raw`C:\Tools\python-3.14+build\python.exe`,
-        scriptPath: String.raw`C:\bee.bot\hermes-no-console-git.py`
+        scriptPath: String.raw`C:\Hermes\hermes-no-console-git.py`
       })
     }
   })

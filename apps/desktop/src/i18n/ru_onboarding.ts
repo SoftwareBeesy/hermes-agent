@@ -1,7 +1,7 @@
 import type { TranslationOverrides } from './define-locale'
 
 export const ruOnboarding: TranslationOverrides['onboarding'] = {
-  headerTitle: 'Настроим для вас bee.bot',
+  headerTitle: 'Настроим для вас bee.bot Agent',
   headerDesc: 'Подключите провайдера модели, чтобы начать общение. Большинство вариантов — в один клик.',
   preparingInstall: 'bee.bot завершает установку. Обычно это занимает меньше минуты при первом запуске.',
   starting: 'Запускаем bee.bot…',

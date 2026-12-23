@@ -5,13 +5,13 @@ export interface CrossGatewayGroupMessages {
   gatewayMembership: string
   checkingPeers: string
   peerCheckFailed: (connection: string, local?: boolean) => string
-  /** The owner's Hermes cannot run group chats at all. */
+  /** The owner's bee.bot cannot run group chats at all. */
   ownerUpdateRequired: (place: string) => string
   /** The owner's gateway cannot seat bots from other computers. */
   ownerCannotSeatPeers: (place: string) => string
   /** A selected bot's own computer is not connected to this Desktop. */
   peerRouteMissing: string
-  /** A bot's connection now reaches another Hermes installation than the bot came from. */
+  /** A bot's connection now reaches another bee.bot installation than the bot came from. */
   peerGatewayChanged: (place: string) => string
   /** A bot's machine is offline: Manage groups cannot change its rooms. */
   groupsOffline: (connection: string, bot: string) => string

@@ -2,6 +2,7 @@ import { atom, computed, type ReadableAtom, type WritableAtom } from 'nanostores
 
 import { createLayoutPersistence, type LayoutScope } from '@/lib/layout-persistence'
 import { type Codec, persistentAtom } from '@/lib/persisted'
+import { recordIaAction } from '@/store/ia-metrics'
 import type { SidebarRowMeta } from '@/store/layout'
 import { $shellChoice, rendersPortalShell } from '@/store/shell-variant'
 import type { ToolViewMode } from '@/store/tool-view'
@@ -12,7 +13,7 @@ import { isBrowserWindow, isHudWindow, isSecondaryWindow } from '@/store/windows
 // preference the user set, honoured. SIMPLE is chat-first: the standing
 // developer instrumentation (statusbar, profile rail, terminal / files / review
 // panes, technical tool payloads, the artifacts / scheduled-jobs rows) rests
-// out of the way. Mode changes what is SHOWN, never what Hermes can do: every
+// out of the way. Mode changes what is SHOWN, never what bee.bot can do: every
 // route still answers ⌘K, every pane still answers its keybind and the agent's
 // `focus_pane`.
 //
@@ -111,9 +112,22 @@ export function setInterfaceMode(mode: InterfaceMode) {
 $interfaceMode.listen(() => modeLayout.change(layoutScope()))
 $shellChoice.listen(() => modeLayout.change(layoutScope()))
 
+/** The user's own shell-mode pick (the picker, the Settings segment, the shortcut). Records the
+ *  change only; programmatic switches (the agent's layout choice, the onboarding demo) keep using
+ *  `setInterfaceMode` and claim no user action. */
+export function selectInterfaceMode(mode: InterfaceMode): void {
+  const previous = $interfaceMode.get()
+
+  setInterfaceMode(mode)
+
+  if (mode !== previous) {
+    recordIaAction(mode === 'simple' ? 'ia.interface_mode.simple' : 'ia.interface_mode.advanced')
+  }
+}
+
 /** The ⌘K row and the rebindable `view.toggleSimpleMode` action. */
 export function toggleSimpleMode() {
-  setInterfaceMode($interfaceMode.get() === 'simple' ? 'advanced' : 'simple')
+  selectInterfaceMode($interfaceMode.get() === 'simple' ? 'advanced' : 'simple')
 }
 
 // ---------------------------------------------------------------------------

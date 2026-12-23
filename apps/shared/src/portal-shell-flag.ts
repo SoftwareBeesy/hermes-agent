@@ -6,6 +6,7 @@
  * and the renderer default to classic, ignore persisted opt-in values, and hide
  * the Settings toggle and its search entry from users.
  *
- * Developers can still preview the redesign locally with `?shell=redesign`.
+ * With the switch off, the shell is classic unconditionally: even `?shell=redesign`
+ * and a stored opt-in are ignored, so no window can paint the redesign.
  */
-export const PORTAL_SHELL_RELEASE_ENABLED: boolean = true
+export const PORTAL_SHELL_RELEASE_ENABLED: boolean = false

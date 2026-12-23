@@ -3,7 +3,7 @@
  * speaker's OWN machine reports it, also once the speaker has left the room
  * (or before its source has painted after a relaunch). An unseated remote
  * `default` used to fall back to a bare `{ name: 'default' }` row and read as
- * this device's "Hermes".
+ * this device's "bee.bot".
  *
  * Drives the real `routing` + `labels` modules; only the SDK `host` is mocked.
  */

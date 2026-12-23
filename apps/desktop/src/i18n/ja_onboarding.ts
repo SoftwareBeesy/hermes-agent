@@ -1,7 +1,7 @@
 import type { TranslationOverrides } from './define-locale'
 
 export const jaOnboarding: TranslationOverrides['onboarding'] = {
-  headerTitle: 'bee.bot のセットアップをしましょう',
+  headerTitle: 'bee.bot Agent のセットアップをしましょう',
   headerDesc: 'チャットを始めるにはモデルプロバイダーを接続してください。ほとんどのオプションはワンクリックです。',
   preparingInstall: 'bee.bot はインストールを完了中です。初回実行では通常 1 分以内に完了します。',
   starting: 'bee.bot を起動中…',

@@ -2,12 +2,12 @@
  * Who may run anything here: the one question behind "nothing runs until they sign up" (web app
  * build plan, Basics). Pure: the store (`store/visitor-access.ts`) feeds it the page's facts once.
  *
- * What is real today: every page that renders this app is served by a Hermes backend the visitor is
+ * What is real today: every page that renders this app is served by a bee.bot backend the visitor is
  * already allowed to use (native Desktop on its own machine, or a Webapp a machine serves behind its
  * own sign-in or launch link), so the answer is always `open`. A page served to someone with no
  * account does not exist yet; the hosting that will serve it says so by injecting
- * `__HERMES_SIGN_UP_URL__` (where sign up starts) the way a Hermes server injects its other
- * `__HERMES_*` globals. The native app never reads it: Hermes on your own computer never asks you to
+ * `__HERMES_SIGN_UP_URL__` (where sign up starts) the way a bee.bot server injects its other
+ * `__HERMES_*` globals. The native app never reads it: bee.bot on your own computer never asks you to
  * sign up to chat.
  */
 

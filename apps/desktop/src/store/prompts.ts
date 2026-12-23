@@ -112,7 +112,7 @@ export interface ApprovalAccessTarget {
 
 export interface ApprovalNetworkTarget {
   host: string
-  /** A display name for the site, e.g. the Hermes tool that uses it. */
+  /** A display name for the site, e.g. the bee.bot tool that uses it. */
   label?: string
 }
 

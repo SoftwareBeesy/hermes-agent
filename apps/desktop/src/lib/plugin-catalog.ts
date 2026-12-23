@@ -1,5 +1,5 @@
 /**
- * The curated Hermes plugin catalog as the Desktop sees it.
+ * The curated bee.bot plugin catalog as the Desktop sees it.
  *
  * `PLUGIN_CATALOG_URL` (`/docs/api/plugins.json`, generated from the repo's
  * `plugin-catalog/` directory at site build) is the catalog the Capabilities →

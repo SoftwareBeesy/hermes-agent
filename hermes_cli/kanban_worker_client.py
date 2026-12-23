@@ -11,6 +11,7 @@ import asyncio
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import time
 from typing import Optional
@@ -24,25 +25,6 @@ from typing import Optional
 OWNER_WAIT_S = 180.0
 # Past the board lock wait: the owner's session setup and receipt before and after the write.
 ADMISSION_ANSWER_MARGIN_S = 60.0
-# An ``unknown`` receipt means the owner retained the result after a storage stall, not that the
-# attempt failed. Insist this long for it to settle before exiting NEUTRAL (settlement-pending):
-# the run is requeued without counting a failure, and a long wait here is cheap next to spending
-# the card's budget on a host stall. ``HERMES_KANBAN_SETTLEMENT_WAIT_S`` overrides it (0 = one read).
-SETTLEMENT_WAIT_S = 30.0
-
-
-def settlement_wait_budget():
-    """Seconds to keep insisting on an ``unknown`` receipt before the neutral exit."""
-    # health: allow HX002 -- the worker subprocess has no config.yaml scope; the dispatcher scrubs every other HERMES_KANBAN_* and preserves only host tuning knobs (this one and the busy timeout) via its host allowlist and _submit's retention
-    raw = os.environ.get('HERMES_KANBAN_SETTLEMENT_WAIT_S', '').strip()
-    if raw:
-        try:
-            parsed = float(raw)
-        except ValueError:
-            return SETTLEMENT_WAIT_S
-        if parsed >= 0:
-            return parsed
-    return SETTLEMENT_WAIT_S
 
 
 def admission_answer_budget():
@@ -137,37 +119,20 @@ async def _await_receipt(client, params, board_db, claim):
     else:
         receipt = await _receipt(client, claim)
     claim.answered = time.monotonic()
-    deadline = None
-    while receipt['status'] != 'terminal':
-        if receipt['status'] == 'unknown':
-            # The owner retained the result after a storage stall: keep re-reading (it is a read)
-            # until it settles or the budget is spent; then exit neutral so the card requeues
-            # without a failure. Never a tight loop: cap each wait at 2 s.
-            if deadline is None:
-                deadline = time.monotonic() + settlement_wait_budget()
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            await asyncio.sleep(min(2.0, remaining))
-        else:
-            # 1 s, not 0.2 s: every poll is an RPC the owner dispatches on its loop, and N workers
-            # polling 5x/s is precisely the loop load that stalls fleet hosts (#145022 field data:
-            # 21 profiles on one gateway, one tick spawned=6/crashed=6).
-            await asyncio.sleep(1)
+    while receipt['status'] not in {'terminal', 'unknown'}:
+        # 1 s, not 0.2 s: every poll is an RPC the owner dispatches on its loop, and N workers
+        # polling 5x/s is precisely the loop load that stalls fleet hosts (#145022 field data:
+        # 21 profiles on one gateway, one tick spawned=6/crashed=6).
+        await asyncio.sleep(1)
         receipt = await _receipt(client, claim)
         claim.answered = time.monotonic()
     return receipt
 
 
 def _exit_code(receipt, params, board_db):
+    from hermes_cli.gateway_client import GatewayClientError
     if receipt['status'] == 'unknown':
-        from hermes_cli.kanban_db import KANBAN_SETTLEMENT_PENDING_EXIT_CODE
-        print(
-            "Kanban settlement pending: the owner retained this attempt's result after a storage "
-            "stall; requeued without counting a failure",
-            file=sys.stderr,
-        )
-        return KANBAN_SETTLEMENT_PENDING_EXIT_CODE
+        raise GatewayClientError('Kanban execution unknown; retained by owner')
     from gateway.session_kanban import worker_result
     result = worker_result(board_db, params)
     # The attempt's reply ends the log, as a one-shot worker's did: crash diagnostics quote it.
@@ -180,35 +145,57 @@ async def _receipt(client, claim):
     return await client.rpc('prompt.receipt', session_id=claim.session_id, admission_id=claim.admission_id)
 
 
+def _register_worker(params, board_db) -> bool:
+    """Adopt this worker's pid on its run if the dispatcher died before ``_set_worker_pid``.
+
+    Returns False when the run is already reclaimed/closed so the caller exits without
+    contacting the owner or appending a trailer to the replacement run's log.
+    """
+    path = Path(board_db).resolve(strict=True)
+    from hermes_cli import kanban_db_connect as kbc
+    from hermes_cli import kanban_db_dispatch as kbd
+    with kbc.connect_closing(path) as conn:
+        return kbd.adopt_worker_pid(
+            conn, params['task_id'], params['run_id'], os.getpid(), claim_lock=params['claim_lock'],
+        )
+
+
 def main():
     # The dead-worker sweep books this process's exit from the trailer in its log (it never
     # reaps us), so every exit path writes it — the same contract as a quiet one-shot worker.
     from hermes_cli.quiet_single_query import KANBAN_WORKER_EXIT_TRAILER
     rc = 1
+    write_trailer = True
     try:
-        rc = _submit()
+        submitted = _submit()
+        if submitted is None:
+            write_trailer = False
+            return 0
+        rc = submitted
     finally:
-        print(f'\n{KANBAN_WORKER_EXIT_TRAILER}{int(rc)}', file=sys.stderr, flush=True)
+        if write_trailer:
+            print(f'\n{KANBAN_WORKER_EXIT_TRAILER}{int(rc)}', file=sys.stderr, flush=True)
     return rc
 
 
-def _submit():
+def _submit() -> Optional[int]:
     try:
         params = {'board': os.environ['HERMES_KANBAN_BOARD'], 'task_id': os.environ['HERMES_KANBAN_TASK'],
             'run_id': int(os.environ['HERMES_KANBAN_RUN_ID']), 'claim_lock': os.environ['HERMES_KANBAN_CLAIM_LOCK']}
         board_db = os.environ['HERMES_KANBAN_DB']
+        if not _register_worker(params, board_db):
+            # No exit trailer: the task log now belongs to the run that replaced this one.
+            print("kanban: this worker's run was reclaimed before it started; exiting", file=sys.stderr)
+            return None
         # Owner startup must never inherit this worker's task/tool/goal identity.
         for key in list(os.environ):
-            # The busy timeout and settlement wait are host tuning knobs, not task identity: the
-            # answer budget and the receipt insistence read them.
-            if key.startswith('HERMES_KANBAN_') and key not in (
-                'HERMES_KANBAN_HOME', 'HERMES_KANBAN_BUSY_TIMEOUT_MS', 'HERMES_KANBAN_SETTLEMENT_WAIT_S',
-            ):
+            # The busy timeout is a host tuning knob, not task identity: the answer budget reads it.
+            if key.startswith('HERMES_KANBAN_') and key not in ('HERMES_KANBAN_HOME', 'HERMES_KANBAN_BUSY_TIMEOUT_MS'):
                 os.environ.pop(key)
         for key in ('HERMES_SESSION_SOURCE', 'HERMES_TENANT', 'TERMINAL_CWD'):
             os.environ.pop(key, None)
         return asyncio.run(run(params, board_db))
-    except (KeyError, ValueError, OSError) as exc:
+    except (KeyError, ValueError, OSError, sqlite3.Error) as exc:
         print(f'Kanban owner refused: {exc}', file=sys.stderr)
         return 1
 

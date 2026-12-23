@@ -22,7 +22,7 @@ export interface BackupPaletteEntry {
   label: string
 }
 
-/** The ⌘K rows that open Settings ▸ Backup & Transfer: one per task. A Webapp Hermes Cloud serves
+/** The ⌘K rows that open Settings ▸ Backup & Transfer: one per task. A Webapp bee.bot Cloud serves
  *  is a cloud agent itself, so it gets the backup row only. */
 export function backupPaletteEntries(t: Translations): BackupPaletteEntry[] {
   const copy = t.settings.backup

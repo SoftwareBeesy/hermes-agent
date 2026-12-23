@@ -74,16 +74,18 @@ export interface BackendOwnershipInput {
   ownedBackendCount: number
   /** What the primary profile resolves to; null means the local profile gateway (attached, not owned). */
   primaryRouteKind: 'cloud' | 'remote' | 'ssh' | null
+  /** The primary SSH route is attached to its host's own gateway, which outlives the app. */
+  primarySshAttached?: boolean
 }
 
 /**
  * Whether quitting takes the agent down with the app. Only SSH backends are
- * started and stopped by the app. The local gateway, a remote URL and a cloud
+ * started and stopped by the app, and not one attached to its host's own gateway. The local gateway, a remote URL and a cloud
  * backend all outlive it; but any server the app itself manages (another
  * window's SSH connection) might be where the turn is running, so it counts.
  */
-export function backendOwnedByApp({ ownedBackendCount, primaryRouteKind }: BackendOwnershipInput): boolean {
-  return primaryRouteKind === 'ssh' || ownedBackendCount > 0
+export function backendOwnedByApp({ ownedBackendCount, primaryRouteKind, primarySshAttached = false }: BackendOwnershipInput): boolean {
+  return (primaryRouteKind === 'ssh' && !primarySshAttached) || ownedBackendCount > 0
 }
 
 /**
@@ -120,12 +122,12 @@ export function quitPromptFor(
       lines.length > 0 ? '' : null,
       backendOwned
         ? 'Quitting stops the agent mid-turn. Any work it has not finished writing is lost.'
-        : 'The agent keeps running on the gateway. Quitting only closes bee.bot on this computer; reconnect later to see the results.'
+        : 'The agent keeps running on the gateway. Quitting only closes Hermes on this computer; reconnect later to see the results.'
     ]
       .filter(line => line !== null)
       .join('\n')
       .trim(),
-    message: work.count === 1 ? 'bee.bot is still working on 1 chat.' : `bee.bot is still working on ${work.count} chats.`
+    message: work.count === 1 ? 'Hermes is still working on 1 chat.' : `Hermes is still working on ${work.count} chats.`
   }
 }
 

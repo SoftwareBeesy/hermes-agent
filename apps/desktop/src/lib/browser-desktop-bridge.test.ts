@@ -1,10 +1,11 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { reconnectMovedCloudAgent } from '@/app/settings/cloud-team-change'
 import { $connection } from '@/store/session'
 import { clearWebappSession, seedWebappSession } from '@/test/webapp-session'
-import { browserOpensWebappWindows } from '@/test/webapp-windows'
+import { browserOpensWebappWindows, stubBroadcastChannels } from '@/test/webapp-windows'
 
+import { disposeActiveBrowserClientLogs } from './browser-client-logs'
 import { installBrowserDesktopBridge } from './browser-desktop-bridge'
 import { desktopGit } from './desktop-git'
 import { openLink } from './external-link'
@@ -22,6 +23,7 @@ const mutableWindow = () => window as unknown as MutableWindow
 
 afterEach(() => {
   const win = mutableWindow()
+  disposeActiveBrowserClientLogs()
   delete win.__HERMES_AUTH_REQUIRED__
   delete win.__HERMES_BASE_PATH__
   delete win.__HERMES_DASHBOARD_PROFILE__
@@ -43,30 +45,6 @@ describe('browser-hosted Desktop bridge', () => {
     expect(installBrowserDesktopBridge()).toBe(true)
 
     await expect(mutableWindow().hermesDesktop!.fetchLinkTitle('https://example.com/some-article')).resolves.toBe('')
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('refuses cloud-team reconnection without a native connection registry', async () => {
-    seedWebappSession('served-token')
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-    expect(installBrowserDesktopBridge()).toBe(true)
-    const desktop = mutableWindow().hermesDesktop!
-    const logout = vi.spyOn(desktop, 'oauthLogoutConnectionConfig')
-    const signIn = vi.spyOn(desktop.cloud, 'agentSignIn')
-
-    await expect(reconnectMovedCloudAgent(desktop, {
-      id: 'cloud-agent',
-      kind: 'cloud',
-      label: 'Cloud agent',
-      url: 'https://agent.example.com',
-      authMode: 'oauth',
-      org: 'old-team',
-      tokenSet: false,
-      tokenPreview: null
-    }, 'new-team', () => true)).resolves.toBe(false)
-    expect(logout).not.toHaveBeenCalled()
-    expect(signIn).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -105,7 +83,7 @@ describe('browser-hosted Desktop bridge', () => {
     const [requestUrl, init] = fetchMock.mock.calls[0] as [URL, RequestInit]
     expect(requestUrl.pathname).toBe('/hermes/api/status')
     expect(init.credentials).toBe('same-origin')
-    expect(new Headers(init.headers).has('X-Hermes-Session-Token')).toBe(false)
+    expect(new Headers(init.headers).has('X-bee.bot-Session-Token')).toBe(false)
 
     const connection = await win.hermesDesktop!.getConnection()
     // The gateway store routes this connection's requests onto the window's socket by its id.
@@ -479,7 +457,7 @@ describe('browser-hosted Desktop bridge', () => {
     expect(requestUrl.pathname).toBe('/hermes/api/config')
     expect(requestUrl.searchParams.get('view')).toBe('desktop')
     expect(requestUrl.searchParams.get('profile')).toBe('worker-a')
-    expect(new Headers(init.headers).get('X-Hermes-Session-Token')).toBe('served-token')
+    expect(new Headers(init.headers).get('X-bee.bot-Session-Token')).toBe('served-token')
   })
 
   it('routes Git through the browser transport and resolves the profile at call time', async () => {
@@ -495,6 +473,29 @@ describe('browser-hosted Desktop bridge', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ worktrees }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ diff: 'working diff' }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            home: '/srv',
+            repos: [
+              { label: 'scanned-app', last_active: 0, root: '/srv/scanned-app', sessions: 0 },
+              { label: '', last_active: 5, root: '/srv/from-session', sessions: 2 }
+            ],
+            scan_enabled: true
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            repos: [{ label: 'session-only', last_active: 5, root: '/srv/session-only', sessions: 1 }],
+            scan_enabled: false
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'No such API endpoint' }), { status: 404 }))
 
     vi.stubGlobal('fetch', fetchMock)
     expect(installBrowserDesktopBridge()).toBe(true)
@@ -505,7 +506,7 @@ describe('browser-hosted Desktop bridge', () => {
     expect(listUrl.pathname).toBe('/hermes/api/git/worktrees')
     expect(listUrl.searchParams.get('path')).toBe('/srv/my repo')
     expect(listUrl.searchParams.get('profile')).toBe('launch-profile')
-    expect(new Headers(listInit.headers).get('X-Hermes-Session-Token')).toBe('served-token')
+    expect(new Headers(listInit.headers).get('X-bee.bot-Session-Token')).toBe('served-token')
 
     $connection.set({ profile: 'active-profile' } as never)
     await expect(git.review.diff('/srv/my repo', 'a b.txt', 'uncommitted', null, false)).resolves.toBe(
@@ -524,9 +525,19 @@ describe('browser-hosted Desktop bridge', () => {
     expect(stageInit.method).toBe('POST')
     expect(JSON.parse(String(stageInit.body))).toEqual({ file: null, path: '/srv/my repo' })
 
-    const requestCount = fetchMock.mock.calls.length
+    await expect(git.scanRepos(['/srv'])).resolves.toEqual([
+      { label: 'scanned-app', root: '/srv/scanned-app' },
+      { label: 'from-session', root: '/srv/from-session' }
+    ])
+    const [scanUrl, scanInit] = fetchMock.mock.calls[3] as [URL, RequestInit]
+    expect(scanUrl.pathname).toBe('/hermes/api/chat/workspaces')
+    expect(scanUrl.searchParams.get('scan')).toBe('1')
+    expect(scanUrl.searchParams.get('profile')).toBe('active-profile')
+    expect(new Headers(scanInit.headers).get('X-bee.bot-Session-Token')).toBe('served-token')
+
+    // Host discovery disabled or older gateway lacking /api/chat/workspaces degrades cleanly to [].
     await expect(git.scanRepos(['/srv'])).resolves.toEqual([])
-    expect(fetchMock).toHaveBeenCalledTimes(requestCount)
+    await expect(git.scanRepos(['/srv'])).resolves.toEqual([])
   })
 
   it('keeps recovery and filesystem bridge methods safe in browser mode', async () => {
@@ -550,7 +561,52 @@ describe('browser-hosted Desktop bridge', () => {
     expect(requestUrl.pathname).toBe('/api/fs/read-text')
     expect(requestUrl.searchParams.get('path')).toBe('/tmp/example.txt')
     expect(requestUrl.searchParams.get('profile')).toBe('active-files')
-    expect(new Headers(init.headers).get('X-Hermes-Session-Token')).toBe('served-token')
+    expect(new Headers(init.headers).get('X-bee.bot-Session-Token')).toBe('served-token')
+  })
+
+  it('captures redacted browser warnings, errors, and structured client logs in getRecentLogs while keeping revealLogs disabled', async () => {
+    const win = mutableWindow()
+    seedWebappSession('served-token')
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    expect(installBrowserDesktopBridge()).toBe(true)
+
+    const warnPayload = { detail: 'keep-original-ref' }
+    console.warn('gateway warning Bearer tok_secret_warn_12345678', warnPayload)
+    console.error('failed GET /api/ws?ticket=ws_secret_999&profile=work sk-ant-secret1234567890')
+    win.hermesDesktop!.logLine?.('[boot] renderer.ready +42ms (120ms)')
+    win.hermesDesktop!.reportRendererError?.({
+      boundary: 'chat',
+      componentStack: 'at ChatView\n  at App',
+      label: 'main',
+      message: 'boom token=boundary_secret_777'
+    })
+
+    // Original console methods still receive untouched arguments.
+    expect(warnSpy).toHaveBeenCalledWith('gateway warning Bearer tok_secret_warn_12345678', warnPayload)
+    expect(errorSpy).toHaveBeenCalledWith('failed GET /api/ws?ticket=ws_secret_999&profile=work sk-ant-secret1234567890')
+
+    const recent = await win.hermesDesktop!.getRecentLogs()
+    expect(recent.path).toBe('')
+    const joined = recent.lines.join('\n')
+    expect(joined).toContain('gateway warning')
+    expect(joined).toContain('failed GET /api/ws?')
+    expect(joined).toContain('[boot] renderer.ready +42ms (120ms)')
+    expect(joined).toContain('[error-boundary:chat]')
+    expect(joined).not.toContain('tok_secret_warn_12345678')
+    expect(joined).not.toContain('ws_secret_999')
+    expect(joined).not.toContain('sk-ant-secret1234567890')
+    expect(joined).not.toContain('boundary_secret_777')
+
+    expect((await win.hermesDesktop!.revealLogs()).ok).toBe(false)
+
+    // Canceled navigation / bfcache restore fires beforeunload while keeping the tab alive:
+    // client log capture must continue recording afterwards.
+    window.dispatchEvent(new Event('beforeunload'))
+    console.warn('post-beforeunload warning')
+    const afterUnload = await win.hermesDesktop!.getRecentLogs()
+    expect(afterUnload.lines.join('\n')).toContain('post-beforeunload warning')
   })
 
   // Downloads and media elements cannot send the session header, and the
@@ -618,7 +674,7 @@ describe('browser-hosted Desktop bridge', () => {
     expect(requestUrl.searchParams.get('session_id')).toBe('origin-session')
     expect(init.method).toBe('HEAD')
     expect(init.credentials).toBe('same-origin')
-    expect(new Headers(init.headers).get('X-Hermes-Session-Token')).toBe(token || null)
+    expect(new Headers(init.headers).get('X-bee.bot-Session-Token')).toBe(token || null)
     expect(downloads).toHaveLength(1)
     const url = new URL(downloads[0].href)
     expect(url.origin).toBe(window.location.origin)
@@ -678,7 +734,7 @@ describe('browser-hosted Desktop bridge', () => {
 
     for (const [input, init] of fetchMock.mock.calls as [URL, RequestInit][]) {
       expect(input.pathname).toBe('/hermes/api/files/ticket')
-      expect(new Headers(init.headers).get('X-Hermes-Session-Token')).toBe(token)
+      expect(new Headers(init.headers).get('X-bee.bot-Session-Token')).toBe(token)
     }
 
     expect(fetchMock).toHaveBeenCalledTimes(token ? 5 : 0)
@@ -748,7 +804,7 @@ describe('browser-hosted Desktop bridge', () => {
     expect(requestUrl.searchParams.get('profile')).toBe('explicit-file-profile')
     expect(init.method).toBe('POST')
     expect(init.credentials).toBe('same-origin')
-    expect(new Headers(init.headers).get('X-Hermes-Session-Token')).toBe('served-token')
+    expect(new Headers(init.headers).get('X-bee.bot-Session-Token')).toBe('served-token')
     expect((init.body as FormData).get('file')).toBeInstanceOf(File)
     expect(document.querySelector('input[type="file"]')).toBeNull()
   })
@@ -1096,7 +1152,7 @@ describe('browser-hosted Desktop bridge', () => {
     expect(mint.searchParams.get('socket')).toBe('host-terminal')
     expect(init.method).toBe('POST')
     expect(init.credentials).toBe('same-origin')
-    expect(new Headers(init.headers).has('X-Hermes-Session-Token')).toBe(false)
+    expect(new Headers(init.headers).has('X-bee.bot-Session-Token')).toBe(false)
     expect(new URL(dialed[0]).searchParams.get('ticket')).toBe('shell-ticket')
   })
 
@@ -1246,6 +1302,50 @@ describe('browser-hosted Desktop bridge', () => {
       await vi.advanceTimersByTimeAsync(20_000)
       await settled
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('deduplicates ambient cue claims across browser tabs on the same base path', async () => {
+    vi.useFakeTimers()
+    window.localStorage.clear()
+    const channels = stubBroadcastChannels()
+
+    try {
+      const win = mutableWindow()
+      win.__HERMES_BASE_PATH__ = '/hermes'
+      seedWebappSession('served-token')
+      expect(installBrowserDesktopBridge()).toBe(true)
+      const tabA = win.hermesDesktop!.claimAmbientCue
+
+      // Simulate a second browser tab booting the same bridge on the same origin/base path.
+      Reflect.deleteProperty(win, 'hermesDesktop')
+      expect(installBrowserDesktopBridge()).toBe(true)
+      const tabB = win.hermesDesktop!.claimAmbientCue
+
+      const claimSettled = async <T>(pending: Promise<T>): Promise<T> => {
+        await vi.advanceTimersByTimeAsync(50)
+
+        return pending
+      }
+
+      const [aSound, bSound] = await claimSettled(Promise.all([tabA('sound:session-1'), tabB('sound:session-1')]))
+      expect(Number(aSound) + Number(bSound)).toBe(1)
+      expect(channels.size).toBe(0)
+
+      // Distinct keys succeed independently across tabs.
+      await expect(claimSettled(tabB('sound:session-2'))).resolves.toBe(true)
+
+      // Sound TTL expires after 1s, while speech claims stay deduplicated for the 10-minute window.
+      const [aSpeak, bSpeak] = await claimSettled(Promise.all([tabA('speak:turn:t1'), tabB('speak:turn:t1')]))
+      expect(Number(aSpeak) + Number(bSpeak)).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(claimSettled(tabB('sound:session-1'))).resolves.toBe(true)
+      await expect(claimSettled(tabB('speak:turn:t1'))).resolves.toBe(false)
+      expect(channels.size).toBe(0)
+    } finally {
+      window.localStorage.clear()
       vi.useRealTimers()
     }
   })

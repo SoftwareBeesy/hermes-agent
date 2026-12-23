@@ -21,7 +21,8 @@ import {
   ModelCatalogMenu,
   ModelMenuCloseContext,
   type ModelMenuController,
-  reasoningEffortLabel
+  reasoningEffortLabel,
+  usePortalShell
 } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
@@ -82,7 +83,7 @@ export function ModelOverrideField({
 
     current: { effort: value.effort, fast: false, model: value.model, provider: value.provider },
 
-    // Read-only against Hermes' global presets is deliberate: see applyPreset.
+    // Read-only against bee.bot' global presets is deliberate: see applyPreset.
     presetFor: () => ({}),
 
     select: (model, provider) => {
@@ -101,8 +102,10 @@ export function ModelOverrideField({
     }
   }
 
+  const portal = usePortalShell()
+
   return (
-    <DropdownMenu onOpenChange={setOpen} open={open}>
+    <DropdownMenu modal={!portal} onOpenChange={setOpen} open={open}>
       <DropdownMenuTrigger asChild>
         <Button
           className={cn(

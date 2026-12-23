@@ -1,10 +1,11 @@
 import type { TranslationOverrides } from './define-locale'
 import { zhHantDesktopCommands } from './zh-hant_desktop_commands'
 import { zhHantSessionCommands } from './zh-hant_session_commands'
+import { zhHantUpdateWait } from './zh-hant_update_wait'
 
 export const zhHantBoot = {
   boot: {
-    ready: 'bee.bot Desktop 已就緒',
+    ready: 'bee.bot 已就緒',
     desktopBootFailedWithMessage: message => `桌面啟動失敗：${message}`,
     steps: {
       connectingGateway: '正在連線桌面閘道',
@@ -12,7 +13,7 @@ export const zhHantBoot = {
       loadingSessions: '正在載入最近工作階段',
       retryingRemoteBackend: '正在重新連線遠端 bee.bot 後端…',
       startingDesktopConnection: '正在啟動桌面連線',
-      startingHermesDesktop: '正在啟動 bee.bot Desktop…'
+      startingHermesDesktop: '正在啟動 bee.bot…'
     },
     // Webapp 的啟動文字：瀏覽器分頁不稱作桌面應用程式（lib/boot-copy）。
     webapp: {
@@ -79,7 +80,7 @@ export const zhHantBoot = {
   butterbar: {
     goTo: (index, total) => `顯示第 ${index} 則通知，共 ${total} 則`,
     legal: {
-      before: '使用 bee.bot 即表示受我們的',
+      before: '使用 bee.bot Agent 即表示受我們的',
       terms: '服務條款',
       between: '和',
       privacy: '隱私權政策',
@@ -131,6 +132,8 @@ export const zhHantBoot = {
     versionDetailsClient: '本裝置',
     versionDetailsBackend: '已連線的後端',
     latestBodyBackend: '後端正在執行最新版本。',
+    latestBodyBackendTrack: (track: string) => `後端正在執行最新版本（${track}）。`,
+    latestBodyBackendAhead: (track: string) => `後端領先於最新發布版本（${track}）。`,
     allSetTitle: '已是最新版本',
     availableTitle: '有可用更新',
     availableBody: '新版 bee.bot 已可安裝。',
@@ -189,6 +192,7 @@ export const zhHantBoot = {
     changeLogOther: '其他改進',
     changeLogFallbackLabel: '本次更新',
     changeLogFallbackItem: '改進與修復',
+    wait: zhHantUpdateWait,
     applyStatus: {
       preparing: '正在更新後端…',
       pulling: '後端更新中…',
@@ -273,7 +277,7 @@ export const zhHantBoot = {
     applyRemote: '套用並重新連線',
     backToSetup: '返回',
     failedTitle: '安裝失敗',
-    settingUpTitle: '正在設定 bee.bot',
+    settingUpTitle: '正在設定 bee.bot Agent',
     finishingTitle: '正在收尾',
     failedDesc:
       '某個安裝步驟失敗。在 Windows 上，如果另一個 bee.bot CLI 或桌面執行個體正在執行，可能會出現這種情況。請停止正在執行的 bee.bot 執行個體後重試。可查看下方的詳細資訊或 desktop 記錄中的完整記錄。',
@@ -295,7 +299,7 @@ export const zhHantBoot = {
   },
 
   onboarding: {
-    headerTitle: '開始設定 bee.bot',
+    headerTitle: '開始設定 bee.bot Agent',
     headerDesc: '連線模型提供方即可開始聊天。大多數選項只需一次點擊。',
     preparingInstall: 'bee.bot 正在完成安裝。首次執行通常不到一分鐘。',
     starting: '正在啟動 bee.bot…',

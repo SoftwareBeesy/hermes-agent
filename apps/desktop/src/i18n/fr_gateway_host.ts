@@ -59,6 +59,22 @@ export const frGatewayHost: GatewayHostTranslations = {
     noLan: "Cet ordinateur n'a aucune adresse réseau accessible aux autres appareils.",
     modePublic: 'Ma propre URL',
     modePublicDetail: port =>
-      `Une adresse HTTPS que vous gérez déjà, comme Tailscale Serve ou un tunnel, redirigée vers http://127.0.0.1:${port}.`
+      `Une adresse HTTPS que vous gérez déjà, comme Tailscale Serve ou un tunnel, redirigée vers http://127.0.0.1:${port}.`,
+    multiAccount: providers =>
+      `La connexion via ${providers} peut admettre plus d'un compte. Toute personne connectée agit en votre nom, avec les mêmes discussions, la même mémoire, le même agent et le même terminal. Donnez à chacun son propre profil ou sa propre instance bee.bot.`,
+    multiAccountDocs: 'Un seul propriétaire par bee.bot'
+  },
+  userDevice: {
+    section: 'Votre ordinateur',
+    title: 'Exécution sur cet ordinateur',
+    description:
+      'Autorisez les agents de vos autres machines et de bee.bot Cloud à exécuter des commandes, lire et modifier des fichiers et utiliser des apps sur cet ordinateur. Les approbations de commandes de bee.bot s’appliquent toujours.',
+    modes: { off: 'Désactivé', ask: 'Demander à chaque fois', always: 'Toujours autoriser' },
+    status: (os, shell) => `${os} · ${shell}`,
+    noGitBash:
+      'Git for Windows est nécessaire pour exécuter des commandes ici. Installez-le depuis git-scm.com, puis redémarrez bee.bot.',
+    computerUseOn: 'Le contrôle de l’ordinateur est disponible.',
+    computerUseOff: 'Le contrôle de l’ordinateur n’est pas installé sur cet ordinateur.',
+    failed: 'Impossible de modifier ce réglage'
   }
 }

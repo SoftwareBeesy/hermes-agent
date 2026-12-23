@@ -46,21 +46,21 @@ describe('boot copy by host', () => {
   })
 
   it('keeps the shipped Desktop wording in native Electron', () => {
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting bee.bot Desktop…')
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting bee.bot…')
     expect(bootStepCopy('startingDesktopConnection')).toBe('Starting desktop connection')
-    expect(bootReadyCopy()).toBe('bee.bot Desktop is ready')
+    expect(bootReadyCopy()).toBe('bee.bot is ready')
   })
 
   it('keeps the Desktop wording under the Electron preload despite a stale Webapp global', () => {
     win.hermesDesktop = {}
     win.__HERMES_UI_SURFACE__ = 'webapp'
 
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting bee.bot Desktop…')
-    expect(bootReadyCopy()).toBe('bee.bot Desktop is ready')
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting bee.bot…')
+    expect(bootReadyCopy()).toBe('bee.bot is ready')
   })
 
   it('follows the host marker written after module import', () => {
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting bee.bot Desktop…')
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting bee.bot…')
     document.documentElement.dataset.hermesDesktopHost = 'browser'
     expect(bootStepCopy('startingHermesDesktop')).toBe('Starting bee.bot…')
   })
