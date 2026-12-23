@@ -1165,7 +1165,13 @@ export function botAppearance(name: string, meta: BotMeta | null | undefined): A
     return {
       shape: 'squircle',
       color: PRIMARY_AVATAR_COLOR,
-      image: meta?.image || null
+      // A real uploaded/generated image wins; with none (or only the face PNG
+      // backfill), the primary bot wears the bee.bot brand mark, never a bare
+      // squircle. Uses the same URL `BrandMark` renders.
+      image:
+        meta?.image && !isBackfilledFacePng(meta.image)
+          ? meta.image
+          : `${import.meta.env.BASE_URL}beebot-icon.png`
     }
   }
 

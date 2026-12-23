@@ -89,3 +89,14 @@ it('localizes the custom-personality fallback without translating its user-suppl
     expect(body).toContain('My Custom Voice')
   }
 })
+it('leads the empty session with the bee.bot brand mark, not the factory wing', () => {
+  const { container } = render(<Fixture />)
+
+  const brand = container.querySelector('[data-slot="aui_intro"] img')
+
+  expect(brand).toBeTruthy()
+  expect(brand!.getAttribute('src')).toContain('beebot-icon.png')
+
+  expect(container.querySelector('.brand-wing')).toBeNull()
+  expect(container.querySelector('[aria-label="Hermes Agent"]')).toBeNull()
+})

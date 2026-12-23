@@ -236,7 +236,7 @@ const sessionsPane = {
     hideOnly: true,
     tabTitle: () => <LocalizedTabTitle select={t => t.sidebar.sessions} />,
     tabTitleText: () => translateNow('sidebar.sessions'),
-    tabLead: () => <BrandMark className="size-4" />,
+    tabLead: () => <BrandMark className="size-6" />,
     width: `var(--sessions-pane-width, ${SIDEBAR_DEFAULT_WIDTH}px)`,
     // The redesign's rows and New-session split need more room (portal-sidebar.css).
     minWidth: `var(--sessions-pane-min-width, ${SIDEBAR_DEFAULT_WIDTH}px)`,
