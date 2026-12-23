@@ -312,7 +312,7 @@ async function openActiveGateway(): Promise<HermesGateway> {
   }
 
   if (!gateway) {
-    throw new Error('Hermes gateway is not connected')
+    throw new Error('bee.bot gateway is not connected')
   }
 
   return gateway
@@ -410,7 +410,7 @@ async function activeProjectsContext(profile = projectProfile()): Promise<Active
   const gateway = await openActiveGateway()
 
   if (!stillOnWritableProjectOwner({ connectionId, gateway, profile })) {
-    throw new Error('Active Hermes profile changed while connecting')
+    throw new Error('Active bee.bot profile changed while connecting')
   }
 
   return { connectionId, gateway, profile, stampLocal }
