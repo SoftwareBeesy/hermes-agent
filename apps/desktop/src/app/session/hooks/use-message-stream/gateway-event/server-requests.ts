@@ -45,6 +45,7 @@ import { requestScrollToBottom } from '@/store/thread-scroll'
 import { $toursEnabled } from '@/store/tours'
 
 import { approval } from './approval-request'
+import { DEVICE_REQUEST_HANDLERS } from './device-requests'
 import {
   declineIfSessionStopped,
   type Handler,
@@ -657,7 +658,7 @@ const previewAct: Handler = ({ deps, isActiveSession, request, sessionId }) => {
  *  agent relays it instead of retrying a call that can never succeed. */
 const BROWSER_WINDOW_READ_REFUSAL = {
   error:
-    'read_window_below needs the bee.bot desktop app: this session is in a browser tab, which cannot see the OS windows around it.',
+    'read_window_below needs the Hermes desktop app: this session is in a browser tab, which cannot see the OS windows around it.',
   platform: 'browser'
 }
 
@@ -817,6 +818,7 @@ const setupBeat: Handler = ctx => {
 
 /** Method → handler. Every `ServerRequestMap` key the desktop answers. */
 export const SERVER_REQUEST_HANDLERS: Record<string, Handler> = {
+  ...DEVICE_REQUEST_HANDLERS,
   approval,
   clarify,
   'display.install.sudo': displayInstallSudo,

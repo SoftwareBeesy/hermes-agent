@@ -28,7 +28,7 @@ export const deDesktopCommands = {
   historyHeader: (count: string) => `Gesprächsverlauf (${count} Nachrichten):`,
   historyEmpty: 'Noch keine Nachrichten.',
   historyYou: 'Du',
-  historyHermes: 'bee.bot',
+  historyHermes: 'Hermes',
   saveUsage: 'Verwendung: /save [json|md|html] [filename] [redact]',
   backupUsage: 'Verwendung: /backup export [profile] | /backup import — /backup snapshot läuft im Terminal',
   saveLegacyRefused:

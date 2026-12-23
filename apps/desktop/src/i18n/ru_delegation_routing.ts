@@ -19,7 +19,7 @@ export const ruDelegationRouting: DelegationRoutingTranslations = {
   plugin: 'Плагин',
   pluginMissing: 'Маршруты моделей и маршруты профилей предоставляет плагин Advanced Delegation.',
   pluginDisabled: 'Advanced Delegation установлен, но отключён для этого профиля.',
-  pluginNotLoaded: 'Advanced Delegation включён, но bee.bot ещё не загрузил его. Перезапустите bee.bot, чтобы завершить.',
+  pluginNotLoaded: 'Advanced Delegation включён, но Hermes ещё не загрузил его. Перезапустите Hermes, чтобы завершить.',
   installPlugin: 'Установить плагин',
   installUnavailable:
     'Advanced Delegation пока нет в каталоге плагинов. Установите его в разделе Возможности › Плагины.',
@@ -29,11 +29,11 @@ export const ruDelegationRouting: DelegationRoutingTranslations = {
   loadFailed: 'Не удалось загрузить маршрутизацию субагентов',
   blockedPill: 'Не работает',
   blockedDetail:
-    'Этот режим сохранён, поэтому bee.bot отклоняет каждого субагента, а не переходит молча на «По умолчанию».',
+    'Этот режим сохранён, поэтому Hermes отклоняет каждого субагента, а не переходит молча на «По умолчанию».',
   blockedMissing: 'Субагенты не запустятся, пока не установлен Advanced Delegation.',
   blockedDisabled: 'Субагенты не запустятся, пока Advanced Delegation не включён для этого профиля.',
   blockedNotLoaded:
-    'Субагенты не запустятся, пока bee.bot не загрузит Advanced Delegation. Перезапустите bee.bot, чтобы завершить.',
+    'Субагенты не запустятся, пока Hermes не загрузит Advanced Delegation. Перезапустите Hermes, чтобы завершить.',
   blockedUnavailable: label =>
     `Субагенты не запустятся, пока ${label} не сможет работать здесь. Его плагин сообщает, что не может.`,
   blockedUnregistered: name =>
@@ -81,6 +81,10 @@ export const ruDelegationRouting: DelegationRoutingTranslations = {
   daybreakUnlisted: 'Эта модель не указана для Daybreak в вашем аккаунте. Выключите его или выберите другую модель.',
   daybreakNeedsPlugin:
     'Ваш плагин Advanced Delegation пока не поддерживает маршруты Daybreak. Обновите его или выключите это.',
+  contextLabel: 'Контекст',
+  contextStandard: 'Стандартный',
+  contextExtended: (size: string) => `Расширенный (${size})`,
+  contextHint: 'Большее окно контекста только для этого маршрута; расходует больше лимита плана за ход.',
   optional: 'необязательно',
   errors: { required: 'Обязательно', spaces: 'Без пробелов', duplicate: 'Это название уже использует другой маршрут' },
   saveRoute: 'Сохранить маршрут',

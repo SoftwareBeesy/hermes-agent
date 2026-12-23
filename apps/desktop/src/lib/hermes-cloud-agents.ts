@@ -25,7 +25,7 @@ function bridge() {
   const desktop = typeof window === 'undefined' ? undefined : window.hermesDesktop
 
   if (!desktop?.api) {
-    throw new Error('bee.bot desktop bridge unavailable')
+    throw new Error('Hermes desktop bridge unavailable')
   }
 
   return desktop
@@ -77,7 +77,7 @@ export async function connectCloudAgent(agent: DesktopCloudAgent, org?: string):
   const signIn = await desktop.cloud.agentSignIn(url)
 
   if (!signIn.connected) {
-    throw new Error('Sign-in to this agent did not finish. Sign in to bee.bot Cloud again.')
+    throw new Error('Sign-in to this agent did not finish. Sign in to Hermes Cloud again.')
   }
 
   if (signIn.connectionId) {

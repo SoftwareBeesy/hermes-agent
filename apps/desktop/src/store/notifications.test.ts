@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { JsonRpcGatewayError } from '@hermes/shared'
 import { beforeEach, expect, test, vi } from 'vitest'
 
@@ -59,7 +60,7 @@ test('structured storage_* error codes route to Maintenance', () => {
   expect($routeRequest.get()?.path).toBe('/command-center?section=maintenance')
 })
 
-test('405 method-not-allowed toasts a restart in plain words with a Restart bee.bot action', () => {
+test('405 method-not-allowed toasts a restart in plain words with a Restart Hermes action', () => {
   const before = $backendRestartRequest.get()
   notifyError(new Error('405 Method Not Allowed'), 'Request failed')
 
@@ -248,7 +249,7 @@ test('a launch-credentials refusal says the key changed and offers a new chat', 
 const sshTimeout = 'SSH operation to user@ssh.example.test timed out. It will be re-established on the next attempt.'
 
 const sshAuthFailed =
-  'SSH authentication to user@ssh.example.test failed. bee.bot runs ssh non-interactively (BatchMode), so a key ' +
+  'SSH authentication to user@ssh.example.test failed. Hermes runs ssh non-interactively (BatchMode), so a key ' +
   'requiring a passphrase or 2FA must be loaded into ssh-agent first. Original error: Permission denied (publickey).'
 
 const objectDetail = (message: string, kind: string) => `502: ${JSON.stringify({ detail: { message, kind } })}`
@@ -266,4 +267,17 @@ test('a long object-detail message keeps the fallback toast and puts the sentenc
   notifyError(new Error(objectDetail(sshAuthFailed, 'auth-failed')), 'Test failed')
 
   expect($notifications.get()[0]).toMatchObject({ message: 'Test failed', detail: sshAuthFailed })
+})
+
+test('a proxy’s HTML error page toasts as one sentence with no markup detail; other errors keep their detail', () => {
+  const page = `502: <!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body>${'<p>origin down</p>'.repeat(30)}</body></html>`
+  notifyError(new Error(`Error invoking remote method 'hermes:api': Error: ${page}`), 'Could not duplicate agent')
+
+  const [shown] = $notifications.get()
+  expect(shown?.message).toBe(en.notifications.errors.errorPage(502))
+  expect(shown?.detail).toBeUndefined()
+
+  const reason = `400: ${'Profile name is reserved by another installation on this machine. '.repeat(4)}`
+  notifyError(new Error(reason), 'Could not duplicate agent')
+  expect($notifications.get()[0]?.detail).toBe(reason.trim())
 })

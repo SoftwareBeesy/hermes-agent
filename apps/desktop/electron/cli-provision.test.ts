@@ -139,7 +139,7 @@ test.runIf(process.platform !== 'win32')(
     const current: string = command('bundles', 'build-2')
 
     try {
-      for (const destination of [current, command('bundles', 'build-1'), command('opt', 'bee.bot')]) {
+      for (const destination of [current, command('bundles', 'build-1'), command('opt', 'Hermes')]) {
         fs.mkdirSync(path.dirname(destination), { recursive: true })
         fs.writeFileSync(destination, destination)
       }
@@ -150,9 +150,9 @@ test.runIf(process.platform !== 'win32')(
       assert.equal(fs.readlinkSync(path.join(binDir, 'hermes')), current)
 
       fs.unlinkSync(path.join(binDir, 'hermes'))
-      fs.symlinkSync(command('opt', 'bee.bot'), path.join(binDir, 'hermes'))
+      fs.symlinkSync(command('opt', 'Hermes'), path.join(binDir, 'hermes'))
       provisionCliLinks({ hermes: current }, binDir, (): void => {})
-      assert.equal(fs.readlinkSync(path.join(binDir, 'hermes')), command('opt', 'bee.bot'))
+      assert.equal(fs.readlinkSync(path.join(binDir, 'hermes')), command('opt', 'Hermes'))
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
@@ -256,6 +256,6 @@ test('links a payload the move prompt flags or a root-owned one, keeps Linux as 
     shouldProvisionBundledCliLinks('/tmp/.mount_hermes/resources/agent-payload', log, 'linux', readOnly),
     true
   )
-  assert.equal(shouldProvisionBundledCliLinks('C:\\bee.bot\\resources\\agent-payload', log, 'win32', writable), false)
+  assert.equal(shouldProvisionBundledCliLinks('C:\\Hermes\\resources\\agent-payload', log, 'win32', writable), false)
   assert.deepEqual(logs, [])
 })

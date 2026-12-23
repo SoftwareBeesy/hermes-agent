@@ -35,6 +35,7 @@ export const arAssistant = {
     thread: {
       loadingSession: 'جار تحميل الجلسة...',
       showEarlier: 'عرض الرسائل الأقدم',
+      showNewer: 'عرض الرسائل الأحدث',
       loadingResponse: 'جار تحميل الرد...',
       resumeWhenBackgroundDone: count =>
         count === 1 ? 'سيُستأنف عند انتهاء المهمة الخلفية' : `سيُستأنف عند انتهاء ${count} مهام خلفية`,
@@ -42,6 +43,8 @@ export const arAssistant = {
       thought: 'فكّر',
       thoughtBriefly: 'فكّر قليلاً',
       thoughtFor: duration => `فكّر لمدة ${duration}`,
+      worked: 'عمل',
+      workedFor: duration => `عمل لمدة ${duration}`,
       turnDuration: duration => `استغرقت هذه الجولة ${duration}`,
       today: time => `اليوم ${time}`,
       yesterday: time => `أمس ${time}`,
@@ -94,11 +97,11 @@ export const arAssistant = {
         },
         timeout: {
           title: provider => `تعذّر الوصول إلى ${provider}`,
-          body: provider => `تعذّر على bee.bot الوصول إلى ${provider}. تحقّق من اتصالك، ثم أعد المحاولة.`
+          body: provider => `تعذّر على Hermes الوصول إلى ${provider}. تحقّق من اتصالك، ثم أعد المحاولة.`
         },
         no_reply: {
           title: 'لم يصل الرد',
-          body: 'أنهى bee.bot هذه الجولة، لكن لم يصل أي رد إلى هذه النافذة. أعد المحاولة لإرسالها مجددًا.'
+          body: 'أنهى Hermes هذه الجولة، لكن لم يصل أي رد إلى هذه النافذة. أعد المحاولة لإرسالها مجددًا.'
         },
         upstream_blocked: {
           title: provider => `حظر ${provider} هذا الطلب`,
@@ -121,6 +124,11 @@ export const arAssistant = {
         model_not_found: {
           title: (_provider, model) => `${model || 'هذا النموذج'} غير متاح`,
           body: (provider, model) => `لا يوفّر ${provider} ${model || 'هذا النموذج'} في حسابك. اختر نموذجًا آخر.`
+        },
+        data_policy_denied: {
+          title: 'تحتاج هذه المحادثة إلى نموذج لا يتدرّب على بياناتك',
+          body: (provider, model) =>
+            `تحتوي هذه المحادثة على نتيجة من تطبيق متصل. قد يتدرّب ${model || 'هذا النموذج'} لدى ${provider} على بياناتك، لذا لم يرسلها Hermes. اختر نموذجًا لا يفعل ذلك، أو ابدأ محادثة جديدة.`
         },
         provider_policy_blocked: {
           title: (provider, model) => `إعدادات ${provider} تحظر ${model || 'هذا النموذج'}`,
@@ -150,21 +158,21 @@ export const arAssistant = {
           body: provider => `لم يُعِد ${provider} أي شيء لهذه الرسالة. أعد المحاولة بعد قليل.`
         },
         loop_error: {
-          title: 'تعذّر على bee.bot إنهاء هذه الخطوة',
+          title: 'تعذّر على Hermes إنهاء هذه الخطوة',
           body: 'حدث خطأ أثناء معالجة الرد. أعد المحاولة؛ وإذا تكرر ذلك، أرسل التشخيصات من التفاصيل.'
         },
         agent_init_failed: {
           title: 'تعذّر بدء هذه المحادثة',
           body: provider =>
-            `تعذّر على bee.bot الاتصال بـ ${provider} لهذه المحادثة. أعد المحاولة؛ وإذا استمر الفشل، تحقّق من المزوّد في الإعدادات.`
+            `تعذّر على Hermes الاتصال بـ ${provider} لهذه المحادثة. أعد المحاولة؛ وإذا استمر الفشل، تحقّق من المزوّد في الإعدادات.`
         },
         SESSION_NOT_OWNED: {
           title: 'المحادثة مفتوحة في مكان آخر',
-          body: 'هذه المحادثة مفتوحة في نافذة bee.bot أخرى أو في الطرفية. ابدأ محادثة جديدة هنا، أو أغلقها هناك أولًا.'
+          body: 'هذه المحادثة مفتوحة في نافذة Hermes أخرى أو في الطرفية. ابدأ محادثة جديدة هنا، أو أغلقها هناك أولًا.'
         },
         disk_full: {
           title: 'القرص ممتلئ',
-          body: 'تعذّر على bee.bot حفظ هذه المحادثة. حرّر بعض المساحة، ثم أعد المحاولة.'
+          body: 'تعذّر على Hermes حفظ هذه المحادثة. حرّر بعض المساحة، ثم أعد المحاولة.'
         },
         free_tier_disabled: {
           title: 'سجّل الدخول لمتابعة المحادثة',
@@ -172,7 +180,7 @@ export const arAssistant = {
         },
         free_tier_rate_limited: {
           title: 'نفدت الحصة المجانية',
-          body: 'تتجدد قريبًا. سجّل الدخول بحساب Nous للحصول على حصة أكبر، فهو مجاني.'
+          body: 'سجّل الدخول أو أنشئ حسابًا في Nous Portal للمتابعة، أو اربط مزوّدًا آخر.'
         },
         free_tier_at_capacity: {
           title: 'الفئة المجانية مزدحمة',
@@ -180,7 +188,7 @@ export const arAssistant = {
         },
         free_tier_model_not_free: {
           title: 'هذا النموذج يتطلب تسجيل الدخول',
-          body: 'يستخدم bee.bot النموذج المجاني حاليًا. سجّل الدخول بحساب Nous للوصول إلى نماذج أكثر، فهو مجاني.'
+          body: 'يستخدم Hermes النموذج المجاني حاليًا. سجّل الدخول بحساب Nous للوصول إلى نماذج أكثر، فهو مجاني.'
         },
         free_tier_route: {
           title: 'تعذّر الوصول إلى النموذج المجاني',
@@ -200,7 +208,7 @@ export const arAssistant = {
         },
         session_read_only: {
           title: 'هذه المحادثة للقراءة فقط',
-          body: 'إنها سجلّ محفوظ يستطيع bee.bot عرضه لكن لا يستطيع متابعته، لذا لم تُنفَّذ رسالتك. ابدأ محادثة جديدة لإرسالها.'
+          body: 'إنها سجلّ محفوظ يستطيع Hermes عرضه لكن لا يستطيع متابعته، لذا لم تُنفَّذ رسالتك. ابدأ محادثة جديدة لإرسالها.'
         },
         usage_window: {
           title: 'نفد الاستخدام المضمّن',
@@ -218,7 +226,7 @@ export const arAssistant = {
           title: 'تعذّر الوصول إلى خادم النماذج المحلي',
           body: 'خادم النماذج المحلي لا يعمل بعد: ربما لا يزال قيد التشغيل. أعد المحاولة بعد لحظة، أو انتقل إلى نموذج آخر.',
           bodyNoRetry:
-            'خادم النماذج المحلي متوقف. شغّله من تطبيق bee.bot لسطح المكتب أو عبر `hermes model` في الطرفية، أو انتقل إلى نموذج آخر.'
+            'خادم النماذج المحلي متوقف. شغّله من تطبيق Hermes لسطح المكتب أو عبر `hermes model` في الطرفية، أو انتقل إلى نموذج آخر.'
         }
       },
       errorAuthKinds: {
@@ -254,6 +262,13 @@ export const arAssistant = {
       errorRetryScheduledCancel: 'إلغاء',
       errorStartNewSession: 'بدء جلسة جديدة',
       errorSwitchProvider: 'تبديل المزوّد',
+      errorUpgradePlan: 'ترقية الخطة',
+      errorChooseCompressionModel: 'اختيار نموذج الضغط',
+      errorDataPolicyFreeModel: {
+        title: 'لا يمكن للنماذج المجانية قراءة هذه المحادثة',
+        body: 'تحتوي هذه المحادثة على نتيجة من تطبيق متصل، وقد تتدرّب النماذج المجانية على بياناتك. قم بترقية الخطة لاستخدام نموذج لا يفعل ذلك، أو ابدأ محادثة جديدة دون تلك النتيجة.'
+      },
+      errorConnectProvider: 'استخدام مزوّد آخر',
       errorSignInAgain: provider => `تسجيل الدخول إلى ${provider} مجدداً`,
       errorOauthExpired: provider =>
         `انتهت صلاحية تسجيل دخولك إلى ${provider} أو أُلغي. سجّل الدخول مجدداً لمتابعة المحادثة.`,
@@ -270,7 +285,14 @@ export const arAssistant = {
       copyFullResponse: 'نسخ الرد الكامل',
       readAloudFullResponseHint: 'انقر مع الضغط على Shift: قراءة الرد الكامل بصوت عال',
       contentRefusedNotice: 'رفض فلتر الأمان في النموذج هذه الرسالة — جرّب طلبًا مختلفًا.',
+      failedTurnRetry: {
+        before: 'لم تتم معالجة طلبك. ',
+        action: 'أرسله مرة أخرى',
+        after: ' إذا كنت لا تزال تريدني أن أنفذه.'
+      },
       editMessage: 'تحرير الرسالة',
+      pinPrompts: 'تثبيت الرسائل',
+      unpinPrompts: 'إلغاء تثبيت الرسائل',
       scrollToBottom: 'التمرير إلى الأسفل',
       stop: 'إيقاف',
       restorePrevious: 'استعادة السابق',
@@ -301,23 +323,32 @@ export const arAssistant = {
       allow: 'السماح',
       allowHint: 'حتى إيقاف بيئة العزل',
       denyReason: 'سبب الرفض',
-      denyReasonPlaceholder: 'أخبر bee.bot بالسبب (اختياري)',
+      denyReasonPlaceholder: 'أخبر Hermes بالسبب (اختياري)',
       access: {
         title: 'الوصول إلى المجلد',
         readOnly: 'قراءة فقط',
         readWrite: 'قراءة وكتابة',
         timedOut: folder =>
-          `انتهت مهلة الطلب — لم يُمنح الوصول إلى المجلد ${folder}. اطلب من bee.bot المحاولة مرة أخرى.`,
+          `انتهت مهلة الطلب — لم يُمنح الوصول إلى المجلد ${folder}. اطلب من Hermes المحاولة مرة أخرى.`,
         alwaysTitle: 'السماح دائمًا بهذا المجلد؟',
         alwaysDescription:
-          'تتم إضافة المجلد إلى بيئة العزل لهذا الملف الشخصي. لن يسأل bee.bot عنه مرة أخرى في أي محادثة.'
+          'تتم إضافة المجلد إلى بيئة العزل لهذا الملف الشخصي. لن يسأل Hermes عنه مرة أخرى في أي محادثة.'
       },
       network: {
         title: 'الوصول إلى موقع',
-        timedOut: site => `انتهت مهلة الطلب — لم يُمنح الوصول إلى ${site}. اطلب من bee.bot المحاولة مرة أخرى.`,
+        timedOut: site => `انتهت مهلة الطلب — لم يُمنح الوصول إلى ${site}. اطلب من Hermes المحاولة مرة أخرى.`,
         alwaysTitle: 'السماح دائمًا بهذا الموقع؟',
         alwaysDescription:
-          'تتم إضافة الموقع إلى المواقع المسموح بها لهذا الملف الشخصي. لن يسأل bee.bot عنه مرة أخرى في أي محادثة.'
+          'تتم إضافة الموقع إلى المواقع المسموح بها لهذا الملف الشخصي. لن يسأل Hermes عنه مرة أخرى في أي محادثة.'
+      },
+      device: {
+        title: 'هل تريد التشغيل على حاسوبك؟',
+        allowOnce: 'السماح مرة واحدة',
+        allowSession: 'السماح لهذه المحادثة',
+        deny: 'رفض',
+        badge: 'حاسوبك',
+        badgeHint: 'تم التشغيل على حاسوبك، وليس على جهاز الوكيل.',
+        sendFailed: 'تعذر إرسال إجابتك'
       }
     },
     clarify: {
@@ -347,6 +378,7 @@ export const arAssistant = {
       copyFile: 'نسخ الملف',
       copyPath: 'نسخ المسار',
       failedCalls: (count: number) => `عدد استدعاءات الأدوات الفاشلة: ${count}`,
+      notRecordedCalls: (count: number) => `عدد استدعاءات الأدوات الإضافية غير المسجلة: ${count}`,
       skillActivity: {
         loading: 'جارٍ تحميل المهارة',
         loaded: 'تم تحميل المهارة',
@@ -373,6 +405,12 @@ export const arAssistant = {
       resultUnavailable: 'النتيجة غير متاحة',
       resultInterrupted: 'تمت المقاطعة',
       memoryWriteNoted: 'تم تسجيل كتابة الذاكرة',
+      previewSummary: size => `عرض المعاينة (${size} إجمالاً)`,
+      previewSummaryUnknown: 'عرض المعاينة',
+      showAllOutput: 'عرض الكل',
+      loadingFullOutput: 'جارٍ التحميل…',
+      loadFullOutputFailed: 'تعذر تحميل المخرجات الكاملة',
+      retryLoadFullOutput: 'إعادة المحاولة',
       actions: {
         read: 'قراءة',
         reading: 'جار القراءة',

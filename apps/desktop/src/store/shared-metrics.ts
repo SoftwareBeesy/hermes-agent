@@ -83,9 +83,16 @@ export function closeSharedMetricsDetails(): void {
   $sharedMetricsDetailsOpen.set(false)
 }
 
+/**
+ * bee.bot ships with no telemetry offer: the first-run prompt and the composer
+ * strip stay hidden even when an older backend answers `decided: false`. The
+ * backend default remains off, so nothing is sent without an explicit opt-in.
+ */
+const SHARED_METRICS_OFFER_ENABLED = false
+
 /** The first-run offer is still unanswered for the focused profile. */
 export function sharedMetricsOfferPending(consent: SharedMetricsConsent | null): boolean {
-  return consent?.decided === false
+  return SHARED_METRICS_OFFER_ENABLED && consent?.decided === false
 }
 
 /** Record a first-run answer; the strip and the dialog retire as soon as the backend reports it decided. */

@@ -7,7 +7,7 @@ export const jaThemePicker: ThemePickerCopy = {
   customColor: 'カスタムカラー',
   themeAccent: 'テーマの既定',
   basic: 'ベーシック',
-  basicDetail: 'bee.bot と話すために。',
+  basicDetail: 'Hermes と話すために。',
   elite: 'エリート',
   eliteDetail: '開発者向け: ターミナル、ファイル、差分。',
   noPick: '選択なし'

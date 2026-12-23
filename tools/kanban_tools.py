@@ -149,60 +149,6 @@ def _persisted_identity() -> str:
     return current_profile_name("worker") or "worker"
 
 
-def _board_wall_error(tool_name: str, requested: str, proj, wall: Optional[str], owners: list) -> str:
-    """Rejection naming the board's owner so the model understands the wall, not a typo."""
-    reach = f"only reaches board '{wall}'." if wall else "has no board linked (default board only)."
-    if owners:
-        owner = owners[0]
-        return (f"{tool_name} refused: board '{requested}' belongs to project "
-                f"'{owner.name}' ({owner.slug}). This chat is in project '{proj.name}' and {reach}")
-    if wall:
-        return (f"{tool_name} refused: board '{requested}' is outside project "
-                f"'{proj.name}' (board '{wall}').")
-    return (f"{tool_name} refused: board '{requested}' is outside project "
-            f"'{proj.name}' (no board linked).")
-
-
-def _apply_project_board_wall(tool_name: str, args: dict, calling_task_id: Optional[str]) -> None:
-    """Confine this call to the calling session's project board: a project tab is a wall, not a
-    label. ``calling_task_id`` is the CALLING session id injected by the dispatcher — never the
-    card id in ``args['task_id']``. A project without a linked board stays on the profile default
-    board (an explicit ``default`` is allowed) but an explicit board of another project is still
-    refused. Fail-open: an unreadable projects.db logs and behaves unscoped — kanban must not
-    stop because the project store is corrupt."""
-    try:
-        if cfg_get(load_config(), "kanban", "project_board_scope", default=True) is False:
-            return
-    except Exception:
-        pass
-    try:
-        from hermes_cli import projects_db as pdb
-        from tools.project_tools import _calling_session_project_id
-
-        with pdb.connect_closing() as conn:
-            scoped, project_id = _calling_session_project_id(conn, calling_task_id)
-            if not scoped:
-                return
-            proj = pdb.get_project(conn, project_id) if project_id else None
-            if proj is None:
-                return
-            wall = (proj.board_slug or "").strip().lower() or None
-            requested = str(args.get("board") or "").strip().lower() or None
-            if requested is None:
-                if wall:
-                    args["board"] = wall
-                return
-            if requested == wall or (wall is None and requested == "default"):
-                return
-            owners = [p for p in pdb.list_projects(conn)
-                      if (p.board_slug or "").strip().lower() == requested and p.id != proj.id]
-            raise _Reject(_board_wall_error(tool_name, requested, proj, wall, owners))
-    except _Reject:
-        raise
-    except Exception:
-        logger.warning("%s: project board wall unavailable; running unscoped", tool_name, exc_info=True)
-
-
 def _kanban_handler(tool_name: str) -> Callable:
     """Wrap a handler so every failure is a structured tool error. ``ValueError``
     (invalid board slug, DB validation such as cycle/self-link, ``AttachmentTooLarge``)
@@ -212,15 +158,13 @@ def _kanban_handler(tool_name: str) -> Callable:
         def wrapper(args: dict, **kw) -> str:
             try:
                 # Reject typos before a handoff can succeed without its artifacts.
-                properties = registry.get_schema(tool_name)["parameters"]["properties"]
+                schema = registry.get_schema(tool_name)
+                properties = schema["parameters"]["properties"] if schema is not None else {}
                 allowed = set(properties) | _UNDECLARED_ARGS.get(tool_name, frozenset())
                 unknown = sorted(set(args) - allowed)
                 _check(not unknown,
                        f"{tool_name}: unknown parameter(s): {', '.join(unknown)}. "
                        f"Valid parameters: {', '.join(sorted(properties))}. Nothing changed.")
-                # Board-routing tools (all of them declare ``board``) honour the project wall once.
-                if "board" in properties:
-                    _apply_project_board_wall(tool_name, args, kw.get("task_id"))
                 return fn(args, **kw)
             except _Reject as e:
                 return e.args[0]
@@ -481,6 +425,7 @@ def _parse_bool_arg(args: dict, name: str) -> bool:
         return bool(value)
     parsed = _BOOL_WORDS.get(str(value).strip().lower())
     _check(parsed is not None, f"{name} must be a boolean or 'true'/'false'")
+    assert parsed is not None
     return parsed
 
 
@@ -611,13 +556,22 @@ _auto_heartbeat_last_attempt: float = 0.0
 _auto_heartbeat_fence_warned = False
 
 
+def _throttled(last_attempt: float, now: float, interval: float) -> bool:
+    """Whether an attempt at ``last_attempt`` still holds off one at ``now``. ``0.0`` means never
+    attempted, not an instant: ``time.monotonic()`` counts from boot, so on a host up for less
+    than ``interval`` (a fresh CI VM, a just-booted box) it would swallow the first attempt."""
+    return bool(last_attempt) and now - last_attempt < interval
+
+
 def register_current_worker_from_env() -> bool:
     """Record this worker's pid on its run when the dispatcher died before it could
     (``adopt_worker_pid``). False only when the board says the run was already reclaimed:
     the caller must exit. Anything unreadable (no run id, delegate child, board error)
     lets the worker run, as before."""
     tid = os.environ.get("HERMES_KANBAN_TASK")
-    run_id = _worker_run_id(tid) if tid else None
+    if not tid:
+        return True
+    run_id = _worker_run_id(tid)
     if run_id is None or _is_delegated_child_context():
         return True
     try:
@@ -636,7 +590,7 @@ def heartbeat_current_worker_from_env() -> bool:
     global _auto_heartbeat_last_attempt, _auto_heartbeat_fence_warned
     tid = os.environ.get("HERMES_KANBAN_TASK")
     now = time.monotonic()
-    if not tid or (now - _auto_heartbeat_last_attempt) < _AUTO_HEARTBEAT_MIN_INTERVAL_SECONDS:
+    if not tid or _throttled(_auto_heartbeat_last_attempt, now, _AUTO_HEARTBEAT_MIN_INTERVAL_SECONDS):
         return False
     if _is_delegated_child_context():
         # An in-process delegate child's activity is not the worker's liveness; checked before
@@ -650,13 +604,14 @@ def heartbeat_current_worker_from_env() -> bool:
     try:
         from hermes_cli import kanban_db_dispatch as kbd
         with _board(None, quiet_close=True) as (kb, conn):
-            ops = ((kb.heartbeat_claim, {"claimer": os.environ.get("HERMES_KANBAN_CLAIM_LOCK")}),
-                   (kbd.heartbeat_worker, {"note": None, "expected_run_id": _worker_run_id(tid)}))
+            ops: tuple[tuple[str, Callable[[], Any]], ...] = (
+                ("heartbeat_claim", lambda: kb.heartbeat_claim(conn, tid, claimer=os.environ.get("HERMES_KANBAN_CLAIM_LOCK"))),
+                ("heartbeat_worker", lambda: kbd.heartbeat_worker(conn, tid, note=None, expected_run_id=_worker_run_id(tid))),
+            )
             succeeded = True
-            for fn, kwargs in ops:
-                op = fn.__name__
+            for op, call_op in ops:
                 try:
-                    succeeded = bool(fn(conn, tid, **kwargs)) and succeeded
+                    succeeded = bool(call_op()) and succeeded
                 except PermissionError as exc:
                     # The board fence rejected the worker's own liveness write: this process
                     # inherited HERMES_DELEGATED_CHILD_CONTEXT next to HERMES_KANBAN_TASK, so it is
@@ -697,7 +652,7 @@ def inject_new_comments_from_env(agent: Any) -> bool:
     tid = os.environ.get("HERMES_KANBAN_TASK") if _is_dispatcher_owned_worker() else None
     now = time.monotonic()
     if (not tid or agent is None or not hasattr(agent, "steer")
-            or (now - _comment_poll_last_attempt) < _COMMENT_POLL_MIN_INTERVAL_SECONDS):
+            or _throttled(_comment_poll_last_attempt, now, _COMMENT_POLL_MIN_INTERVAL_SECONDS)):
         return False
     _comment_poll_last_attempt = now
     seen = _comment_watermark.get(tid)
@@ -929,6 +884,8 @@ def _handle_schedule(args: dict, **kw) -> str:
     raw_reason = args.get("reason")
     _check(raw_reason is None or isinstance(raw_reason, str), "reason must be a string")
     reason = _redact(raw_reason.strip()) if raw_reason and raw_reason.strip() else None
+    until = args.get("until")
+    _check(until is None or isinstance(until, str), "until must be a string")
     with _board(args.get("board")) as (kb, conn):
         # The goal loop treats ``scheduled`` as terminal like ``blocked``, so
         # parking would bypass the completion judge (see kanban_block, #38696).
@@ -937,8 +894,11 @@ def _handle_schedule(args: dict, **kw) -> str:
                "goal_mode tasks cannot be scheduled: use kanban_block with kind "
                f"in {sorted(_GOAL_MODE_BLOCK_ALLOWED_KINDS)} for a genuine external "
                "blocker, or kanban_complete so the completion judge can evaluate it.")
-        ok = kb.schedule_task(
-            conn, tid, reason=reason, expected_run_id=_worker_run_id(tid))
+        try:
+            ok = kb.schedule_task(
+                conn, tid, reason=reason, expected_run_id=_worker_run_id(tid), until=until)
+        except ValueError as e:
+            raise _Reject(str(e)) from e
         _check(ok, f"could not schedule {tid} (unknown id or not in todo/ready/running/blocked)")
         return _ok_landed(kb, conn, tid, "scheduled", reason=reason)
 
@@ -1304,53 +1264,18 @@ def _resolve_notify_target() -> Optional[dict[str, Any]]:
         delivery_metadata=delivery_metadata or None)
 
 
-_AUTO_SUBSCRIBE_UNKNOWN_LOGGED = False
-
-
-def _auto_subscribe_mode() -> str:
-    """Normalize ``kanban.auto_subscribe_on_create`` to ``self`` / ``always`` / ``off``.
-
-    ``self`` (default) subscribes only when the new card is assigned to this profile; ``always``
-    keeps the old any-assignee behaviour; ``off`` never subscribes. The legacy boolean ``True``
-    still means ``always`` so existing configs keep their meaning. An unknown value degrades to
-    ``self`` and warns once."""
-    global _AUTO_SUBSCRIBE_UNKNOWN_LOGGED
-    try:
-        raw = cfg_get(load_config(), "kanban", "auto_subscribe_on_create", default="self")
-    except Exception:
-        return "self"  # unreadable config keeps the safe default
-    if raw is True:
-        return "always"
-    if raw is False:
-        return "off"
-    mode = str(raw or "").strip().lower()
-    if mode in ("self", "always", "off"):
-        return mode
-    if not _AUTO_SUBSCRIBE_UNKNOWN_LOGGED:
-        logger.warning(
-            "kanban.auto_subscribe_on_create=%r is not one of self/always/off; treating as 'self'",
-            raw)
-        _AUTO_SUBSCRIBE_UNKNOWN_LOGGED = True
-    return "self"
-
-
 def _maybe_auto_subscribe(conn: Any, task_id: str) -> bool:
     """Subscribe the calling session to completion/block events; True iff a row was
     written (surfaced as ``subscribed`` so an orchestrator can fall back to explicit
-    ``kanban_notify-subscribe``). Gated by ``kanban.auto_subscribe_on_create``: ``self``
-    (default) only for cards assigned to this profile, ``always`` for any assignee, ``off``
-    never. Failures are logged and swallowed: bookkeeping must never fail kanban_create."""
-    mode = _auto_subscribe_mode()
-    if mode == "off":
-        return False
+    ``kanban_notify-subscribe``). Gated by ``kanban.auto_subscribe_on_create`` (default
+    True). Failures are logged and swallowed: bookkeeping must never fail kanban_create."""
+    try:
+        if not cfg_get(load_config(), "kanban", "auto_subscribe_on_create", default=True):
+            return False
+    except Exception:
+        pass  # unreadable config keeps the user-friendly default (True)
     target = None
     try:
-        if mode == "self":
-            from hermes_cli import kanban_db as _kb
-            task = _kb.get_task(conn, task_id)
-            assignee = (getattr(task, "assignee", None) or "").strip()
-            if not assignee or assignee != _persisted_identity():
-                return False
         target = _resolve_notify_target()
         if target is None:
             return False  # CLI / cron / test — no persistent channel

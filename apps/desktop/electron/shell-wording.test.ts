@@ -54,13 +54,13 @@ afterEach(() => {
 
 test('the redesign wording is on until the user rolls the shell back, and follows a later change', () => {
   expect(adoptShellPreference(null)).toBe(true)
-  expect(shellMessages.oauthWindowTitle()).toBe('Sign in to bee.bot')
+  expect(shellMessages.oauthWindowTitle()).toBe('Sign in to Hermes')
 
   expect(adoptShellPreference(CLASSIC)).toBe(false)
-  expect(shellMessages.oauthWindowTitle()).toBe('Sign in to bee.bot gateway')
+  expect(shellMessages.oauthWindowTitle()).toBe('Sign in to Hermes gateway')
 
   expect(adoptShellPreference(REDESIGN)).toBe(true)
-  expect(shellMessages.oauthWindowTitle()).toBe('Sign in to bee.bot')
+  expect(shellMessages.oauthWindowTitle()).toBe('Sign in to Hermes')
 })
 
 describe('classic keeps the main-branch wording', () => {
@@ -70,7 +70,7 @@ describe('classic keeps the main-branch wording', () => {
     const expired = 'Your remote gateway session has expired. Open Settings → Gateway and click "Sign in" again.'
 
     const unsigned =
-      'Remote bee.bot gateway uses OAuth, but you are not signed in. ' +
+      'Remote Hermes gateway uses OAuth, but you are not signed in. ' +
       'Open Settings → Gateway and click "Sign in", or switch back to Local.'
 
     expect(makeReauthRequiredError().message).toBe(expired)
@@ -86,19 +86,19 @@ describe('classic keeps the main-branch wording', () => {
 
     expect(Object.fromEntries(Object.entries(shellMessages).map(([key, message]) => [key, message()]))).toEqual({
       cloudNotSignedIn:
-        'You are not signed in to bee.bot Cloud. Open Settings → Gateway, choose bee.bot Cloud, and sign in.',
-      cloudSessionExpired: 'Your bee.bot Cloud session has expired. Open Settings → Gateway and sign in again.',
+        'You are not signed in to Hermes Cloud. Open Settings → Gateway, choose Hermes Cloud, and sign in.',
+      cloudSessionExpired: 'Your Hermes Cloud session has expired. Open Settings → Gateway and sign in again.',
       nativeSignInTimedOut:
         'Native sign-in timed out. The browser window may not have completed sign-in; open Settings → Gateway and try again.',
-      oauthWindowTitle: 'Sign in to bee.bot gateway',
+      oauthWindowTitle: 'Sign in to Hermes gateway',
       plainTextStoragePrompt: 'confirm the plain-text storage option when prompted in Settings → Gateway, ',
       remoteSessionExpired:
         'Your remote gateway session has expired. Open Settings → Gateway and click "Sign in" again.',
       remoteTokenMissing:
-        'Remote bee.bot gateway is selected, but no session token is saved. ' +
+        'Remote Hermes gateway is selected, but no session token is saved. ' +
         'Open Settings → Gateway and save a token, or switch back to Local.',
       remoteUnsignedOauth:
-        'Remote bee.bot gateway uses OAuth, but you are not signed in. ' +
+        'Remote Hermes gateway uses OAuth, but you are not signed in. ' +
         'Open Settings → Gateway and click "Sign in", or switch back to Local.',
       switchToLocalMode: 'or switch to Local mode in Settings → Gateway. ',
       ticketSessionRejected:
@@ -116,7 +116,7 @@ describe('the redesign points at Settings → Machines', () => {
       'Your remote gateway session has expired. Open Settings → Machines and click "Sign in" again.'
     )
     expect(oauthTicketFailureAuthMessage(false)).toBe(
-      'The remote bee.bot machine uses OAuth, but you are not signed in. ' +
+      'The remote Hermes machine uses OAuth, but you are not signed in. ' +
         'Open Settings → Machines and click "Sign in", or switch back to Local.'
     )
     expect(cloudDownMessage()).toContain('or switch to Local mode in Settings → Machines. ')
@@ -127,11 +127,11 @@ describe('the redesign points at Settings → Machines', () => {
     adoptShellPreference(REDESIGN)
 
     expect(shellMessages.remoteTokenMissing()).toBe(
-      'A remote bee.bot machine is selected, but no session token is saved. ' +
+      'A remote Hermes machine is selected, but no session token is saved. ' +
         'Open Settings → Machines and save a token, or switch back to Local.'
     )
-    expect(shellMessages.oauthWindowTitle()).toBe('Sign in to bee.bot')
-    expect(shellMessages.cloudNotSignedIn()).toContain('Open Settings → Machines, choose bee.bot Cloud')
+    expect(shellMessages.oauthWindowTitle()).toBe('Sign in to Hermes')
+    expect(shellMessages.cloudNotSignedIn()).toContain('Open Settings → Machines, choose Hermes Cloud')
   })
 
   test('with no classic noun in any message, beyond a sign-in session', () => {

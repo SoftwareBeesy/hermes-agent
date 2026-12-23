@@ -83,8 +83,8 @@ export function movePinnedBoard(slug: string, target: string): void {
 export const $introDismissed = atom<boolean>(false)
 
 /** Sub-group the Running lane by assignee (the dashboard's "lanes by
- *  profile"). Persisted. */
-export const $lanesByProfile = atom<boolean>(false)
+ *  profile"). Persisted. On by default so in-progress work reads per bot. */
+export const $lanesByProfile = atom<boolean>(true)
 
 /** Per-lane collapse OVERRIDES (true=collapsed, false=expanded). Absence means
  *  auto: empty lanes collapse to a rail, occupied lanes expand. Persisted. */
@@ -253,7 +253,7 @@ export function bindApi(
   }
 
   persist($introDismissed, INTRO_KEY, false)
-  persist($lanesByProfile, LANES_KEY, false)
+  persist($lanesByProfile, LANES_KEY, true)
   persist($collapsedLanes, COLLAPSED_KEY, {})
 
   eventCursorByBoard.clear()

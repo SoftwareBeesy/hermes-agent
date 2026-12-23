@@ -47,7 +47,6 @@ async function fixture(): Promise<{
   })
   const address = server.address()
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Node's listen() address boundary admits pipes or TCP; this fixture requires TCP.
   if (!address || typeof address === 'string') {
     throw new Error('No fixture port')
   }
@@ -65,7 +64,7 @@ async function fixture(): Promise<{
     bundleEnv: {},
     identity: {
       token: '1234567890abcdef',
-      displayName: 'bee.bot fresh-preview-29',
+      displayName: 'Hermes fresh-preview-29',
       appId: 'chat.nous.hermes.h1234567890abcdef',
       appNamePascal: 'HermesH1234567890abcdef',
       artifactNamePascal: 'HermesH1234567890abcdef',

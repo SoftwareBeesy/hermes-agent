@@ -2,10 +2,10 @@ import type { FirstRunCopy } from './types_first_run'
 
 export const jaFirstRun: FirstRunCopy = {
   guide: {
-    title: 'bee.bot を設定',
+    title: 'Hermes を設定',
     resume: 'セットアップを再開',
     upgradeRequired:
-      'セッションなしのセットアップには、このマシン上の bee.bot の更新が必要です。そのマシンで hermes update を実行し、bee.bot を再起動してから再試行してください。チャットは変更されません。',
+      'セッションなしのセットアップには、このマシン上の Hermes の更新が必要です。そのマシンで hermes update を実行し、Hermes を再起動してから再試行してください。チャットは変更されません。',
     intro: '任意の設定をいくつか選ぶと、いつものチャットを使えます。セットアップで会話が作成されることはありません。',
     appearance: '外観',
     model: 'モデルを選択',
@@ -58,7 +58,7 @@ export const jaFirstRun: FirstRunCopy = {
     notNow: '今はしない'
   },
   intro: {
-    greeting: 'こんにちは、bee.bot です。',
+    greeting: 'こんにちは、Hermes です。',
     plan: 'まずはあなたに合わせて設定しましょう。そのあと、何かすごいものを作りましょう。'
   },
   rerun: {

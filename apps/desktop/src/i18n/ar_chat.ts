@@ -7,11 +7,11 @@ export const arChat = {
     switchingProfileSlow: 'لا يزال الاتصال جاريًا. الرسائل التي ترسلها الآن ستنتظر ثم تُرسل إلى هذا الوكيل.',
     switchProfileFailed: profile => `تعذّر التبديل إلى ${profile}`,
     willSendTo: profile => `سيُرسل إلى ${profile}`,
-    placeholderStarting: 'جار بدء bee.bot...',
+    placeholderStarting: 'جار بدء Hermes...',
     placeholderReconnecting: 'جار إعادة الاتصال...',
     placeholderFollowUp: 'اكتب متابعة...',
     browseAllSessions: 'تصفح كل الجلسات…',
-    newSessionPlaceholders: ['اسأل bee.bot عن شيء...', 'اطلب من bee.bot تنفيذ مهمة...', 'ابدأ محادثة جديدة...'],
+    newSessionPlaceholders: ['اسأل Hermes عن شيء...', 'اطلب من Hermes تنفيذ مهمة...', 'ابدأ محادثة جديدة...'],
     followUpPlaceholders: ['اكتب متابعة...', 'أضف توجيها...', 'اسأل سؤالا آخر...'],
     startVoice: 'بدء الصوت',
     openDirective: 'فتح',
@@ -33,6 +33,7 @@ export const arChat = {
     stopDictation: 'إيقاف الإملاء',
     transcribingDictation: 'جار تفريغ الإملاء',
     voiceControls: 'صوت',
+    sessionControls: 'عناصر تحكم الجلسة',
     voiceDictation: 'إملاء صوتي',
     lookupLoading: 'جار البحث...',
     lookupNoMatches: 'لا توجد نتائج',
@@ -71,7 +72,7 @@ export const arChat = {
       '/journey': 'فتح رسم الذاكرة لعرض المهارات والذكريات عبر الزمن',
       '/queue': 'إضافة طلبات للدور التالي أو عرضها أو تعديلها أو حذفها أو نقلها أو مسحها',
       '/steer': 'إدراج رسالة بعد استدعاء الأداة التالي دون مقاطعة العمل',
-      '/goal': 'تحديد هدف مستمر يعمل عليه bee.bot حتى إنجازه',
+      '/goal': 'تحديد هدف مستمر يعمل عليه Hermes حتى إنجازه',
       '/refine': 'مراجعة هذه المحادثة وحفظ الدروس في الذاكرة أو المهارات',
       '/review': 'تشغيل وكيل فرعي مستقل لمراجعة العمل الذي نوقش',
       '/loop': 'تكرار طلب على فترات منتظمة في هذه الجلسة',
@@ -80,7 +81,7 @@ export const arChat = {
       '/status': 'عرض حالة الجلسة الحالية',
       '/context': 'عرض استخدام السياق وتفاصيله وإحصاءات الضغط ومعدل المعالجة',
       '/whoami': 'عرض صلاحية الوصول إلى أوامر الشرطة المائلة',
-      '/profile': 'تبديل ملف bee.bot الشخصي النشط',
+      '/profile': 'تبديل ملف Hermes الشخصي النشط',
       '/personality': 'اختيار شخصية محددة مسبقًا',
       '/timestamps': 'تبديل الطوابع الزمنية في الرسائل و /history',
       '/diff': 'عرض تغييرات Git في مجلد العمل',
@@ -102,7 +103,7 @@ export const arChat = {
       '/palette': 'فتح لوحة الأوامر',
       '/usage': 'عرض استخدام الرموز وحدود الطلبات؛ reset يسترد إعادة ضبط محفوظة لحدود Codex',
       '/platform': 'إيقاف منصة بوابة متعثرة مؤقتًا أو استئنافها أو عرضها',
-      '/version': 'عرض إصدار bee.bot',
+      '/version': 'عرض إصدار Hermes Agent',
       '/debug': 'تقرير تصحيح الأخطاء (الإصدارات وأسماء مفاتيح الإعداد وأعداد الأخطاء؛ دون نص السجلات): يعرض إشعار الخصوصية أولًا؛ /debug upload يشارك الروابط',
       '/model': 'تبديل نموذج هذه الجلسة'
     },
@@ -119,7 +120,7 @@ export const arChat = {
     attachUrlTitle: 'إرفاق رابط',
     attachUrlDesc: 'أضف رابطا إلى الرسالة.',
     urlPlaceholder: 'https://example.com',
-    urlHintPre: 'سيقرأ bee.bot الرابط ضمن السياق.',
+    urlHintPre: 'سيقرأ Hermes الرابط ضمن السياق.',
     attach: 'إرفاق',
     queued: count => `${count} في الطابور`,
     attachmentOnly: 'إرفاق فقط',
@@ -194,6 +195,8 @@ export const arChat = {
     showStack: 'إظهار لوحة الحالة',
     agents: 'الوكلاء',
     background: count => `${count} في الخلفية`,
+    backgroundTask: 'مهمة في الخلفية',
+    subagent: 'وكيل فرعي',
     goalActive: 'الهدف نشط',
     goalBlocked: 'الهدف متعذر',
     goalDone: 'اكتمل الهدف',
@@ -203,6 +206,7 @@ export const arChat = {
     todos: (done, total) => `المهام ${done}/${total}`,
     previousTodos: (done, total) => `المهام السابقة ${done}/${total}`,
     running: 'قيد التشغيل',
+    tasksRunning: count => (count === 1 ? 'مهمة واحدة قيد التشغيل' : `${count} مهام قيد التشغيل`),
     stop: 'إيقاف',
     dismiss: 'تجاهل',
     exit: code => `خروج ${code}`,
@@ -331,13 +335,17 @@ export const arChat = {
       createPr: 'إنشاء PR',
       openPr: 'فتح PR',
       ghMissing: 'ثبّت GitHub CLI (gh) وسجّل الدخول لفتح طلبات السحب',
-      agentShip: 'اطلب من bee.bot فتح PR',
+      agentShip: 'اطلب من Hermes فتح PR',
       agentShipUnavailable: 'المحادثة التي تملك هذه التغييرات ليست على الشاشة.',
       agentShipPrompt: 'راجع التغييرات الحالية، وأودعها برسالة إيداع تقليدية واضحة، وادفع الفرع، وافتح طلب سحب.',
       newBranch: 'فرع جديد',
       branchOffFrom: base => `فرع جديد من ${base}`,
       switchTo: branch => `التبديل إلى ${branch}`,
       switchFailed: branch => `تعذّر التبديل إلى ${branch}`,
+      branchInFolder: (branch, folder) => `${branch}، مسحوب في ${folder}`,
+      sessionBranches: count => `الفروع: ${count}`,
+      sessionBranchesTitle: 'الفروع التي تعمل عليها هذه المحادثة',
+      mainLane: 'هذه المحادثة',
       worktrees: 'أشجار العمل'
     }
   },
@@ -348,10 +356,10 @@ export const arChat = {
     secretSendFailed: 'فشل إرسال السر',
     sudoTitle: 'مطلوب sudo',
     sudoDesc:
-      'راجع الأمر قبل إدخال كلمة مرور sudo. يحتفظ بها bee.bot في الذاكرة ويمرّرها إلى sudo، لا إلى النموذج، لهذا الأمر ولأي أمر sudo لاحق في هذه الجلسة. لا يزال ناتج الأمر يُرسل إلى النموذج.',
+      'راجع الأمر قبل إدخال كلمة مرور sudo. يحتفظ بها Hermes في الذاكرة ويمرّرها إلى sudo، لا إلى النموذج، لهذا الأمر ولأي أمر sudo لاحق في هذه الجلسة. لا يزال ناتج الأمر يُرسل إلى النموذج.',
     sudoCommandUnavailable: 'لم يقدّم هذا الوكيل الأمر. ألغِ الطلب إذا لم تتمكن من التحقق منه في المحادثة.',
     sudoInstallDesc:
-      'يحتاج bee.bot إلى كلمة مرور sudo لتثبيت حزم Bot Screen (TigerVNC + Xfce) على مضيف البوابة. تُرسل إلى ذلك المضيف فقط.',
+      'يحتاج Hermes إلى كلمة مرور sudo لتثبيت حزم Bot Screen (TigerVNC + Xfce) على مضيف البوابة. تُرسل إلى ذلك المضيف فقط.',
     sudoPlaceholder: 'كلمة المرور',
     secretTitle: 'مطلوب سر',
     secretDesc: 'أدخل القيمة المطلوبة لمتابعة المهمة.',
@@ -366,7 +374,7 @@ export const arChat = {
     vaultSaveSendFailed: 'تعذر حفظ بيانات الدخول',
     vaultSaveTitle: site => `حفظ بيانات الدخول إلى ${site}؟`,
     vaultSaveDesc: origin =>
-      `وصل bee.bot إلى صفحة تسجيل الدخول في ${origin} ولا توجد بيانات دخول محفوظة لها. أدخلها هنا مرة واحدة؛ تُشفَّر على هذا الجهاز وتُملأ في الصفحة مباشرة، ولا يرى النموذج كلمة المرور أبدًا.`,
+      `وصل Hermes إلى صفحة تسجيل الدخول في ${origin} ولا توجد بيانات دخول محفوظة لها. أدخلها هنا مرة واحدة؛ تُشفَّر على هذا الجهاز وتُملأ في الصفحة مباشرة، ولا يرى النموذج كلمة المرور أبدًا.`,
     vaultSaveIdentifierLabel: 'البريد الإلكتروني أو اسم المستخدم',
     vaultSaveIdentifierPlaceholder: 'you@example.com',
     vaultSavePasswordPlaceholder: 'كلمة المرور',
@@ -376,10 +384,10 @@ export const arChat = {
     vaultCodeSendFailed: 'تعذر إرسال الرمز',
     vaultCodeTitle: site => `رمز التحقق لـ ${site}`,
     vaultCodeDesc: site =>
-      `يطلب ${site} رمزًا لمرة واحدة (رسالة نصية أو بريد إلكتروني أو تطبيق مصادقة). أدخله هنا وسيكتبه bee.bot في الصفحة؛ لا يراه النموذج أبدًا.`,
+      `يطلب ${site} رمزًا لمرة واحدة (رسالة نصية أو بريد إلكتروني أو تطبيق مصادقة). أدخله هنا وسيكتبه Hermes في الصفحة؛ لا يراه النموذج أبدًا.`,
     vaultCodeLabel: 'الرمز',
     vaultCodeFootnote:
-      'تلميح: احفظ مفتاح المصادقة مع بيانات الدخول هذه في الإعدادات ← كلمات المرور وتسجيلات الدخول وسيُدخل bee.bot الرموز نيابةً عنك.',
+      'تلميح: احفظ مفتاح المصادقة مع بيانات الدخول هذه في الإعدادات ← كلمات المرور وتسجيلات الدخول وسيُدخل Hermes الرموز نيابةً عنك.',
     vaultCodeSkip: 'تخطٍ',
     vaultCodeConfirm: 'إدخال الرمز'
   },
@@ -396,6 +404,7 @@ export const arChat = {
     emptySlashCommand: 'أمر slash فارغ',
     slashCommandIgnoredTitle: 'لم يتم إرسال الأمر',
     slashCommandIgnoredBody: 'لا يمكن دمج أوامر slash مع المرفقات. أزل المرفق أو أرسل الأمر بشكل منفصل.',
+    steerAttachmentsIgnoredBody: 'لا يمكن للتوجيه أن يحمل مرفقات؛ استخدم /queue أو أرسله بعد انتهاء الدور.',
     desktopCommands: 'أوامر سطح المكتب',
     skillCommandsAvailable: count => `${count} أمر مهارة متاح`,
     warningLine: message => `تحذير: ${message}`,
@@ -411,6 +420,7 @@ export const arChat = {
     setProfileFailed: 'فشل ضبط الملف الشخصي',
     sttDisabled: 'تحويل الكلام إلى نص معطل',
     stopFailed: 'فشل الإيقاف',
+    stopRetry: 'إعادة المحاولة',
     regenerateFailed: 'فشلت إعادة التوليد',
     editFailed: 'فشل التحرير',
     editTurnUnavailable: 'هذه الجولة لم تعد في سجل الخادم (ربما أزيلت بالضغط).',
@@ -458,6 +468,8 @@ export const arChat = {
     openImage: 'فتح الصورة',
     downloadImage: 'تنزيل الصورة',
     savingImage: 'جار حفظ الصورة',
+    previousImage: 'الصورة السابقة',
+    nextImage: 'الصورة التالية',
     zoomIn: 'تكبير',
     zoomOut: 'تصغير',
     resetZoom: 'إعادة تعيين التكبير',
@@ -491,14 +503,14 @@ export const arChat = {
       },
       skills: {
         title: 'علّمه مرة واحدة',
-        text: 'المهارات مجلدات من التعليمات يحمّلها bee.bot عندما يقتضي العمل ذلك.'
+        text: 'المهارات مجلدات من التعليمات يحمّلها Hermes عندما يقتضي العمل ذلك.'
       },
       messaging: {
-        title: 'bee.bot بعيدًا عن مكتبك',
+        title: 'Hermes بعيدًا عن مكتبك',
         text: 'اربطه بـ Telegram وDiscord وSlack وغيرها — الوكيل نفسه والذاكرة نفسها.'
       },
       artifacts: {
-        title: 'كل ما صنعه bee.bot',
+        title: 'كل ما صنعه Hermes',
         text: 'الصور والملفات والروابط من كل الجلسات، مفهرسة في مكان واحد.'
       },
       cron: {
@@ -511,7 +523,7 @@ export const arChat = {
       },
       profiles: {
         title: 'الملفات الشخصية منفصلة',
-        text: 'كل واحد منها bee.bot مستقل — مفاتيحه وذاكرته وجلساته الخاصة.'
+        text: 'كل واحد منها Hermes مستقل — مفاتيحه وذاكرته وجلساته الخاصة.'
       },
       'composer-mentions': {
         title: 'المرفقات والأوامر',

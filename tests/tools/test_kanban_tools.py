@@ -8,6 +8,7 @@ Verifies:
 """
 from __future__ import annotations
 
+import datetime
 import json
 
 import pytest
@@ -440,7 +441,7 @@ def test_schedule_parks_current_worker_with_reason(worker_env):
     from tools import kanban_tools
     from tools.registry import registry
 
-    reason = "SCHEDULED_UNTIL=2026-09-13T00:00:00Z waiting for reconnect"
+    reason = "waiting for reconnect"
     entry = registry.get_entry("kanban_schedule")
     assert entry is not None and entry.toolset == "kanban"
     out = json.loads(entry.handler({"reason": reason}))
@@ -457,6 +458,37 @@ def test_schedule_parks_current_worker_with_reason(worker_env):
             event.kind == "scheduled" and event.payload == {"reason": reason}
             for event in kb.list_events(conn, worker_env)
         )
+
+
+def test_schedule_until_persists_deadline(worker_env):
+    from hermes_cli import kanban_db as kb
+    from hermes_cli import kanban_db_connect as kbc
+    from tools import kanban_tools as kt
+
+    stamp = "2000-01-01T00:00:00Z"
+    out = json.loads(kt._handle_schedule({"reason": "vendor", "until": stamp}))
+
+    assert out["ok"] is True
+    with kbc.connect() as conn:
+        task = kb.get_task(conn, worker_env)
+        expected = int(datetime.datetime.fromisoformat(stamp).timestamp())
+        assert (task.status, task.scheduled_until) == ("scheduled", expected)
+        # The persisted deadline is live: one recompute pass wakes the park.
+        kb.recompute_ready(conn)
+        task = kb.get_task(conn, worker_env)
+        assert (task.status, task.scheduled_until) == ("ready", None)
+
+
+def test_schedule_rejects_unparseable_until(worker_env):
+    from hermes_cli import kanban_db as kb
+    from hermes_cli import kanban_db_connect as kbc
+    from tools import kanban_tools as kt
+
+    out = json.loads(kt._handle_schedule({"until": "next tuesday"}))
+
+    assert "unparseable until" in out["error"]
+    with kbc.connect() as conn:
+        assert kb.get_task(conn, worker_env).status == "running"
 
 
 def test_schedule_rejects_invalid_reason_and_unowned_contexts(monkeypatch, worker_env):
@@ -1120,7 +1152,7 @@ def test_create_subscribes_gateway_session(monkeypatch, worker_env):
 
     out = kt._handle_create({
         "title": "auto-sub gateway",
-        "assignee": "test-worker",
+        "assignee": "peer",
     })
     d = json.loads(out)
     assert d["ok"] is True
@@ -1154,7 +1186,7 @@ def test_create_subscribes_tui_session_via_session_key(monkeypatch, worker_env):
 
     out = kt._handle_create({
         "title": "auto-sub tui",
-        "assignee": "test-worker",
+        "assignee": "peer",
     })
     d = json.loads(out)
     assert d["ok"] is True
@@ -1213,7 +1245,7 @@ def test_create_tui_subscription_binds_to_live_session_after_compaction_fork(mon
 
     out = kt._handle_create({
         "title": "auto-sub tui post-fork",
-        "assignee": "default",
+        "assignee": "peer",
     })
     d = json.loads(out)
     assert d["ok"] is True
@@ -1312,7 +1344,7 @@ def test_maybe_auto_subscribe_swallows_add_notify_sub_failure(monkeypatch, worke
 
     out = kt._handle_create({
         "title": "auto-sub tolerates add_notify_sub failure",
-        "assignee": "test-worker",
+        "assignee": "peer",
     })
     d = json.loads(out)
     assert d["ok"] is True, d

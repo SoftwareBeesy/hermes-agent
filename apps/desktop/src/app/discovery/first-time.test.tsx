@@ -3,6 +3,7 @@ import { MemoryRouter, Route } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $apiRequestScope } from '@/api/client'
+import { en } from '@/i18n/en'
 import { $artifactRegistry, upsertArtifact } from '@/store/artifacts'
 import { $cronJobs } from '@/store/cron'
 import { bindDesktopMetrics, resetDesktopMetricsForTests } from '@/store/desktop-metrics'
@@ -123,7 +124,7 @@ afterEach(() => {
 })
 
 describe('the first-time splash in the shell', () => {
-  it('appears over an inert chat for a new install, and not for someone who used bee.bot before', () => {
+  it('appears over an inert chat for a new install, and not for someone who used Hermes before', () => {
     renderShell()
     expect(splash()).toBeNull()
 
@@ -324,7 +325,7 @@ describe('the first-time splash in the shell', () => {
     await vi.waitFor(() => expect(next.ownerDocument.activeElement).toBe(next))
   })
 
-  it('makes it yours: eight colours, light or dark and the artworks, as radio groups that change the app at once', () => {
+  it('makes it yours: auto, light or dark, and the artworks, as radio groups that change the app at once', () => {
     window.localStorage.setItem('hermes-boot-color-scheme', 'dark')
     const disposeArtwork = installArtworkAttributes(window.document.createElement('html'))
     renderShell()
@@ -340,8 +341,12 @@ describe('the first-time splash in the shell', () => {
     fireEvent.click(within(colors).getByRole('radio', { name: copy.splash.theme.colors.cyan }))
     expect($portalAccent.get()).toBe('cyan')
 
-    const mode = screen.getByRole('group', { name: copy.splash.theme.mode })
-    fireEvent.click(within(mode).getByRole('radio', { name: copy.splash.theme.dark }))
+    const mode = screen.getByRole('group', { name: en.settings.appearance.colorMode })
+    // A new install has never picked: Auto (follow the OS) is the pick on screen.
+    expect(
+      (within(mode).getByRole('radio', { name: en.settings.modeOptions.system.label }) as HTMLInputElement).checked
+    ).toBe(true)
+    fireEvent.click(within(mode).getByRole('radio', { name: en.settings.modeOptions.dark.label }))
     expect(window.document.documentElement.classList.contains('dark')).toBe(true)
 
     const spacing = screen.getByRole('group', { name: 'Spacing' })
@@ -363,7 +368,7 @@ describe('the first-time splash in the shell', () => {
     expect(within(artworks).getByText(copy.splash.theme.artwork.selected)).toBeTruthy()
 
     // Light offers only what it draws (+ No background).
-    fireEvent.click(within(mode).getByRole('radio', { name: copy.splash.theme.light }))
+    fireEvent.click(within(mode).getByRole('radio', { name: en.settings.modeOptions.light.label }))
     expect(
       within(screen.getByRole('group', { name: copy.splash.theme.artwork.title })).getAllByRole('radio')
     ).toHaveLength(3)
@@ -419,7 +424,7 @@ describe('the first-time splash in the shell', () => {
 })
 
 describe('the tray for a first-timer', () => {
-  it('carries sign up with the bell’s dot while it is required, then Meet bee.bot once the splash was seen', () => {
+  it('carries sign up with the bell’s dot while it is required, then Meet Hermes once the splash was seen', () => {
     $visitorAccess.set(SIGN_UP)
     renderShell()
     const bell = screen.getByRole('button', { name: tray.title })
@@ -442,7 +447,7 @@ describe('the tray for a first-timer', () => {
     expect($firstTimeSplash.get()).toBe('reopened')
   })
 
-  it('keeps a way back to Meet bee.bot after its row is cleared', () => {
+  it('keeps a way back to Meet Hermes after its row is cleared', () => {
     renderShell()
     settle([])
     fireEvent.keyDown(window, { key: 'Escape' })
@@ -486,6 +491,27 @@ describe('a newcomer’s landing as they settle in (Onboarding 03)', () => {
   }
 
   const heading = () => screen.getByRole('heading', { level: 1 }).textContent
+
+  it('greets a fresh install in two lines, the agent named in the heading', () => {
+    $guidanceLedger.set({ renameSplash: 'not_applicable' })
+    const { container } = renderLanding()
+
+    expect(heading()).toBe('Welcome to Hermes Agent')
+    expect(screen.getByText('What would you like your agent to work on?')).toBeTruthy()
+    // The retired eyebrow would be a redundant third line: the name is the heading's own last words.
+    expect(container.querySelector('.discovery-welcome-eyebrow')).toBeNull()
+    expect(container.querySelectorAll('.discovery-landing-greeting > *')).toHaveLength(1)
+  })
+
+  it('names the hosted Portal in the heading where sign up is required', () => {
+    $visitorAccess.set(SIGN_UP)
+    $guidanceLedger.set({ renameSplash: 'not_applicable' })
+    const { container } = renderLanding()
+
+    expect(heading()).toBe('Welcome to Hermes Portal')
+    expect(screen.getByText(copy.landing.subtitleRetired)).toBeTruthy()
+    expect(container.querySelector('.discovery-welcome-eyebrow')).toBeNull()
+  })
 
   it('says Welcome back after a first task (C4, C5)', () => {
     $guidanceLedger.set({ renameSplash: 'not_applicable', finishedTaskChats: ['a'] })
@@ -682,7 +708,7 @@ describe('the composer while sign up is required', () => {
 })
 
 describe('a message held until sign up', () => {
-  it('shows the message and bee.bot’ local answer, with sign up', () => {
+  it('shows the message and Hermes’ local answer, with sign up', () => {
     $visitorAccess.set(SIGN_UP)
     holdPrompt('Compare the top 5 standing desks')
     const assign = vi.fn()

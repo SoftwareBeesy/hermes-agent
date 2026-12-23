@@ -183,13 +183,13 @@ export function createMinimizeToTray(options: Options) {
             height: process.platform === 'darwin' ? 18 : 24
           })
         )
-        tray.setToolTip('bee.bot')
+        tray.setToolTip('Hermes')
         tray.setContextMenu(
           Menu.buildFromTemplate([
-            { label: 'Show bee.bot', click: restore },
+            { label: 'Show Hermes', click: restore },
             { type: 'separator' },
             // Do not bypass the ordinary active-work confirmation or teardown.
-            { label: 'Quit bee.bot', click: () => app.quit() }
+            { label: 'Quit Hermes', click: () => app.quit() }
           ])
         )
 

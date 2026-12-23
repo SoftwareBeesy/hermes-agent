@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $apiRequestScope } from '@/api/client'
@@ -68,7 +69,7 @@ describe('who gets which splash', () => {
     expect($newcomer.get()).toBe(true)
   })
 
-  it('someone who used bee.bot before gets the rename splash, never the first-time splash', () => {
+  it('someone who used Hermes before gets the rename splash, never the first-time splash', () => {
     settle('existing')
 
     expect($renameSplash.get()).toBe('shown')

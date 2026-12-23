@@ -29,7 +29,7 @@ afterEach((): void => {
 function app(): AppAdapter {
   return {
     version: '0.99.0',
-    name: 'bee.bot',
+    name: 'Hermes',
     isPackaged: true,
     appUpdateConfigPath: path.join(dir, 'app-update.yml'),
     userDataPath: dir,
@@ -89,7 +89,7 @@ function crossDevice(): void {
   })
 }
 
-it('replaces an unversioned AppImage in place and relaunches it through bee.bot, not a direct spawn', () => {
+it('replaces an unversioned AppImage in place and relaunches it through Hermes, not a direct spawn', () => {
   const { old, installed, relaunch, errors } = install('Hermes.AppImage', 'Hermes-0.99.1-linux-arm64.AppImage')
   expect(errors).toEqual([])
   expect(installed).toBe(true)

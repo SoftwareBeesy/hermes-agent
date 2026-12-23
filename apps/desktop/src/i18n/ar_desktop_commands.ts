@@ -26,7 +26,7 @@ export const arDesktopCommands = {
   historyHeader: (count: string) => `سجل المحادثة (${count} رسالة):`,
   historyEmpty: 'لا توجد رسائل بعد.',
   historyYou: 'أنت',
-  historyHermes: 'bee.bot',
+  historyHermes: 'Hermes',
   saveUsage: 'الاستخدام: /save [json|md|html] [filename] [redact]',
   backupUsage: 'الاستخدام: /backup export [profile] | /backup import — يعمل /backup snapshot في الطرفية',
   saveLegacyRefused:

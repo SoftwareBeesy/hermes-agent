@@ -35,7 +35,6 @@ interface RosterContentProps {
   showHiddenRows: boolean
   hiddenGatewaySections: ReturnType<typeof deriveRosterPresentation>['hiddenGatewaySections']
   renderBotRow: (bot: RosterRow, keyPrefix?: string) => ReactNode
-  renderPinnedBand: ReturnType<typeof rosterSectionRenderers>['renderPinnedBand']
   renderGroupChatSection: ReturnType<typeof rosterSectionRenderers>['renderGroupChatSection']
   renderGatewaySection: ReturnType<typeof rosterSectionRenderers>['renderGatewaySection']
   renderUserSections: ReturnType<typeof rosterSectionRenderers>['renderUserSections']
@@ -67,7 +66,6 @@ export function renderRosterContent({
   showHiddenRows,
   hiddenGatewaySections,
   renderBotRow,
-  renderPinnedBand,
   renderGroupChatSection,
   renderGatewaySection,
   renderUserSections,
@@ -131,7 +129,6 @@ export function renderRosterContent({
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-slot="bots-roster">
           <div className="grid w-full min-w-0 gap-0.5 px-1.5 pb-2">
-            {renderPinnedBand()}
             {showGatewaySections
               ? [
                   sortedGroupRows.length ? renderGroupChatSection() : null,

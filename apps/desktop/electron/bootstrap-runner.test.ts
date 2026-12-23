@@ -29,7 +29,7 @@ test('runBootstrap bails immediately when the signal is already aborted', async 
   const controller = new AbortController()
   controller.abort()
 
-  const events = []
+  const events: Array<{ type: string; error?: string }> = []
 
   const result = await runBootstrap({
     installStamp: null,
@@ -44,7 +44,7 @@ test('runBootstrap bails immediately when the signal is already aborted', async 
   // Cancelled before any install script is spawned.
   assert.deepEqual(result, { ok: false, cancelled: true })
   assert.ok(
-    events.some(ev => ev.type === 'failed' && /cancelled/i.test(ev.error)),
+    events.some(ev => ev.type === 'failed' && /cancelled/i.test(ev.error ?? '')),
     'should emit a cancelled failure event'
   )
 })
@@ -159,7 +159,7 @@ test('resolveInstallScript downloads fallback stamps by branch instead of zero c
     fs.mkdirSync(path.dirname(cached), { recursive: true })
     fs.writeFileSync(cached, 'stale branch installer\n')
 
-    const refs = []
+    const refs: string[] = []
 
     const result = await resolveInstallScript({
       installStamp: { commit: ZERO_COMMIT, branch: 'main' },
@@ -194,7 +194,7 @@ test('resolveInstallScript refreshes the live branch for an existing checkout', 
     fs.mkdirSync(path.dirname(cached), { recursive: true })
     fs.writeFileSync(cached, 'stale installer\n')
 
-    const refs = []
+    const refs: string[] = []
 
     const result = await resolveInstallScript({
       installStamp: { commit, branch: 'main' },
@@ -229,7 +229,7 @@ test('resolveInstallScript refreshes an immutable-pin cache on a fresh install',
     fs.mkdirSync(path.dirname(cached), { recursive: true })
     fs.writeFileSync(cached, 'stale installer\n')
 
-    const refs = []
+    const refs: string[] = []
 
     const result = await resolveInstallScript({
       installStamp: { commit, branch: 'main' },
@@ -287,7 +287,7 @@ test('resolveInstallScript fails closed instead of executing an installed stale 
 test('installer log lines reach the emitter without escape sequences; \\r redraws keep the last frame', () => {
   assert.equal(cleanInstallerLogLine('\u001b[0;32m✓\u001b[0m Detected: macos (macos)'), '✓ Detected: macos (macos)')
   assert.equal(cleanInstallerLogLine('\u001b[2K\u001b[1GCloning repository…\u001b[K'), 'Cloning repository…')
-  assert.equal(cleanInstallerLogLine('\u001b]0;hermes\u0007Installing bee.bot'), 'Installing bee.bot')
+  assert.equal(cleanInstallerLogLine('\u001b]0;hermes\u0007Installing Hermes'), 'Installing Hermes')
   assert.equal(cleanInstallerLogLine('\r 12%\r 67%\r100%\u001b[K'), '100%')
   assert.equal(cleanInstallerLogLine('Resolving dependencies…\r'), 'Resolving dependencies…')
   // Only-escape frames drop entirely, so the caller emits nothing for them.

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,7 +26,7 @@ import {
 markOnboardingDecided()
 
 const NOT_CONNECTED =
-  'bee.bot is not connected to any AI provider yet. Run `hermes model` to pick one, or `hermes auth add <provider>`.'
+  'Hermes is not connected to any AI provider yet. Run `hermes model` to pick one, or `hermes auth add <provider>`.'
 
 function baseState(overrides: Partial<DesktopOnboardingState> = {}): DesktopOnboardingState {
   return {
@@ -221,7 +222,7 @@ describe('refreshOnboarding', () => {
       if (method === 'setup.runtime_check') {
         return {
           ok: false,
-          error: 'bee.bot is not connected to any AI provider yet. Run `hermes model` to pick one.'
+          error: 'Hermes is not connected to any AI provider yet. Run `hermes model` to pick one.'
         } as never
       }
 

@@ -1,7 +1,6 @@
-import { JsonRpcGatewayError } from '@hermes/shared'
+// @vitest-environment jsdom
+import { JsonRpcGatewayError, LIVENESS_REPROBE_DELAY_MS } from '@hermes/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-import { LIVENESS_REPROBE_DELAY_MS } from '@/lib/gateway-liveness-policy'
 
 // Connection lifecycle for registry-scoped secondary gateways:
 //
@@ -782,7 +781,7 @@ describe('secondary stalled-dial budget', () => {
     // as they cross the IPC boundary. Each re-dial spawns another `hermes gateway ensure`.
     for (const permanent of [
       "Error invoking remote method 'hermes:connection:get-for': Error: Gateway incompatible (runtime_protocol). Use hermes gateway status for recovery.",
-      'hermes gateway ensure produced no result (exit 2): invalid choice. Update bee.bot or check the profile, then retry.',
+      'hermes gateway ensure produced no result (exit 2): invalid choice. Update Hermes or check the profile, then retry.',
       'Invalid local gateway endpoint'
     ]) {
       closeSecondaryGateways()
@@ -816,9 +815,9 @@ describe('secondary stalled-dial budget', () => {
       .fn()
       .mockResolvedValueOnce(descriptorFor('homelab', 'bot-a'))
       .mockRejectedValueOnce(stalled)
-      .mockRejectedValueOnce(new Error('Failed to connect to bee.bot gateway'))
+      .mockRejectedValueOnce(new Error('Failed to connect to Hermes gateway'))
       .mockRejectedValueOnce(stalled)
-      .mockRejectedValueOnce(new Error('Failed to connect to bee.bot gateway'))
+      .mockRejectedValueOnce(new Error('Failed to connect to Hermes gateway'))
       .mockRejectedValue(stalled)
 
     installDesktop({ getConnectionFor })
@@ -887,7 +886,7 @@ describe('secondary stalled-dial budget', () => {
     const getConnectionFor = vi
       .fn()
       .mockResolvedValueOnce(descriptorFor('homelab', 'bot-a'))
-      .mockRejectedValueOnce(new Error('Failed to connect to bee.bot gateway'))
+      .mockRejectedValueOnce(new Error('Failed to connect to Hermes gateway'))
 
     installDesktop({ getConnectionFor })
 

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 
 // Cold launches must re-evaluate persisted state; a static import would reuse
@@ -33,41 +34,36 @@ afterEach(() => {
   vi.resetModules()
 })
 
-it('boots the portal shell when no choice is stored', async () => {
+it('boots the classic shell while the redesign is off release', async () => {
   const { $portalPreferred, $portalShell } = await launch()
-  expect($portalPreferred.get()).toBe(true)
-  expect($portalShell.get()).toBe(true)
+  expect($portalPreferred.get()).toBe(false)
+  expect($portalShell.get()).toBe(false)
+  expect(paintedShell()).toBeNull()
 })
 
-it('keeps an explicit classic rollback across launches and can restore the portal shell', async () => {
-  const first = await launch()
-  first.setPortalPreferred(false)
-  const next = await launch()
-  expect(next.$portalPreferred.get()).toBe(false)
-  next.setPortalPreferred(true)
-  const restored = await launch()
-  expect(restored.$portalPreferred.get()).toBe(true)
+it('ignores a stored portal opt-in while the redesign is off release', async () => {
+  localStorage.setItem(shellKey, 'true')
+  const { $portalPreferred, $portalShell } = await launch()
+  expect($portalPreferred.get()).toBe(false)
+  expect($portalShell.get()).toBe(false)
+  expect(paintedShell()).toBeNull()
+  expect(localStorage.getItem(shellKey)).toBe('true')
 })
 
-it('marks <html> on load and follows runtime toggles both ways; classic leaves no shell attribute', async () => {
+it('honors a stored classic rollback', async () => {
   localStorage.setItem(shellKey, 'false')
-  const classic = await launch()
-  expect(paintedShell()).toBeNull()
-  classic.setPortalPreferred(true)
-  expect(paintedShell()).toBe('portal')
-  classic.setPortalPreferred(false)
-  expect(paintedShell()).toBeNull()
-
-  localStorage.removeItem(shellKey)
-  await launch()
-  expect(paintedShell()).toBe('portal')
+  const { $portalPreferred, $portalShell } = await launch()
+  expect($portalPreferred.get()).toBe(false)
+  expect($portalShell.get()).toBe(false)
 })
 
-it('keeps the popped-out Browser window classic without changing the preference', async () => {
-  const browser = await launch('?win=browser&tab=t1')
-  expect(browser.$portalPreferred.get()).toBe(true)
-  expect(browser.$portalShell.get()).toBe(false)
-  expect(paintedShell()).toBeNull()
+it('previews the redesign with ?shell=redesign while off release without overwriting the stored choice', async () => {
+  localStorage.setItem(shellKey, 'false')
+  const preview = await launch('?shell=redesign')
+  expect(preview.$portalPreferred.get()).toBe(true)
+  expect(preview.$portalShell.get()).toBe(true)
+  expect(paintedShell()).toBe('portal')
+  expect(localStorage.getItem(shellKey)).toBe('false')
 })
 
 it('forces classic for this load with ?shell=classic without overwriting the stored choice', async () => {
@@ -83,50 +79,23 @@ it('forces classic for this load with ?shell=classic without overwriting the sto
   expect(localStorage.getItem(shellKey)).toBe('false')
 })
 
-it('forces the redesign with ?shell=redesign without overwriting a stored rollback', async () => {
-  localStorage.setItem(shellKey, 'false')
-  const forced = await launch('?shell=redesign')
-  expect(forced.$portalPreferred.get()).toBe(true)
-  expect(forced.$portalShell.get()).toBe(true)
-  expect(paintedShell()).toBe('portal')
-  expect(localStorage.getItem(shellKey)).toBe('false')
-})
-
-it('lets an explicit Settings flip escape a forced classic instead of snapping back', async () => {
-  localStorage.setItem(shellKey, 'true')
-  const forced = await launch('?shell=classic')
-  expect(forced.$portalPreferred.get()).toBe(false)
-
-  forced.setPortalPreferred(true)
-  expect(forced.$portalPreferred.get()).toBe(true)
-  expect(forced.$portalShell.get()).toBe(true)
-  expect(paintedShell()).toBe('portal')
-  expect(localStorage.getItem(shellKey)).toBe('true')
-})
-
-it('lets an explicit Settings flip turn off a forced redesign', async () => {
-  localStorage.setItem(shellKey, 'false')
-  const forced = await launch('?shell=redesign')
-  expect(forced.$portalPreferred.get()).toBe(true)
-
-  forced.setPortalPreferred(false)
-  expect(forced.$portalPreferred.get()).toBe(false)
-  expect(forced.$portalShell.get()).toBe(false)
+it('keeps the popped-out Browser window classic', async () => {
+  const browser = await launch('?win=browser&tab=t1')
+  expect(browser.$portalShell.get()).toBe(false)
   expect(paintedShell()).toBeNull()
-  expect(localStorage.getItem(shellKey)).toBe('false')
 })
 
-it('renders the redesign in the chromeless HUD window, and classic there once it is rolled back', async () => {
+it('keeps the HUD classic while off release, and the forced preview still paints the redesign', async () => {
   const hud = await launch('?win=hud')
-  expect(hud.$portalShell.get()).toBe(true)
-  expect(paintedShell()).toBe('portal')
-
-  hud.setPortalPreferred(false)
   expect(hud.$portalShell.get()).toBe(false)
   expect(paintedShell()).toBeNull()
+
+  const preview = await launch('?win=hud&shell=redesign')
+  expect(preview.$portalShell.get()).toBe(true)
+  expect(paintedShell()).toBe('portal')
 })
 
-it('defaults off and ignores stored opt-in when PORTAL_SHELL_RELEASE_ENABLED is false', async () => {
+it('falls back to classic when PORTAL_SHELL_RELEASE_ENABLED is false but keeps the forced preview', async () => {
   const { resolvePortalPreferred, rendersPortalShell } = await launch()
 
   expect(resolvePortalPreferred(null, null, false)).toBe(false)

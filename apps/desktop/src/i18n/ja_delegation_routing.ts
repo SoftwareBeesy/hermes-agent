@@ -20,7 +20,7 @@ export const jaDelegationRouting: DelegationRoutingTranslations = {
   pluginMissing: 'モデルルートとプロファイルルートは Advanced Delegation プラグインが提供します。',
   pluginDisabled: 'Advanced Delegation はインストール済みですが、このプロファイルではオフです。',
   pluginNotLoaded:
-    'Advanced Delegation はオンですが、bee.bot がまだ読み込んでいません。完了するには bee.bot を再起動してください。',
+    'Advanced Delegation はオンですが、Hermes がまだ読み込んでいません。完了するには Hermes を再起動してください。',
   installPlugin: 'プラグインをインストール',
   installUnavailable:
     'Advanced Delegation はまだプラグインカタログにありません。スキルとツール › プラグイン からインストールしてください。',
@@ -29,11 +29,11 @@ export const jaDelegationRouting: DelegationRoutingTranslations = {
   modeFailed: 'サブエージェントのルーティングを変更できませんでした',
   loadFailed: 'サブエージェントのルーティングを読み込めませんでした',
   blockedPill: '動作していません',
-  blockedDetail: 'このモードが保存されているため、bee.bot は黙って既定を使わず、すべてのサブエージェントを拒否します。',
+  blockedDetail: 'このモードが保存されているため、Hermes は黙って既定を使わず、すべてのサブエージェントを拒否します。',
   blockedMissing: 'Advanced Delegation をインストールするまで、サブエージェントは起動しません。',
   blockedDisabled: 'このプロファイルで Advanced Delegation をオンにするまで、サブエージェントは起動しません。',
   blockedNotLoaded:
-    'bee.bot が Advanced Delegation を読み込むまで、サブエージェントは起動しません。bee.bot を再起動して完了してください。',
+    'Hermes が Advanced Delegation を読み込むまで、サブエージェントは起動しません。Hermes を再起動して完了してください。',
   blockedUnavailable: label =>
     `${label} がここで動作できるようになるまで、サブエージェントは起動しません。そのプラグインは動作できないと報告しています。`,
   blockedUnregistered: name =>
@@ -81,6 +81,10 @@ export const jaDelegationRouting: DelegationRoutingTranslations = {
   daybreakUnlisted: 'このモデルはお使いのアカウントで Daybreak の対象外です。オフにするか別のモデルを選んでください。',
   daybreakNeedsPlugin:
     'お使いの Advanced Delegation プラグインはまだ Daybreak ルートに対応していません。更新するか、オフにしてください。',
+  contextLabel: 'コンテキスト',
+  contextStandard: '標準',
+  contextExtended: (size: string) => `拡張 (${size})`,
+  contextHint: 'このルートだけで大きなコンテキストウィンドウを使います。1ターンあたりのプラン消費が増えます。',
   optional: '任意',
   errors: { required: '必須', spaces: 'スペースは使えません', duplicate: 'この名前は別のルートで使われています' },
   saveRoute: 'ルートを保存',

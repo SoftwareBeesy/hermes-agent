@@ -89,7 +89,10 @@ vi.mock('@xterm/addon-webgl', () => ({
 vi.mock('./links', () => ({ terminalLinkHandler: {}, terminalWebLinksAddon: () => ({}) }))
 vi.mock('./buffer', () => ({ makeTerminalReader: () => () => '', registerTerminalReader: () => () => {} }))
 vi.mock('./terminal-context-menu', () => ({ registerTerminalContextMenu: () => () => {} }))
-vi.mock('./terminal-font', () => ({ prepareTerminalFontFamily: async () => 'monospace' }))
+vi.mock('./terminal-font', () => ({
+  prepareTerminalFontFamily: async () => 'monospace',
+  scaledTerminalFontSize: () => 11
+}))
 vi.mock('./use-terminal-font', () => ({ useTerminalFontController: () => emulator }))
 vi.mock('@/themes/context', () => ({ useTheme: () => ({ renderedMode: 'dark', theme: {}, themeName: 'test' }) }))
 
@@ -390,7 +393,7 @@ it('keeps a signed-out tab and says to sign in again instead of reconnecting', a
   act(() => Socket.instances[0].close(4401, 'signed out'))
 
   await waitFor(() => expect(screen.getByText('closed')).toBeTruthy())
-  expect(emulator.output).toMatch(/Signed out of bee\.bot\. Sign this browser in again/)
+  expect(emulator.output).toMatch(/Signed out of Hermes\. Sign this browser in again/)
   expect(emulator.output).not.toMatch(/Reconnecting/)
   expect(Socket.instances).toHaveLength(1)
   expect($terminals.get().some(tab => tab.id === id)).toBe(true)

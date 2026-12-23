@@ -51,7 +51,7 @@ test('focuses a live primary window for a normal second launch', () => {
     isDestroyed: () => false
   }
 
-  let focusedWindow = null
+  let focusedWindow: typeof liveWindow | null = null
 
   ensureMainWindow(liveWindow, {
     isReady: true,
@@ -173,7 +173,7 @@ function pendingMovePrompt(): {
         })
       }) as never
     },
-    appName: 'bee.bot',
+    appName: 'Hermes Agent',
     isPackaged: true,
     installStamp: { payload: 'bundled', updateMechanism: 'electron-updater' },
     platform: 'darwin',
@@ -208,8 +208,8 @@ test('a second launch opens no window behind the Applications move prompt, and o
     })
 
   await prompt.shown
-  secondLaunch(['bee.bot'])
-  secondLaunch(['bee.bot', 'hermes://session/abc', '--close-preview'])
+  secondLaunch(['Hermes Agent'])
+  secondLaunch(['Hermes Agent', 'hermes://session/abc', '--close-preview'])
   assert.deepEqual(created, [])
   // Links still go to handleDeepLink, which queues them until the renderer is ready.
   assert.deepEqual(links, ['hermes://close-preview', 'hermes://session/abc'])
@@ -218,10 +218,10 @@ test('a second launch opens no window behind the Applications move prompt, and o
   prompt.answer(1)
   launchGuard = await prompt.result
   assert.equal(launchGuard.action, 'continue')
-  secondLaunch(['bee.bot'])
+  secondLaunch(['Hermes Agent'])
   assert.deepEqual(created, ['window'])
 
   launchGuard = { action: 'relaunching', location: 'read-only-volume' }
-  secondLaunch(['bee.bot'])
+  secondLaunch(['Hermes Agent'])
   assert.deepEqual(created, ['window'])
 })

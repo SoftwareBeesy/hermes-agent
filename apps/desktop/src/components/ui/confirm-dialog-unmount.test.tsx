@@ -79,36 +79,3 @@ test('a confirm that unmounts the dialog before it resolves never arms the close
   expect(onClose).not.toHaveBeenCalled()
   vi.useRealTimers()
 })
-
-// The unmount cleanup above only runs when React tears the tree down. A jsdom
-// that dies first leaves the close timer armed; it then comes due with no
-// `window`, and onClose dispatches a React update that reads it:
-//   ReferenceError: window is not defined
-// closeAfter guards at the fire point instead of only in cleanup, so the timer
-// is a no-op once `window` is gone.
-test('does not close into a dead window when the close timer outlives jsdom', async () => {
-  vi.useFakeTimers()
-  const onClose = vi.fn()
-  const onConfirm = vi.fn()
-
-  render(<ConfirmDialog confirmLabel="Delete" onClose={onClose} onConfirm={onConfirm} open title="Delete session" />)
-
-  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-  await Promise.resolve()
-  await Promise.resolve()
-  expect(onConfirm).toHaveBeenCalled()
-
-  // Flush the zero-delay effects Radix leaves pending while `window` is still
-  // alive, then drop `window` out from under the close timer before it comes
-  // due, as a torn-down jsdom would.
-  vi.advanceTimersByTime(0)
-  vi.stubGlobal('window', undefined)
-
-  try {
-    vi.advanceTimersByTime(1000)
-    expect(onClose).not.toHaveBeenCalled()
-  } finally {
-    vi.unstubAllGlobals()
-    vi.useRealTimers()
-  }
-})

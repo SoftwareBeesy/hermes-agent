@@ -4,9 +4,9 @@ import type { GatewayHostTranslations } from './types_gateway_host'
 export const ruGatewayHost: GatewayHostTranslations = {
   unavailableTitle: 'Настройки шлюза недоступны',
   unavailableDesc: 'IPC-мост приложения не предоставляет настройки шлюза.',
-  webappHostTitle: 'Хост bee.bot',
+  webappHostTitle: 'Хост Hermes',
   webappHostDesc:
-    'Webapp всегда работает на хосте bee.bot, который её обслуживает. Сохранённые подключения ниже — список этого компьютера, общий с приложением bee.bot; другие шлюзы доступны через этот хост.',
+    'Webapp всегда работает на хосте Hermes, который её обслуживает. Сохранённые подключения ниже — список этого компьютера, общий с приложением Hermes Desktop; другие шлюзы доступны через этот хост.',
   webappOauthPaste: {
     title: 'Завершить вход',
     description:
@@ -18,7 +18,7 @@ export const ruGatewayHost: GatewayHostTranslations = {
   webAccess: {
     title: 'Веб-доступ',
     intro:
-      'Откройте bee.bot этого компьютера с телефона или другого компьютера, войдя через аккаунт Nous. Вошедший может запускать команды на этом компьютере.',
+      'Откройте Hermes этого компьютера с телефона или другого компьютера, войдя через аккаунт Nous. Вошедший может запускать команды на этом компьютере.',
     failed: 'Не удалось изменить веб-доступ',
     running: 'Работает',
     stopped: 'Остановлен',
@@ -26,7 +26,7 @@ export const ruGatewayHost: GatewayHostTranslations = {
     stopping: 'Останавливается',
     restartNeeded: 'Нужен перезапуск',
     unavailable: 'Недоступен',
-    notRunningDetail: 'Запустите его, чтобы открыть bee.bot с другого устройства.',
+    notRunningDetail: 'Запустите его, чтобы открыть Hermes с другого устройства.',
     needsNous: 'Сначала войдите в аккаунт Nous в разделе «Провайдеры».',
     runningLan: 'Откройте этот адрес на устройстве в той же сети.',
     runningPublic: 'Доступен через ваш URL.',
@@ -58,6 +58,22 @@ export const ruGatewayHost: GatewayHostTranslations = {
     noLan: 'У этого компьютера нет сетевого адреса, доступного другим устройствам.',
     modePublic: 'Мой собственный URL',
     modePublicDetail: port =>
-      `Уже работающий HTTPS-адрес, например Tailscale Serve или туннель, который перенаправляет на http://127.0.0.1:${port}.`
+      `Уже работающий HTTPS-адрес, например Tailscale Serve или туннель, который перенаправляет на http://127.0.0.1:${port}.`,
+    multiAccount: providers =>
+      `Вход через ${providers} может пускать больше одной учётной записи. Каждый вошедший действует от вашего имени: те же чаты, память, агент и терминал. Дайте каждому человеку свой профиль или свой экземпляр Hermes.`,
+    multiAccountDocs: 'Один владелец на Hermes'
+  },
+  userDevice: {
+    section: 'Ваш компьютер',
+    title: 'Выполнение на этом компьютере',
+    description:
+      'Разрешите агентам на других ваших машинах и в Hermes Cloud выполнять команды, читать и изменять файлы и пользоваться приложениями на этом компьютере. Подтверждения команд Hermes по-прежнему действуют.',
+    modes: { off: 'Выкл.', ask: 'Спрашивать каждый раз', always: 'Всегда разрешать' },
+    status: (os, shell) => `${os} · ${shell}`,
+    noGitBash:
+      'Для запуска команд здесь нужен Git for Windows. Установите его с git-scm.com и перезапустите Hermes.',
+    computerUseOn: 'Управление компьютером доступно.',
+    computerUseOff: 'Управление компьютером не установлено на этом компьютере.',
+    failed: 'Не удалось изменить настройку'
   }
 }

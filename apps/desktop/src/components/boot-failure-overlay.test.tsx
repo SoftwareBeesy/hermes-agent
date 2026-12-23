@@ -9,6 +9,13 @@ import { $desktopOnboarding } from '@/store/onboarding'
 
 import { BootFailureOverlay, StartupOverlay } from './boot-failure-overlay'
 
+const { notifyMock } = vi.hoisted(() => ({ notifyMock: vi.fn() }))
+
+vi.mock('@/store/notifications', async importOriginal => ({
+  ...(await importOriginal<any>()),
+  notify: notifyMock
+}))
+
 // Remote-backend users hit a hard boot failure that isn't OAuth reauth (token
 // auth, wrong URL, unreachable host). The recovery screen must let them fix the
 // remote connection in place — the "Connection settings" action swaps the card
@@ -17,7 +24,7 @@ import { BootFailureOverlay, StartupOverlay } from './boot-failure-overlay'
 
 function failBoot() {
   $desktopBoot.set({
-    error: 'Could not connect to bee.bot gateway',
+    error: 'Could not connect to Hermes gateway',
     fakeMode: false,
     message: 'boot failed',
     phase: 'renderer.error',
@@ -93,7 +100,7 @@ describe('BootFailureOverlay', () => {
       </>
     )
 
-    const recoverySurface = screen.getByRole('dialog', { name: /bee\.bot couldn't start/i })
+    const recoverySurface = screen.getByRole('dialog', { name: /Hermes couldn't start/i })
     const retry = screen.getByRole('button', { name: /retry/i })
     const backgroundAction = screen.getByText(/background action/i)
 
@@ -132,7 +139,7 @@ describe('BootFailureOverlay', () => {
 
     $desktopBoot.set({ ...$desktopBoot.get(), error: 'A different startup failure' })
     rerender(<BootFailureOverlay />)
-    expect(screen.getByRole('dialog', { name: /bee\.bot couldn't start/i })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: /Hermes couldn't start/i })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /^close$/i }))
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -142,14 +149,14 @@ describe('BootFailureOverlay', () => {
     $desktopBoot.set({ ...$desktopBoot.get(), error, running: false })
     rerender(<BootFailureOverlay />)
 
-    expect(screen.getByRole('dialog', { name: /bee\.bot couldn't start/i })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: /Hermes couldn't start/i })).toBeTruthy()
   })
 
   it('dismisses on Escape and keeps the boot error latched', () => {
     render(<BootFailureOverlay />)
     const error = $desktopBoot.get().error
 
-    fireEvent.keyDown(screen.getByRole('dialog', { name: /bee\.bot couldn't start/i }), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByRole('dialog', { name: /Hermes couldn't start/i }), { key: 'Escape' })
 
     expect(screen.queryByRole('dialog')).toBeNull()
     expect($desktopBoot.get().error).toBe(error)
@@ -177,7 +184,7 @@ describe('BootFailureOverlay', () => {
     act(() => $desktopBoot.set({ ...$desktopBoot.get(), running: true }))
     act(() => $desktopBoot.set({ ...$desktopBoot.get(), error, running: false }))
 
-    expect(screen.getByRole('dialog', { name: /bee\.bot couldn't start/i })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: /Hermes couldn't start/i })).toBeTruthy()
   })
 
   it('drops local-only Repair and Use-local-gateway on a local failure', () => {
@@ -294,6 +301,115 @@ describe('BootFailureOverlay', () => {
     }
   })
 
+  const cloudReauthConfig = {
+    ...remoteToken,
+    mode: 'cloud',
+    remoteAuthMode: 'oauth',
+    remoteOauthConnected: false,
+    remoteTokenSet: false,
+    remoteUrl: 'https://agent-1.agents.nousresearch.com'
+  }
+
+  const cloudReauthDeps = (cloud: Record<string, unknown>) => ({
+    cloud: {
+      status: vi.fn().mockResolvedValue({ portalBaseUrl: 'https://portal.nousresearch.com', signedIn: false }),
+      ...cloud
+    },
+    oauthLogoutConnectionConfig: vi.fn().mockResolvedValue({ ok: true, connected: false }),
+    probeConnectionConfig: vi.fn().mockResolvedValue({ providers: [{ id: 'nous', type: 'oauth' }] })
+  })
+
+  it('a denied or cancelled cloud browser sign-in is quiet: no warning toast, no agent sign-in', async () => {
+    const cloudAgentSignIn = vi.fn()
+
+    const restore = stubDesktop(
+      cloudReauthConfig,
+      cloudReauthDeps({
+        login: vi.fn().mockResolvedValue({ ok: false, signedIn: false, cancelled: true }),
+        agentSignIn: cloudAgentSignIn
+      })
+    )
+
+    try {
+      notifyMock.mockClear()
+      render(<BootFailureOverlay />)
+      fireEvent.click(await screen.findByRole('button', { name: /sign in/i }))
+
+      await waitFor(() => expect(screen.getByRole('button', { name: /sign in/i }).hasAttribute('disabled')).toBe(false))
+      expect(notifyMock).not.toHaveBeenCalled()
+      expect(cloudAgentSignIn).not.toHaveBeenCalled()
+    } finally {
+      restore()
+    }
+  })
+
+  it('a cloud browser sign-in that did not complete gets browser copy, not "login window closed"', async () => {
+    const restore = stubDesktop(
+      cloudReauthConfig,
+      cloudReauthDeps({ login: vi.fn().mockResolvedValue({ ok: false, signedIn: false }), agentSignIn: vi.fn() })
+    )
+
+    try {
+      notifyMock.mockClear()
+      render(<BootFailureOverlay />)
+      fireEvent.click(await screen.findByRole('button', { name: /sign in/i }))
+
+      await waitFor(() =>
+        expect(notifyMock).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: 'warning', message: 'Sign-in was not completed in the browser.' })
+        )
+      )
+      expect(notifyMock).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'The login window closed before authentication finished.' })
+      )
+    } finally {
+      restore()
+    }
+  })
+
+  it('while the cloud browser sign-in is pending, offers Copy sign-in link (once a URL exists) and Cancel sign-in', async () => {
+    let finishLogin!: (value: unknown) => void
+    const url = 'https://portal.nousresearch.com/oauth/authorize?client_id=hermes-desktop'
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+
+    const cancelLogin = vi.fn(async () => {
+      finishLogin({ ok: false, signedIn: false, cancelled: true })
+
+      return { cancelled: true }
+    })
+
+    const restore = stubDesktop(
+      cloudReauthConfig,
+      cloudReauthDeps({
+        login: vi.fn(() => new Promise(resolve => (finishLogin = resolve))),
+        cancelLogin,
+        loginUrl: vi.fn().mockResolvedValue({ url }),
+        agentSignIn: vi.fn()
+      })
+    )
+
+    try {
+      notifyMock.mockClear()
+      render(<BootFailureOverlay />)
+      fireEvent.click(await screen.findByRole('button', { name: /sign in/i }))
+
+      const status = await screen.findByRole('status')
+      const copyLink = await screen.findByRole('button', { name: 'Copy sign-in link' })
+      await waitFor(() => expect(copyLink.hasAttribute('disabled')).toBe(false))
+      fireEvent.click(copyLink)
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(url))
+      expect(status.getAttribute('aria-live')).toBe('polite')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel sign-in' }))
+      await waitFor(() => expect(cancelLogin).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel sign-in' })).toBeNull())
+      expect(notifyMock).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'warning' }))
+    } finally {
+      restore()
+    }
+  })
+
   it('asks a signed-out Webapp tab to sign in instead of offering recovery for a working service', async () => {
     const restore = stubDesktop({ mode: 'local' })
     $desktopBoot.set({
@@ -389,7 +505,7 @@ describe('BootFailureOverlay', () => {
     $desktopBoot.set({
       ...$desktopBoot.get(),
       error:
-        'This app bundles its own bee.bot runtime, but the runtime files are missing or damaged. Reinstall bee.bot to restore it.'
+        'This app bundles its own Hermes runtime, but the runtime files are missing or damaged. Reinstall Hermes Desktop to restore it.'
     })
 
     try {
@@ -575,6 +691,37 @@ describe('BootFailureOverlay', () => {
     } finally {
       globalThis.document.documentElement.removeAttribute('data-hermes-desktop-host')
       Object.defineProperty(window, 'location', originalLocation)
+      restore()
+    }
+  })
+
+  it('renders captured recent logs on separate lines when expanded', async () => {
+    const restore = stubDesktop(
+      { ...remoteToken, remoteUrl: window.location.origin },
+      {
+        getRecentLogs: async () => ({
+          lines: [
+            '2026-12-06 01:02:03,001 [browser warn] first warning',
+            '2026-12-06 01:02:03,002 [browser error] second error'
+          ],
+          path: ''
+        })
+      }
+    )
+
+    globalThis.document.documentElement.dataset.hermesDesktopHost = 'browser'
+
+    try {
+      render(<BootFailureOverlay />)
+      const toggle = await screen.findByRole('button', { name: en.boot.failure.showRecentLogs })
+      fireEvent.click(toggle)
+
+      const logContent = screen.getByText(/first warning/)
+      expect(logContent.textContent).toBe(
+        '2026-12-06 01:02:03,001 [browser warn] first warning\n2026-12-06 01:02:03,002 [browser error] second error'
+      )
+    } finally {
+      globalThis.document.documentElement.removeAttribute('data-hermes-desktop-host')
       restore()
     }
   })

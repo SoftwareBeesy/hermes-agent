@@ -12,7 +12,6 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n'
-import { closeAfter } from '@/lib/close-after'
 import { AlertTriangle } from '@/lib/icons'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -94,7 +93,7 @@ export function ConfirmDialog({
   // It happens on unmount only, and it clears the handle this component owns.
   // An onConfirm that unmounts the caller (disband leaves the room) resolves
   // after cleanup ran, so the timer must not be armed once unmounted.
-  // eslint-disable-next-line no-restricted-syntax
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref
   useEffect(() => {
     unmountedRef.current = false
 
@@ -136,11 +135,7 @@ export function ConfirmDialog({
       }
 
       setStatus('done')
-      // closeAfter guards at the fire point: a jsdom torn down without unmounting
-      // React lets the timer come due with no `window`, and onClose would then
-      // dispatch an update that reads it (ReferenceError). The unmount cleanup
-      // above still owns clearing the handle.
-      closeTimerRef.current = closeAfter(() => {
+      closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = null
         onClose()
       }, 600)
