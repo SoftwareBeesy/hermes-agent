@@ -35,7 +35,7 @@ describe('resolveLiveProjectFilter', () => {
   })
 })
 
-describe('filterToSessionBearingProjects (#53004)', () => {
+describe('filterToSessionBearingProjects', () => {
   const base = { label: 'repo', path: '/tmp/repo', repos: [] } as const
 
   const tree = [
@@ -45,10 +45,10 @@ describe('filterToSessionBearingProjects (#53004)', () => {
     { ...base, id: 'home', isNoProject: true, sessionCount: 0 }
   ]
 
-  it('drops auto projects with no sessions but keeps active autos', () => {
+  it('keeps auto projects with no sessions so a discovered checkout is reachable (PAINELBEEREPO1)', () => {
     const ids = filterToSessionBearingProjects(tree).map(project => project.id)
 
-    expect(ids).not.toContain('auto_empty')
+    expect(ids).toContain('auto_empty')
     expect(ids).toContain('auto_active')
   })
 

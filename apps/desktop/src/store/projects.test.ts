@@ -24,6 +24,7 @@ import {
   deleteProject,
   enterProject,
   fetchProjectSessions,
+  mergeDiscoveredProjects,
   openProjectCreate,
   pickProjectFolder,
   pickProjectFolders,
@@ -208,11 +209,33 @@ describe('projects RPC profile forwarding', () => {
     expect($projectTree.get()[1].sessionIds).toEqual(['s2'])
   })
 
-  it('skips project reads in the all-profiles view rather than forwarding its sentinel', async () => {
-    const request = vi.fn()
+  it('reads discovery from the active profile in the all-profiles view, never forwarding its sentinel', async () => {
+    const home = {
+      id: NO_PROJECT_ID,
+      isNoProject: true,
+      label: 'Home',
+      path: null,
+      repos: [],
+      sessionCount: 0
+    } as SidebarProjectTree
+    const discovered = {
+      id: '/work/kit216src',
+      isAuto: true,
+      label: 'kit216src',
+      path: '/work/kit216src',
+      repos: [],
+      sessionCount: 0
+    } as SidebarProjectTree
+
+    const request = vi.fn(async () => ({
+      active_id: null,
+      projects: [home, discovered],
+      scoped_session_ids: []
+    }))
     const gateway = { connectionState: 'open', request }
     activeGateway.mockReturnValue(gateway as never)
     gatewayAtom.set(gateway as never)
+    hermesApi.mockResolvedValueOnce({ active_id: null, projects: [home], scoped_session_ids: [] })
     $profiles.set([{ is_default: true, name: 'default' } as never, { is_default: false, name: 'work' } as never])
     setShowAllProfiles(true)
 
@@ -220,7 +243,10 @@ describe('projects RPC profile forwarding', () => {
     await refreshProjectTree()
     await fetchProjectSessions('p_123')
 
-    expect(request).not.toHaveBeenCalled()
+    expect($projectTree.get().map(project => project.id)).toEqual([NO_PROJECT_ID, '/work/kit216src'])
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith('projects.tree', { preview_limit: 3, profile: 'default' })
+    expect(request).not.toHaveBeenCalledWith('projects.tree', expect.objectContaining({ profile: ALL_PROFILES }))
     setShowAllProfiles(false)
   })
 
@@ -248,6 +274,65 @@ describe('projects RPC profile forwarding', () => {
       project_id: 'p_123'
     })
     setShowAllProfiles(false)
+  })
+})
+
+describe('mergeDiscoveredProjects', () => {
+  const project = (overrides: Partial<SidebarProjectTree>): SidebarProjectTree =>
+    ({
+      id: '/work/kit216src',
+      label: 'kit216src',
+      path: '/work/kit216src',
+      repos: [],
+      sessionCount: 0,
+      ...overrides
+    }) as SidebarProjectTree
+
+  const emptyPayload = { active_id: null, projects: [] as SidebarProjectTree[], scoped_session_ids: [] }
+
+  it('adds a discovered zero-session repo to a payload that only has Home', () => {
+    const home = project({
+      id: NO_PROJECT_ID,
+      isNoProject: true,
+      label: 'Home',
+      path: null,
+      sessionCount: 0
+    })
+    const discovered = project({ isAuto: true })
+
+    const merged = mergeDiscoveredProjects({ ...emptyPayload, projects: [home] }, [home, discovered])
+
+    expect(merged.projects.map(p => p.id)).toEqual([NO_PROJECT_ID, '/work/kit216src'])
+  })
+
+  it('returns the payload untouched when the discovery row is already there by id', () => {
+    const discovered = project({ isAuto: true })
+    const payload = { ...emptyPayload, projects: [discovered] }
+
+    expect(mergeDiscoveredProjects(payload, [discovered])).toBe(payload)
+  })
+
+  it('returns the payload untouched when the same folder arrived under another id', () => {
+    const fromOtherProfile = project({ id: 'p_other', isAuto: true, path: '/work/kit216src/' })
+    const payload = { ...emptyPayload, projects: [fromOtherProfile] }
+
+    expect(mergeDiscoveredProjects(payload, [project({ isAuto: true })])).toBe(payload)
+  })
+
+  it('ignores explicit projects, Home and repos that already own sessions', () => {
+    const payload = { ...emptyPayload, projects: [project({ id: 'p_home', isNoProject: true, path: null })] }
+    const others = [
+      project({ id: 'p_explicit', path: '/work/explicit', sessionCount: 0 }),
+      project({ id: '/work/active', isAuto: true, path: '/work/active', sessionCount: 3 })
+    ]
+
+    expect(mergeDiscoveredProjects(payload, others)).toBe(payload)
+  })
+
+  it('returns the payload untouched with no discovery rows', () => {
+    const payload = { ...emptyPayload, projects: [project({ id: 'p_a', isAuto: false })] }
+
+    expect(mergeDiscoveredProjects(payload, [])).toBe(payload)
   })
 })
 

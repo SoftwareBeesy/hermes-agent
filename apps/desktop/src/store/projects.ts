@@ -16,7 +16,7 @@ import { translateNow } from '@/i18n'
 import { desktopDefaultCwd, isDesktopFsRemoteMode, selectDesktopPaths, writeDesktopFileText } from '@/lib/desktop-fs'
 import { desktopGit, desktopGitFor, type GitOwnerRoute, scanRemoteWorkspaceRepos } from '@/lib/desktop-git'
 import { isMissingRestEndpoint, isMissingRpcMethod } from '@/lib/gateway-rpc'
-import { isUnderPath } from '@/lib/path-compare'
+import { isSamePath, isUnderPath } from '@/lib/path-compare'
 import { stampRowsWithOwningConnection } from '@/lib/session-owner-stamp'
 import { nextDeltaFenceTick, recordDeltaRefreshCommit } from '@/store/delta-refresh-watermarks'
 import { revealFile } from '@/store/file-actions'
@@ -653,6 +653,59 @@ export async function refreshProjectTree(): Promise<void> {
   }
 }
 
+// The all-profiles REST fan-out runs discovery off: a repo with zero sessions
+// is the same repo in every profile, its disk scan would multiply empty lanes
+// by the profile count, and the builder's discovery step writes (policy
+// reconciliation), which a read-only fan-out must not do. So the zero-session
+// checkouts the local profile's own `projects.tree` reports are missing from
+// it. Fold just those discovery rows back in — they own no sessions, so no
+// owner stamping is lost. A row already present (same id, or the same folder
+// under another profile's id, since the fan-out merges by folder) wins.
+export function mergeDiscoveredProjects(
+  payload: ProjectTreePayload,
+  discovered: readonly SidebarProjectTree[]
+): ProjectTreePayload {
+  const knownIds = new Set(payload.projects.map(project => project.id))
+  const knownPaths = payload.projects
+    .map(project => project.path)
+    .filter((path): path is string => Boolean((path ?? '').trim()))
+
+  const added = discovered.filter(
+    project =>
+      project.isAuto &&
+      !project.isNoProject &&
+      project.sessionCount === 0 &&
+      !knownIds.has(project.id) &&
+      !(project.path && knownPaths.some(path => isSamePath(path, project.path as string)))
+  )
+
+  if (!added.length) {
+    return payload
+  }
+
+  return { ...payload, projects: [...payload.projects, ...added] }
+}
+
+// One `projects.tree` read on the live gateway profile supplies the discovery
+// rows the REST fan-out leaves out. Best-effort: any failure (legacy RPC,
+// socket churn) just leaves those rows out, never the whole tree.
+async function readOwnProfileDiscoveredProjects(): Promise<SidebarProjectTree[]> {
+  const profile = normalizeProfileKey($activeGatewayProfile.get())
+
+  if (!profile || profile === ALL_PROFILES) {
+    return []
+  }
+
+  const gateway = await openActiveGateway()
+  const tree = await gatewayRequestOn<ProjectTreePayload>(
+    gateway,
+    'projects.tree',
+    projectParams({ preview_limit: projectTreePreviewLimit() }, profile)
+  )
+
+  return tree.projects ?? []
+}
+
 // The grouped sidebar in all-profiles mode. `projects.tree` answers for one
 // backend's own profile, so it can only ever describe a slice of this view;
 // the REST fan-out reads every profile's databases directly instead of asking
@@ -662,20 +715,33 @@ async function refreshProjectTreeAcrossProfiles(): Promise<void> {
   const generation = ++projectTreeRefreshGeneration
   $projectTreeLoading.set(true)
 
+  const stale = () =>
+    generation !== projectTreeRefreshGeneration ||
+    !viewingAllProfiles() ||
+    activeGatewayConnectionId() !== owner.connectionId
+
   try {
     const fetchStartedAt = nextDeltaFenceTick()
-    const res = await hermesApi<ProjectTreePayload>({
+    const payload = await hermesApi<ProjectTreePayload>({
       path: `/api/profiles/projects/tree?preview_limit=${projectTreePreviewLimit()}`,
       timeoutMs: PROJECT_TREE_REQUEST_TIMEOUT_MS
     })
 
     // A profile switch mid-flight leaves this payload describing the wrong
     // scope; the newer refresh owns the tree.
-    if (
-      generation !== projectTreeRefreshGeneration ||
-      !viewingAllProfiles() ||
-      activeGatewayConnectionId() !== owner.connectionId
-    ) {
+    if (stale()) {
+      return
+    }
+
+    let res = payload
+
+    try {
+      res = mergeDiscoveredProjects(payload, await readOwnProfileDiscoveredProjects())
+    } catch {
+      // Discovery is an enhancement; the fan-out's own rows still apply.
+    }
+
+    if (stale()) {
       return
     }
 

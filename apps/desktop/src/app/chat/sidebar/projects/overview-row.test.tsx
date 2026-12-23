@@ -202,4 +202,30 @@ describe('ProjectOverviewRow', () => {
 
     expect(onNewSession).toHaveBeenCalledWith('/work/app')
   })
+
+  // PAINELBEEREPO1: a repo discovered on disk with no sessions yet is a place
+  // to start work, so its overview row must render with both the enter link
+  // and the "+" — and no session disclosure, since there is nothing to show.
+  it('renders a discovered repo with no sessions, with enter + new-session controls', () => {
+    const discovered = {
+      id: '/work/kit216src',
+      label: 'kit216src',
+      path: '/work/kit216src',
+      isAuto: true,
+      repos: [],
+      sessionCount: 0
+    } as unknown as SidebarProjectTree
+
+    const onEnter = vi.fn()
+    const onNewSession = vi.fn()
+
+    render(<ProjectOverviewRow onEnter={onEnter} onNewSession={onNewSession} project={discovered} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enter kit216src (Auto-discovered)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New session in kit216src' }))
+
+    expect(onEnter).toHaveBeenCalledWith('/work/kit216src')
+    expect(onNewSession).toHaveBeenCalledWith('/work/kit216src')
+    expect(screen.queryByRole('button', { name: 'Show kit216src sessions' })).toBeNull()
+  })
 })

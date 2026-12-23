@@ -22,15 +22,18 @@ export function resolveLiveProjectFilter(
 }
 
 /**
- * The sidebar overview is a session history, not a disk browser (#53004): an
- * auto-promoted repo with no sessions yet stays out of the sidebar until work
- * lands there (it reappears the moment it owns a session). Explicit projects
- * and the Home bucket always render — the user created or kept those. Session
- * counts come from the backend `projects.tree`, so this stays live without
- * client-side re-derivation.
+ * The overview lists every project the active tree resolves, auto-promoted
+ * repos included: a checkout discovered on disk is a place to start work even
+ * before it owns a session (PAINELBEEREPO1, reversing #53004). The escape
+ * hatch is `$dismissedAutoProjectIds`, applied before this seam, so dismissing
+ * a repo still hides it. Explicit projects and the Home bucket always render —
+ * the user created or kept those.
+ *
+ * Kept as the overview's single visibility seam even though its old
+ * "session-bearing" narrowing is gone, so callers have one place to look.
  */
-export function filterToSessionBearingProjects<
-  T extends { isAuto?: boolean; isNoProject?: boolean; sessionCount?: number }
->(projects: readonly T[]): T[] {
-  return projects.filter(project => !project.isAuto || project.isNoProject || (project.sessionCount ?? 0) > 0)
+export function filterToSessionBearingProjects<T extends { isAuto?: boolean; isNoProject?: boolean; sessionCount?: number }>(
+  projects: readonly T[]
+): T[] {
+  return [...projects]
 }
