@@ -156,25 +156,56 @@ def _other_board_uses_path(db_file: Path, task_id: str, key: str) -> bool:
         other.close()
 
 
+def _short_error(exc: BaseException, limit: int = 200) -> str:
+    """One-line, bounded description of *exc* for the durable event payload."""
+    text = " ".join(str(exc).split())
+    return (text or exc.__class__.__name__)[:limit]
+
+
+_INERT_DB_ERRORS = ("no such table: tasks", "file is not a database")
+
+
+def _is_inert_board_db(db_file: Path, exc: BaseException) -> bool:
+    """True when *db_file* cannot hold a task, so a failed read must not defer.
+
+    An inert sibling board cannot reference the workspace: missing or
+    non-file, a zero-byte file, a database without a ``tasks`` table, or a file
+    that is not a SQLite database. Anything else (``database is locked``,
+    ``disk I/O error``, corruption of a real board) is opaque and stays
+    fail-closed — that board may still name a live task holding the path.
+    """
+    if not db_file.is_file():
+        return True
+    try:
+        if db_file.stat().st_size == 0:
+            return True
+    except OSError:
+        return False
+    if isinstance(exc, sqlite3.DatabaseError):
+        return any(marker in str(exc) for marker in _INERT_DB_ERRORS)
+    return False
+
+
 def _workspace_in_use_by_other(
     conn: sqlite3.Connection, task_id: str, path: Path | str
 ) -> Optional[str]:
-    """Why *path* must be kept: ``"shared"``, ``"unknown"``, or None when free.
+    """Why *path* must be kept: ``"shared"``, ``"unknown:<detail>"``, or None.
 
     ``gc``, completion and deferred parent cleanup used to ``rmtree`` a shared
     ``workspace_path`` as soon as one of its tasks went terminal. Compare the
     resolved path: a row may store ``~`` or a symlinked spelling.
 
     The connection covers one board. A ready task on a named board can point
-    at the same directory. If that set of databases cannot be read, refuse
-    the delete (``"unknown"``) and log the board DB that failed, so one broken
-    sibling DB is not reported as a live sharer.
+    at the same directory. An **inert** sibling DB (no ``tasks`` table, empty,
+    not a database, missing) can hold no card, so the scan skips it; an
+    **opaque** one (a real board that will not read) refuses the delete. The
+    reason names the path/error, and ``"shared"`` is returned verbatim.
     """
     try:
         key = _path_key(Path(path).expanduser().resolve(strict=False))
     except OSError as exc:
         _kb._log.warning("Cannot resolve workspace %s for task %s: %s", path, task_id, exc)
-        return "unknown"
+        return f"unknown:resolve:{path}:{_short_error(exc)}"
     if not key:
         return None
     try:
@@ -182,21 +213,23 @@ def _workspace_in_use_by_other(
             return "shared"
     except sqlite3.Error as exc:
         _kb._log.warning("Cannot read live workspaces for task %s: %s", task_id, exc)
-        return "unknown"
+        return f"unknown:current:{_short_error(exc)}"
     try:
         siblings = _sibling_board_db_files(conn)
     except OSError as exc:
         _kb._log.warning("Cannot list kanban boards for task %s: %s", task_id, exc)
-        return "unknown"
+        return f"unknown:listdir:{_kb.boards_root()}:{_short_error(exc)}"
     for db_file in siblings:
         try:
             if _other_board_uses_path(db_file, task_id, key):
                 return "shared"
         except (OSError, sqlite3.Error) as exc:
+            if _is_inert_board_db(db_file, exc):
+                continue  # board without tasks: cannot be a sharer
             _kb._log.warning(
                 "Cannot read board db %s for task %s: %s", db_file, task_id, exc,
             )
-            return "unknown"
+            return f"unknown:board={db_file}:{_short_error(exc)}"
     return None
 
 
