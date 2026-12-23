@@ -158,7 +158,7 @@ export function useGatewayRequest() {
       const gateway = gatewayRef.current ?? activeGateway()
 
       if (!gateway) {
-        throw new Error('Hermes gateway unavailable')
+        throw new Error('bee.bot gateway unavailable')
       }
 
       // Bind retries to the dispatch owner, not whichever source is focused

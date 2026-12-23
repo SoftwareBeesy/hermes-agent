@@ -3,10 +3,10 @@ import type { GatewayHostTranslations } from './types_gateway_host'
 // Settings → Gateways copy where the connection cannot change, spread into en.ts.
 export const enGatewayHost: GatewayHostTranslations = {
   unavailableTitle: 'Gateway settings unavailable',
-  unavailableDesc: 'Connection settings can only be changed from the Hermes Desktop app on the computer running it.',
-  webappHostTitle: 'Hermes host',
+  unavailableDesc: 'Connection settings can only be changed from the bee.bot Desktop app on the computer running it.',
+  webappHostTitle: 'bee.bot host',
   webappHostDesc:
-    'The Webapp always runs on the Hermes host that serves it. The saved connections below are this machine\'s list, shared with the Hermes Desktop app; other gateways are reached through this host.',
+    'The Webapp always runs on the bee.bot host that serves it. The saved connections below are this machine\'s list, shared with the bee.bot Desktop app; other gateways are reached through this host.',
   webappOauthPaste: {
     title: 'Finish signing in',
     description:
@@ -18,7 +18,7 @@ export const enGatewayHost: GatewayHostTranslations = {
   webAccess: {
     title: 'Web access',
     intro:
-      'Open Hermes on this computer from your phone or another computer, signed in with your Nous account. Whoever signs in can run commands on this computer.',
+      'Open bee.bot on this computer from your phone or another computer, signed in with your bee.bot account. Whoever signs in can run commands on this computer.',
     failed: "Couldn't change web access",
     running: 'Running',
     stopped: 'Stopped',
@@ -26,8 +26,8 @@ export const enGatewayHost: GatewayHostTranslations = {
     stopping: 'Stopping',
     restartNeeded: 'Restart needed',
     unavailable: 'Unavailable',
-    notRunningDetail: 'Start it to open Hermes from another device.',
-    needsNous: 'Sign in to your Nous account under Providers first.',
+    notRunningDetail: 'Start it to open bee.bot from another device.',
+    needsNous: 'Sign in to your bee.bot account under Providers first.',
     runningLan: 'Open this address on a device on the same network.',
     runningPublic: 'Served through your URL.',
     runningLocal: 'Only this computer can open it. Stop it, then start it again to open it from other devices.',
@@ -42,7 +42,7 @@ export const enGatewayHost: GatewayHostTranslations = {
     startStages: {
       preparing: 'Getting the web app ready. Building it can take a few minutes.',
       building: 'Building the web app. This can take a few minutes.',
-      registering: 'Setting up Nous sign-in for this address.',
+      registering: 'Setting up bee.bot sign-in for this address.',
       restarting: 'Restarting the gateway to serve the web app.'
     },
     startElapsed: time => `${time} elapsed`,
@@ -57,18 +57,18 @@ export const enGatewayHost: GatewayHostTranslations = {
     modePublicDetail: port =>
       `An HTTPS address you already run, such as Tailscale Serve or a tunnel, forwarding to http://127.0.0.1:${port}.`,
     multiAccount: providers =>
-      `Sign-in through ${providers} can let in more than one account. Everyone who signs in acts as you, with the same chats, memory, agent and terminal. Give each person their own profile or Hermes instance.`,
-    multiAccountDocs: 'One owner per Hermes'
+      `Sign-in through ${providers} can let in more than one account. Everyone who signs in acts as you, with the same chats, memory, agent and terminal. Give each person their own profile or bee.bot instance.`,
+    multiAccountDocs: 'One owner per bee.bot'
   },
   userDevice: {
     section: 'Your computer',
     title: 'Execution on this computer',
     description:
-      'Let agents running elsewhere, such as on Hermes Cloud, run commands, read and edit files, and use apps on this computer. Hermes’s command approvals still apply.',
+      'Let agents running elsewhere, such as on bee.bot Cloud, run commands, read and edit files, and use apps on this computer. bee.bot’s command approvals still apply.',
     modes: { off: 'Off', ask: 'Ask every time', always: 'Always allow' },
     status: (os, shell) => `${os} · ${shell}`,
     noGitBash:
-      'Git for Windows is needed to run commands here. Install it from git-scm.com, then restart Hermes.',
+      'Git for Windows is needed to run commands here. Install it from git-scm.com, then restart bee.bot.',
     computerUseOn: 'Computer use is available.',
     computerUseOff: 'Computer use is not installed on this computer.',
     failed: 'Could not change this setting'

@@ -6,7 +6,7 @@ import type { ConnectionState } from '@hermes/shared'
 
 import { TimeoutError } from '@/lib/with-timeout'
 
-export const GATEWAY_NOT_CONNECTED_MESSAGE = 'Hermes gateway is not connected'
+export const GATEWAY_NOT_CONNECTED_MESSAGE = 'bee.bot gateway is not connected'
 
 // A public dial counts its readiness wait inside the shared client's 15 s connect budget, so a
 // peer that opens but never sends `gateway.ready` fails as fast as one that never opens.
