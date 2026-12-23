@@ -27,8 +27,13 @@ case "${1:-}" in
     test -d "$DIST" || { echo "ERRO: $DIST nao existe (app_dir errado?)" >&2; exit 2; }
     TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
     tar -xzf "$PKG" -C "$TMP"
-    INNER="$TMP/apps/desktop/dist-webapp"
-    [ -f "$INNER/index.html" ] || { echo "ERRO: pacote sem apps/desktop/dist-webapp/index.html" >&2; exit 3; }
+    if [ -f "$TMP/apps/desktop/dist-webapp/index.html" ]; then
+      INNER="$TMP/apps/desktop/dist-webapp"
+    elif [ -f "$TMP/index.html" ]; then
+      INNER="$TMP"
+    else
+      echo "ERRO: pacote sem index.html (nem em apps/desktop/dist-webapp/ nem na raiz)" >&2; exit 3
+    fi
     [ -e "$BK" ] || cp -a "$DIST" "$BK"
     rm -rf "$DIST"; mkdir -p "$DIST"; cp -a "$INNER"/. "$DIST"/
     { echo "pacote=$PKG"; echo "sha256=$GOT"; echo "instalado_em=$(date -Is)"; echo "backup=$BK"; } > "$MAN"
