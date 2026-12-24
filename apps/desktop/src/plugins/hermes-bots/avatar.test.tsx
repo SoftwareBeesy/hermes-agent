@@ -189,3 +189,36 @@ describe('an SDK that predates blobatarSvg', () => {
     }
   })
 })
+
+describe('the primary bot wears the bee.bot brand mark', () => {
+  const BRAND = `${import.meta.env.BASE_URL}beebot-icon.png`
+
+  it('gives the unnamed primary profile the brand image when it has no picture', async () => {
+    const { botAppearance } = await import('./avatar')
+
+    expect(botAppearance('default', null).image).toBe(BRAND)
+    expect(botAppearance('default', {}).image).toBe(BRAND)
+  })
+
+  it('keeps a real uploaded image over the brand mark', async () => {
+    const { botAppearance } = await import('./avatar')
+    const uploaded = 'data:image/png;base64,AAAA'
+
+    expect(botAppearance('default', { image: uploaded }).image).toBe(uploaded)
+  })
+
+  it("never overrides the primary's explicit customization", async () => {
+    const { botAppearance } = await import('./avatar')
+    const chosen = botAppearance('default', { color: '#123456', custom: true, image: 'data:image/png;base64,AAAA' })
+
+    expect(chosen.image).toBe('data:image/png;base64,AAAA')
+    expect(chosen.image).not.toBe(BRAND)
+    expect(chosen.color).toBe('#123456')
+  })
+
+  it('leaves other bots without the brand mark', async () => {
+    const { botAppearance } = await import('./avatar')
+
+    expect(botAppearance('revisor', null).image).toBeNull()
+  })
+})

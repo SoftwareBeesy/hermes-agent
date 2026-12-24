@@ -25,6 +25,10 @@ describe('the Sessions pane tab lead', () => {
 
     expect(markup).toContain('<img')
     expect(markup).toContain('beebot-icon.png')
+
+    // The lead must be at least 24px (the card minimum) so it reads beside
+    // SESSIONS, not as a 15px speck: `size-6`, or an explicit `h-6 w-6` pair.
+    expect(markup).toMatch(/\b(size-6|h-6\b[^"]*\bw-6\b|w-6\b[^"]*\bh-6\b)\b/)
   })
 })
 
