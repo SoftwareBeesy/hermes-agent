@@ -1,0 +1,3 @@
+# KANCANCEL1 — prova por tree para check-runs cancelled em PR já mergeado.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_pr_acceptance.py

@@ -27,7 +27,12 @@ def github(tmp_path, monkeypatch):
              "state": "OPEN",
              "required": [{"context": "required", "app": {"databaseId": 1}}],
              "merge_commit": "c" * 40,
-             "compare": {"status": "ahead", "behind_by": 0, "ahead_by": 3}}
+             "compare": {"status": "ahead", "behind_by": 0, "ahead_by": 3},
+             "trees": {}, "pr_commits": [], "branch_commits": [], "runs_by_sha": {}}
+
+    def commit_entry(commit_sha):
+        return {"sha": commit_sha,
+                "commit": {"tree": {"sha": state.get("trees", {}).get(commit_sha)}}}
 
     def graphql_state(entry):
         raw = str(entry.get("state", "open")).lower()
@@ -62,7 +67,11 @@ def github(tmp_path, monkeypatch):
                 head_match = re.search(r"/commits/([0-9a-f]{40})/check-runs", path)
                 run_sha = head_match[1] if head_match else sha
                 entry = next((e for e in prs.values() if e.get("head") == run_sha), None)
-                if run_sha == (state.get("base_sha") or "e" * 40):
+                if run_sha in state.get("runs_by_sha", {}):
+                    runs = [{**run, "head_sha": run_sha}
+                            for run in state["runs_by_sha"][run_sha]]
+                    value = [{"total_count": len(runs), "check_runs": runs}]
+                elif run_sha == (state.get("base_sha") or "e" * 40):
                     base_runs = state.get("base_runs")
                     if base_runs is None:
                         value = [{"total_count": 0, "check_runs": []}]
@@ -99,6 +108,21 @@ def github(tmp_path, monkeypatch):
                     state["head"] = "b" * 40
             elif "/statuses" in path:
                 value = [list(state.get("statuses") or [])]
+            elif "/pulls/" in path and path.endswith("/commits"):
+                number_match = re.search(r"/pulls/(\d+)/commits", path)
+                pr_commits = state.get("pr_commits", {})
+                shas = (pr_commits.get(int(number_match[1]), [])
+                        if isinstance(pr_commits, dict) else pr_commits)
+                value = [commit_entry(commit_sha) for commit_sha in shas]
+            elif path.endswith("/commits"):
+                branch_name = urllib.parse.parse_qs(parsed.query).get("sha", [""])[0]
+                branch_commits = state.get("branch_commits", {})
+                shas = (branch_commits.get(branch_name, [])
+                        if isinstance(branch_commits, dict) else branch_commits)
+                value = [commit_entry(commit_sha) for commit_sha in shas]
+            elif re.search(r"/commits/[0-9a-f]{40}$", path):
+                commit_sha = path.rsplit("/", 1)[-1]
+                value = commit_entry(commit_sha)
             elif "/pulls/" in path:
                 number_match = re.search(r"/pulls/(\d+)", path)
                 entry = prs.get(int(number_match[1])) if prs and number_match else None
@@ -1288,3 +1312,191 @@ def test_rebind_write_failure_propagates_instead_of_becoming_a_github_receipt(gi
             "SELECT count(*) FROM task_events WHERE task_id=? AND kind='pr_acceptance'",
             (tid,),
         ).fetchone()[0] == 0
+
+
+# --- KANCANCEL1: cancelled head checks unlocked only by same-tree green proof ---
+
+HEAD_633 = "0f429826aebc5e095a083dec9e26c5c366e865c7"
+MERGE_633 = "0337ab538abe9017ecff521fa04abc98cd5bf8a5"
+TREE_633 = "536f42184445ad77132b1ae539bc1a8a8049c9d4"
+CAND_A = "3a7aef47345e" + "0" * 28
+CAND_B = "b613d0d950cd" + "0" * 28
+HEAD_627 = "3b5f55e1c8b5923711f1e6b2610dbaebcfa230be"
+MERGE_627 = "17beb67387f4fe050f5d08c463a7efd90aea134e"
+TREE_627 = "e403900036febedebcc546b38314fc0b3fdfab72"
+OTHER_TREE = "394d8323" + "0" * 32
+CANCELLED_633 = [
+    "brand scan (parceiro)",
+    "image ${{ matrix.app }}",
+    "integration (Postgres 16 · PgBouncer transaction · Valkey)",
+    "lint · typecheck · test · build",
+    "Pixel gate (mockup × app)",
+    "Playwright + axe",
+    "Playwright reports + axe",
+]
+GREEN_AT_A = [
+    "Playwright + axe", "Playwright reports + axe", "Pixel gate (mockup × app)",
+    "lint · typecheck · test · build", "brand scan (parceiro)",
+]
+
+
+@pytest.mark.platforms("linux")
+def test_cancelled_runs_with_same_tree_green_run_are_accepted(github):
+    github.update(
+        state="MERGED", required=[], head=HEAD_633, merge_commit=MERGE_633,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 3},
+        trees={HEAD_633: TREE_633, CAND_A: TREE_633, CAND_B: TREE_633,
+               MERGE_633: OTHER_TREE},
+        pr_commits=[HEAD_633, CAND_A],
+        branch_commits=[HEAD_633, CAND_B, CAND_A],
+        runs=[_check_run("paths", 1, head=HEAD_633),
+              _check_run("docs", 2, conclusion="skipped", head=HEAD_633),
+              _check_run("notify", 3, conclusion="skipped", head=HEAD_633)] + [
+            _check_run(name, 10 + i, conclusion="cancelled", head=HEAD_633)
+            for i, name in enumerate(CANCELLED_633)],
+        runs_by_sha={
+            CAND_A: [_check_run(name, 100 + i) for i, name in enumerate(GREEN_AT_A)],
+            CAND_B: [
+                _check_run("integration (Postgres 16 · PgBouncer transaction · Valkey)", 200),
+                _check_run("image ${{ matrix.app }}", 201, conclusion="skipped")],
+        })
+    with connect() as conn:
+        tid = kb.create_task(conn, title="633 proven", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    assert receipt["acceptance_mode"] == "merged_no_required_checks_cancelled_proven"
+    assert receipt["contained_commit"] == MERGE_633
+    assert receipt["same_tree_commits_inspected"] == [CAND_A, CAND_B]
+    proven_commits = {
+        ev["name"]: ev["commit"] for ev in receipt["equivalent_green_evidence"]}
+    assert set(proven_commits) == set(CANCELLED_633)
+    assert {proven_commits[name] for name in GREEN_AT_A} == {CAND_A}
+    assert proven_commits["integration (Postgres 16 · PgBouncer transaction · Valkey)"] == CAND_B
+    assert proven_commits["image ${{ matrix.app }}"] == CAND_B
+    non_blocking = {c["name"]: c for c in receipt["non_blocking"]}
+    for name in CANCELLED_633:
+        assert non_blocking[name]["url"]
+        assert non_blocking[name]["proven_by"]["commit"] == proven_commits[name]
+    assert "merged_no_required_checks_cancelled_proven" in receipt["detail"]
+    assert CAND_A in receipt["detail"] and CAND_B in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_cancelled_runs_without_same_tree_green_run_still_block(github):
+    names = [f"cancelled-{i}" for i in range(8)]
+    branch_commit = "b" * 40
+    github.update(
+        state="MERGED", required=[], head=HEAD_627, merge_commit=MERGE_627,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 3},
+        trees={HEAD_627: TREE_627, branch_commit: OTHER_TREE, MERGE_627: OTHER_TREE},
+        pr_commits=[HEAD_627], branch_commits=[HEAD_627, branch_commit, MERGE_627],
+        runs=[_check_run(name, 10 + i, conclusion="cancelled", head=HEAD_627)
+              for i, name in enumerate(names)] + [
+            _check_run(f"skipped-{i}", 30 + i, conclusion="skipped", head=HEAD_627)
+            for i in range(2)],
+        runs_by_sha={branch_commit: [_check_run(names[0], 100)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="627 unproven", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "infra"
+    assert receipt["acceptance_mode"] == "merged_no_required_checks"
+    assert receipt["cancelled_without_proof"]
+    assert {c["reason"] for c in receipt["cancelled_without_proof"]} == {
+        "no_same_tree_green_run"}
+    assert any(name in receipt["detail"] for name in names)
+
+
+@pytest.mark.platforms("linux")
+def test_cancelled_runs_not_contained_in_branch_still_block(github):
+    github.update(
+        state="MERGED", required=[], merge_commit="d" * 40,
+        compare={"status": "diverged", "behind_by": 2, "ahead_by": 1},
+        trees={"a" * 40: OTHER_TREE},
+        runs=[_check_run("build", 1),
+              _check_run("Playwright + axe", 9, conclusion="cancelled")])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="not contained", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "infra"
+    assert {c["reason"] for c in receipt["cancelled_without_proof"]} == {"not_contained"}
+
+
+@pytest.mark.platforms("linux")
+def test_head_failure_is_never_waived_by_the_same_tree_proof(github):
+    head = "a" * 40
+    candidate = "f" * 40
+    github.update(
+        state="MERGED", required=[], merge_commit="d" * 40,
+        trees={head: TREE_633, candidate: TREE_633},
+        branch_commits=[head, candidate],
+        runs=[_check_run("unit", 1, conclusion="failure"),
+              _check_run("Playwright + axe", 9, conclusion="cancelled")],
+        runs_by_sha={candidate: [_check_run("Playwright + axe", 100)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="failure wins", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert not any("/commits?sha=" in path for path in github["requests"])
+    assert not any("/pulls/7/commits" in path for path in github["requests"])
+
+
+@pytest.mark.platforms("linux")
+def test_same_tree_proof_ignores_a_candidate_that_is_also_cancelled(github):
+    head = "a" * 40
+    candidate = "f" * 40
+    github.update(
+        state="MERGED", required=[], merge_commit="d" * 40,
+        trees={head: TREE_633, candidate: TREE_633},
+        branch_commits=[head, candidate],
+        runs=[_check_run("build", 1),
+              _check_run("Playwright + axe", 9, conclusion="cancelled")],
+        runs_by_sha={candidate: [
+            _check_run("Playwright + axe", 100, conclusion="cancelled")]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="candidate cancelled", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "infra"
+    assert {c["reason"] for c in receipt["cancelled_without_proof"]} == {
+        "no_same_tree_green_run"}
+
+
+@pytest.mark.platforms("linux")
+def test_skipped_on_the_same_tree_counts_as_proof(github):
+    head = "a" * 40
+    candidate = "f" * 40
+    github.update(
+        state="MERGED", required=[], merge_commit="d" * 40,
+        trees={head: TREE_633, candidate: TREE_633},
+        branch_commits=[head, candidate],
+        runs=[_check_run("build", 1),
+              _check_run("image ${{ matrix.app }}", 9, conclusion="cancelled")],
+        runs_by_sha={candidate: [
+            _check_run("image ${{ matrix.app }}", 100, conclusion="skipped")]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="skipped proves", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["acceptance_mode"] == "merged_no_required_checks_cancelled_proven"
+    assert receipt["contained_commit"] == "d" * 40
+    proven = next(c for c in receipt["non_blocking"]
+                  if c["name"] == "image ${{ matrix.app }}")
+    assert proven["proven_by"]["conclusion"] == "skipped"
+    assert proven["proven_by"]["commit"] == candidate

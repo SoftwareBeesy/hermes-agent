@@ -38,12 +38,14 @@ _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([
 # The literal placeholder from the docs/help text is not a repository: a card that stores it can
 # never satisfy collect_acceptance(), so it must never be accepted as a contract.
 _PLACEHOLDER_CONTRACTS = frozenset({"owner/repo"})
-_NON_BLOCKING = frozenset({"success", "neutral", "skipped"})
+_CANCELLED_PROVEN = "cancelled_proven"
+_NON_BLOCKING = frozenset({"success", "neutral", "skipped", _CANCELLED_PROVEN})
 # A merged head can carry a check-run that was already red before the diff existed -- a defect the base
 # commit brought along. In this mode (merged PR, no required checks) such a run is not evidence about the
 # merged change, so the gate may set it aside -- but only with proof: the same check (name + GitHub App)
 # must be just as red at the PR's own base sha, measured in the same acceptance read.
 _PRE_EXISTING_RED = frozenset({"failure", "infra"})
+_SAME_TREE_PROOF_LIMIT = 6
 
 
 def is_placeholder_contract(value: str | None) -> bool:
@@ -429,6 +431,146 @@ def _set_aside_pre_existing_red(repo: str, current: dict | None, head_sha: str, 
     return remaining, excused
 
 
+def _same_tree_green_evidence(repo: str, branch: str, number: int, head_sha: str,
+                              names: list[str], profile_home: str | None) -> tuple:
+    """Prova por ``tree``: check-runs green/neutral/skipped de outro commit com o mesmo tree."""
+    head_tree = _api(f"repos/{repo}/commits/{head_sha}", profile_home=profile_home)["commit"]["tree"]["sha"]
+    wanted = set(names)
+    candidates = []
+    seen = set({head_sha})
+    for endpoint in (
+        f"repos/{repo}/pulls/{number}/commits?per_page=100",
+        f"repos/{repo}/commits?sha={quote(branch, safe='')}&per_page=100",
+    ):
+        entries = _api(endpoint, profile_home=profile_home)
+        for entry in entries or []:
+            sha = entry.get("sha")
+            tree = ((entry.get("commit") or {}).get("tree") or {}).get("sha")
+            if not sha or sha in seen or tree != head_tree:
+                continue
+            seen.add(sha)
+            candidates.append(sha)
+    candidates = candidates[:_SAME_TREE_PROOF_LIMIT]
+    examined = []
+    evidence = {}
+    for commit_sha in candidates:
+        item = {"sha": commit_sha, "tree": head_tree}
+        examined.append(item)
+        try:
+            pages = _api(f"repos/{repo}/commits/{commit_sha}/check-runs?per_page=100&filter=latest",
+                         paginate=True, profile_home=profile_home)
+            runs = [run for page in pages for run in page["check_runs"]]
+            if len({run["id"] for run in runs}) != pages[0]["total_count"]:
+                raise ValueError("Incomplete check-run pagination")
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError,
+                IndexError, RuntimeError, ImportError) as exc:
+            item["error"] = str(exc) or type(exc).__name__
+            continue
+        for run in runs:
+            name = run.get("name")
+            if name not in wanted or name in evidence:
+                continue
+            if _classify(run, commit_sha, run.get("conclusion"), is_run=True) not in _NON_BLOCKING:
+                continue
+            evidence[name] = {
+                "name": name,
+                "commit": commit_sha,
+                "conclusion": run.get("conclusion"),
+                "check_id": run.get("id"),
+                "url": run.get("html_url"),
+                "tree": head_tree,
+            }
+        if wanted <= set(evidence):
+            break
+    missing = sorted(wanted - set(evidence))
+    return head_tree, examined, evidence, missing
+
+
+def _record_cancelled_refusal(cancelled_runs: list, outcomes: list, receipt: dict,
+                              reason: str, detail: str, sha: str,
+                              unproven_names: set | None = None) -> list:
+    for run in cancelled_runs:
+        classification = _classify(run, sha, "cancelled", is_run=True)
+        outcomes.append(classification)
+        receipt["checks"].append({
+            "name": run["name"], "id": run["id"],
+            "app_id": (run.get("app") or {}).get("id"),
+            "url": run.get("html_url"), "head_sha": run.get("head_sha"),
+            "classification": classification, "conclusion": "cancelled",
+        })
+    unproven = cancelled_runs if unproven_names is None else [
+        run for run in cancelled_runs if run.get("name") in unproven_names]
+    receipt["cancelled_without_proof"] = [
+        {"name": run.get("name"), "id": run.get("id"), "url": run.get("html_url"),
+         "reason": reason}
+        for run in unproven
+    ]
+    receipt["detail"] = detail
+    return outcomes
+
+
+def _resolve_cancelled_runs(repo: str, branch: str, number: int, sha: str, pr: dict,
+                            current: dict, cancelled_runs: list, outcomes: list,
+                            receipt: dict, profile_home: str | None) -> list:
+    """Waive cancelled head runs only on a merged, contained PR with same-tree green proof."""
+    names = sorted({run["name"] for run in cancelled_runs})
+    if any(x not in _NON_BLOCKING for x in outcomes):
+        detail = (
+            f"Head {sha} has cancelled check-run(s) that also need same-tree green proof: "
+            f"{', '.join(names)}. A cancelled check-run is waived only for a merged PR whose "
+            "merge is contained in the published branch and with a green/neutral/skipped run "
+            "of another commit with the same tree.")
+        return _record_cancelled_refusal(cancelled_runs, outcomes, receipt,
+                                         "no_same_tree_green_run", detail, sha)
+    if pr.get("state") != "MERGED" or not current.get("merged"):
+        detail = (
+            f"Head {sha} has cancelled check-run(s) without proof: {', '.join(names)}. "
+            "A cancelled check-run is waived only after the PR is merged, its merge is "
+            "contained in the published branch, and another commit with the same tree passed "
+            "the same check name (success/neutral/skipped).")
+        return _record_cancelled_refusal(cancelled_runs, outcomes, receipt,
+                                         "not_merged", detail, sha)
+    commit = current.get("merge_commit_sha") or sha
+    compared = _api(f"repos/{repo}/compare/{commit}...{quote(branch, safe='')}?per_page=1",
+                    profile_home=profile_home)
+    status = compared.get("status")
+    behind = int(compared.get("behind_by") or 0)
+    if status not in {"ahead", "identical"} or behind != 0:
+        detail = (
+            f"Head {sha} has cancelled check-run(s) without proof: {', '.join(names)}. "
+            f"Merged commit {commit} is not contained in {branch!r} "
+            f"(status={status}, behind_by={behind}); a cancelled check-run is waived only with "
+            "a contained merge and a green/neutral/skipped run of another commit with the same tree.")
+        return _record_cancelled_refusal(cancelled_runs, outcomes, receipt,
+                                         "not_contained", detail, sha)
+    head_tree, examined, evidence, missing = _same_tree_green_evidence(
+        repo, branch, number, sha, names, profile_home)
+    if missing:
+        detail = (
+            f"Head {sha} has cancelled check-run(s) without same-tree green proof: "
+            f"{', '.join(missing)}. A cancelled check-run is waived only when another commit "
+            f"with the same tree ({head_tree}) has a run of the same check name concluding "
+            "success/neutral/skipped.")
+        return _record_cancelled_refusal(cancelled_runs, outcomes, receipt,
+                                         "no_same_tree_green_run", detail, sha,
+                                         unproven_names=set(missing))
+    for run in cancelled_runs:
+        proof = evidence[run["name"]]
+        outcomes.append(_CANCELLED_PROVEN)
+        receipt["checks"].append({
+            "name": run["name"], "id": run["id"],
+            "app_id": (run.get("app") or {}).get("id"),
+            "url": run.get("html_url"), "head_sha": run.get("head_sha"),
+            "classification": _CANCELLED_PROVEN, "conclusion": "cancelled",
+            "proven_by": dict(proof),
+        })
+    receipt["acceptance_mode"] = "merged_no_required_checks_cancelled_proven"
+    receipt["contained_commit"] = commit
+    receipt["equivalent_green_evidence"] = [evidence[name] for name in sorted(evidence)]
+    receipt["same_tree_commits_inspected"] = [item["sha"] for item in examined]
+    return outcomes
+
+
 def collect_acceptance(contract: str, published_pr: str | None,
                        assignee: str | None = None) -> dict:
     receipt = acceptance_receipt(published_pr, assignee)
@@ -504,6 +646,7 @@ def collect_acceptance(contract: str, published_pr: str | None,
             receipt["required_source"] = "none"
             receipt["acceptance_mode"] = "merged_no_required_checks"
             outcomes = []
+            cancelled_runs = []
             if pages[0]["total_count"] == 0:
                 receipt["detail"] = (
                     "The repository declares no required checks and the merged head has no check "
@@ -513,6 +656,9 @@ def collect_acceptance(contract: str, published_pr: str | None,
             else:
                 for run in runs:
                     outcome = run.get("conclusion")
+                    if outcome == "cancelled" and _classify(run, sha, outcome, is_run=True) == "infra":
+                        cancelled_runs.append(run)
+                        continue
                     if outcome in {"neutral", "skipped"}:
                         # GitHub does not let a neutral/skipped required check block a merge,
                         # so it cannot prove anything here either: record it, don't count it.
@@ -574,6 +720,10 @@ def collect_acceptance(contract: str, published_pr: str | None,
                     repo, current, sha, outcomes, receipt, profile_home)
                 if excused:
                     receipt["pre_existing"] = excused
+            if cancelled_runs:
+                outcomes = _resolve_cancelled_runs(
+                    repo, branch, number, sha, pr, current, cancelled_runs, outcomes,
+                    receipt, profile_home)
         else:
             contained = _merged_absent_required_acceptance(
                 pr, current, repo, branch, sha, runs, outcomes, receipt, profile_home)
@@ -604,17 +754,38 @@ def collect_acceptance(contract: str, published_pr: str | None,
                         "or prove the defect predates the diff, then retry completion."
                     )
             else:
-                non_blocking = [{"name": c.get("name"), "conclusion": c.get("conclusion")}
-                                for c in receipt["checks"]
-                                if c.get("classification") in _NON_BLOCKING - {"success"}]
+                non_blocking = []
+                for c in receipt["checks"]:
+                    classification = c.get("classification")
+                    if classification in {"skipped", "neutral"}:
+                        non_blocking.append({"name": c.get("name"),
+                                             "conclusion": c.get("conclusion")})
+                    elif classification == _CANCELLED_PROVEN:
+                        non_blocking.append({
+                            "name": c.get("name"), "conclusion": c.get("conclusion"),
+                            "url": c.get("url"), "proven_by": c.get("proven_by"),
+                        })
                 if non_blocking:
                     receipt["non_blocking"] = non_blocking
-                    receipt["detail"] = (
-                        "Required checks satisfied; %d required check(s) concluded skipped/neutral, which "
-                        "GitHub counts as passing: %s" % (
-                            len(non_blocking),
-                            ", ".join(sorted({f"{c['name']}={c['conclusion']}" for c in non_blocking})))
-                    )
+                    proven = [c for c in non_blocking if c.get("proven_by")]
+                    if proven:
+                        commits = sorted({
+                            c["proven_by"].get("commit") for c in proven
+                            if c["proven_by"].get("commit")})
+                        receipt["detail"] = (
+                            f"Required checks satisfied in {receipt.get('acceptance_mode')} mode; "
+                            f"{len(proven)} cancelled check(s) proven by same-tree runs at "
+                            f"commit(s) {', '.join(commits)}: %s" % ", ".join(sorted({
+                                f"{c['name']}={c['proven_by']['conclusion']}@{c['proven_by']['commit']}"
+                                for c in proven}))
+                        )
+                    else:
+                        receipt["detail"] = (
+                            "Required checks satisfied; %d required check(s) concluded skipped/neutral, which "
+                            "GitHub counts as passing: %s" % (
+                                len(non_blocking),
+                                ", ".join(sorted({f"{c['name']}={c['conclusion']}" for c in non_blocking})))
+                        )
         return receipt
     except _GateAuthError as exc:
         return fault_receipt(receipt, exc, assignee)
