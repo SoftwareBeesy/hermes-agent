@@ -12,6 +12,14 @@ The binary itself is resolved by absolute install path (:func:`_gh_path`), not b
 the caller's ``PATH``: a fleet/bot worker session can put a refusal wrapper for
 ``gh`` ahead of the real binary, and this gate measures a PR with the assignee
 profile's login — it must never be answered by a PATH shim's identity policy.
+
+In ``merged_no_required_checks`` mode the head is accepted when every completed
+run is ``success``/``neutral``/``skipped``, or when a blocking run was already
+just as red (same check name + GitHub App, same verdict) at the PR's own
+``base.sha`` — recorded in ``receipt["pre_existing"]``. A ``pending`` run is never
+set aside. The proof is check-level, not test-level: GitHub exposes a verdict per
+check, not per test, so the gate says "this check was already red", never "the
+same test failed".
 """
 from __future__ import annotations
 
@@ -31,6 +39,11 @@ _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([
 # never satisfy collect_acceptance(), so it must never be accepted as a contract.
 _PLACEHOLDER_CONTRACTS = frozenset({"owner/repo"})
 _NON_BLOCKING = frozenset({"success", "neutral", "skipped"})
+# A merged head can carry a check-run that was already red before the diff existed -- a defect the base
+# commit brought along. In this mode (merged PR, no required checks) such a run is not evidence about the
+# merged change, so the gate may set it aside -- but only with proof: the same check (name + GitHub App)
+# must be just as red at the PR's own base sha, measured in the same acceptance read.
+_PRE_EXISTING_RED = frozenset({"failure", "infra"})
 
 
 def is_placeholder_contract(value: str | None) -> bool:
@@ -368,6 +381,54 @@ def stamp_identity(receipt: dict, assignee: str | None, *,
     return receipt
 
 
+def _base_red_checks(repo: str, base_sha: str, profile_home: str | None) -> dict:
+    """Check-runs already red at ``base_sha``, keyed by (name, app id)."""
+    pages = _api(f"repos/{repo}/commits/{base_sha}/check-runs?per_page=100&filter=latest",
+                 paginate=True, profile_home=profile_home)
+    runs = [run for page in pages for run in page["check_runs"]]
+    if len({run["id"] for run in runs}) != pages[0]["total_count"]:
+        # A short read is infra, never "the base was green": the same completeness rule as the head.
+        raise ValueError("Incomplete check-run pagination")
+    red = {}
+    for run in runs:
+        if _classify(run, base_sha, run.get("conclusion"), is_run=True) in _PRE_EXISTING_RED:
+            red[(run.get("name"), (run.get("app") or {}).get("id"))] = run
+    return red
+
+
+def _set_aside_pre_existing_red(repo: str, current: dict | None, head_sha: str, outcomes: list,
+                                receipt: dict, profile_home: str | None) -> tuple[list, list]:
+    """Move head check-runs that were already red at the PR base out of the blocking outcome list."""
+    candidates = [c for c in receipt["checks"] if c.get("classification") in _PRE_EXISTING_RED]
+    if not candidates:
+        return outcomes, []
+    base_sha = ((current or {}).get("base") or {}).get("sha")
+    if not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", base_sha) or base_sha == head_sha:
+        return outcomes, []
+    red = _base_red_checks(repo, base_sha, profile_home)
+    remaining = list(outcomes)
+    excused = []
+    for check in candidates:
+        twin = red.get((check.get("name"), check.get("app_id")))
+        # Same verdict only: failure at the head against cancelled at the base still blocks.
+        if twin is None or twin.get("conclusion") != check.get("conclusion"):
+            continue
+        try:
+            remaining.remove(check["classification"])
+        except ValueError:
+            continue
+        check["classification"] = "pre_existing"
+        excused.append({
+            "name": check.get("name"),
+            "head_check_id": check.get("id"),
+            "head_conclusion": check.get("conclusion"),
+            "base_check_id": twin.get("id"),
+            "base_conclusion": twin.get("conclusion"),
+            "base_sha": base_sha,
+        })
+    return remaining, excused
+
+
 def collect_acceptance(contract: str, published_pr: str | None,
                        assignee: str | None = None) -> dict:
     receipt = acceptance_receipt(published_pr, assignee)
@@ -457,6 +518,7 @@ def collect_acceptance(contract: str, published_pr: str | None,
                         # so it cannot prove anything here either: record it, don't count it.
                         receipt["checks"].append({
                             "name": run["name"], "id": run["id"],
+                            "app_id": (run.get("app") or {}).get("id"),
                             "url": run.get("html_url"), "head_sha": run.get("head_sha"),
                             "classification": outcome, "conclusion": outcome,
                         })
@@ -465,6 +527,7 @@ def collect_acceptance(contract: str, published_pr: str | None,
                     outcomes.append(classification)
                     receipt["checks"].append({
                         "name": run["name"], "id": run["id"],
+                        "app_id": (run.get("app") or {}).get("id"),
                         "url": run.get("html_url"), "head_sha": run.get("head_sha"),
                         "classification": classification, "conclusion": outcome,
                     })
@@ -506,6 +569,11 @@ def collect_acceptance(contract: str, published_pr: str | None,
             return receipt
         if not required:
             receipt["merge_commit"] = current.get("merge_commit_sha")
+            if any(x in _PRE_EXISTING_RED for x in outcomes):
+                outcomes, excused = _set_aside_pre_existing_red(
+                    repo, current, sha, outcomes, receipt, profile_home)
+                if excused:
+                    receipt["pre_existing"] = excused
         else:
             contained = _merged_absent_required_acceptance(
                 pr, current, repo, branch, sha, runs, outcomes, receipt, profile_home)
@@ -518,17 +586,35 @@ def collect_acceptance(contract: str, published_pr: str | None,
         else:
             receipt["classification"] = blocking[0] if blocking else "success"
             receipt["ok"] = not blocking
-            non_blocking = [{"name": c.get("name"), "conclusion": c.get("conclusion")}
-                            for c in receipt["checks"]
-                            if c.get("classification") in _NON_BLOCKING - {"success"}]
-            if non_blocking:
-                receipt["non_blocking"] = non_blocking
-                receipt["detail"] = (
-                    "Required checks satisfied; %d required check(s) concluded skipped/neutral, which "
-                    "GitHub counts as passing: %s" % (
-                        len(non_blocking),
-                        ", ".join(sorted({f"{c['name']}={c['conclusion']}" for c in non_blocking})))
-                )
+            if blocking:
+                if not receipt.get("detail"):
+                    blocking_set = set(blocking)
+                    named = ", ".join(sorted(
+                        f"{c.get('name')} ({c.get('classification')})"
+                        for c in receipt["checks"]
+                        if c.get("classification") in blocking_set))
+                    receipt["detail"] = (
+                        f"Head {sha} has check-run(s) that do not pass: {named}. "
+                        "A check-run is accepted only once it completes green at the head."
+                    )
+                    receipt["recovery"] = (
+                        "A check-run already red at the PR's own base sha is set aside with proof "
+                        "(same check name + GitHub App, same verdict); a check-run red only at the "
+                        "head, or not yet completed, blocks. Rerun the failing check(s) on the head "
+                        "or prove the defect predates the diff, then retry completion."
+                    )
+            else:
+                non_blocking = [{"name": c.get("name"), "conclusion": c.get("conclusion")}
+                                for c in receipt["checks"]
+                                if c.get("classification") in _NON_BLOCKING - {"success"}]
+                if non_blocking:
+                    receipt["non_blocking"] = non_blocking
+                    receipt["detail"] = (
+                        "Required checks satisfied; %d required check(s) concluded skipped/neutral, which "
+                        "GitHub counts as passing: %s" % (
+                            len(non_blocking),
+                            ", ".join(sorted({f"{c['name']}={c['conclusion']}" for c in non_blocking})))
+                    )
         return receipt
     except _GateAuthError as exc:
         return fault_receipt(receipt, exc, assignee)
