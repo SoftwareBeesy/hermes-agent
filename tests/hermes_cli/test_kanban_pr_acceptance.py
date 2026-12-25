@@ -827,6 +827,47 @@ def test_pending_head_check_is_never_set_aside(github):
 
 
 @pytest.mark.platforms("linux")
+def test_pending_head_check_with_a_pending_twin_at_base_still_blocks(github):
+    # Violação composta: o set-aside só vale quando os dois lados têm o mesmo veredito.
+    # Um gêmeo pendente na base não prova nada e não pode absolver um head pendente.
+    base = "e" * 40
+    github.update(state="MERGED", required=[], base_sha=base,
+                  runs=[_check_run("build", 1),
+                        _check_run("Playwright + axe", 9, status="in_progress", conclusion=None)],
+                  base_runs=[_check_run("Playwright + axe", 99, status="in_progress",
+                                        conclusion=None, head=base)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="pending twin at base", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "pending"
+    assert "pre_existing" not in receipt
+    assert next(c for c in receipt["checks"] if c["id"] == 9)["classification"] == "pending"
+
+
+@pytest.mark.platforms("linux")
+def test_base_sha_equal_to_head_never_excuses_the_check_with_itself(github):
+    # base.sha == head.sha: a leitura da base é o próprio head. O "gêmeo" seria o mesmo
+    # check-run (id 99 dos dois lados) — prova circular, recusada antes de qualquer leitura.
+    head = "a" * 40
+    github.update(state="MERGED", required=[], base_sha=head,
+                  base_runs=[_check_run("Playwright + axe", 99, conclusion="failure", head=head)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="base equals head", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "pre_existing" not in receipt
+    assert [c["classification"] for c in receipt["checks"]] == ["failure"]
+
+
+@pytest.mark.platforms("linux")
 def test_open_pr_never_uses_the_pre_existing_rule(github):
     base = "e" * 40
     github.update(state="OPEN", required=[], base_sha=base,
