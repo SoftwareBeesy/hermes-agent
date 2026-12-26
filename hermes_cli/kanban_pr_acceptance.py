@@ -45,6 +45,10 @@ _NON_BLOCKING = frozenset({"success", "neutral", "skipped", _CANCELLED_PROVEN})
 # merged change, so the gate may set it aside -- but only with proof: the same check (name + GitHub App)
 # must be just as red at the PR's own base sha, measured in the same acceptance read.
 _PRE_EXISTING_RED = frozenset({"failure", "infra"})
+# Classifications a nominal waiver may cover: a ``cancelled`` check-run falls through
+# ``_classify`` to ``infra``. ``_NON_BLOCKING`` is deliberately untouched: it stays the
+# passing set for required-check repos and the rest of this module.
+_WAIVABLE = frozenset({"infra"})
 _SAME_TREE_PROOF_LIMIT = 6
 
 
@@ -572,7 +576,7 @@ def _resolve_cancelled_runs(repo: str, branch: str, number: int, sha: str, pr: d
 
 
 def collect_acceptance(contract: str, published_pr: str | None,
-                       assignee: str | None = None) -> dict:
+                       assignee: str | None = None, *, waiver: dict | None = None) -> dict:
     receipt = acceptance_receipt(published_pr, assignee)
     if is_placeholder_contract(contract):
         receipt["detail"] = (
@@ -724,13 +728,15 @@ def collect_acceptance(contract: str, published_pr: str | None,
                 outcomes = _resolve_cancelled_runs(
                     repo, branch, number, sha, pr, current, cancelled_runs, outcomes,
                     receipt, profile_home)
+            _waived_cancelled_acceptance(pr, current, repo, branch, sha, outcomes, receipt,
+                                         waiver, profile_home)
         else:
             contained = _merged_absent_required_acceptance(
                 pr, current, repo, branch, sha, runs, outcomes, receipt, profile_home)
             if contained:
                 outcomes = [x for x in outcomes if x != "missing"] or ["success"]
                 receipt["contained_commit"] = contained
-        blocking = [x for x in outcomes if x not in _NON_BLOCKING]
+        blocking = [x for x in outcomes if x not in _NON_BLOCKING and x != "waived"]
         if not outcomes:
             receipt["classification"], receipt["ok"] = "missing", False
         else:
@@ -780,12 +786,13 @@ def collect_acceptance(contract: str, published_pr: str | None,
                                 for c in proven}))
                         )
                     else:
-                        receipt["detail"] = (
-                            "Required checks satisfied; %d required check(s) concluded skipped/neutral, which "
-                            "GitHub counts as passing: %s" % (
-                                len(non_blocking),
-                                ", ".join(sorted({f"{c['name']}={c['conclusion']}" for c in non_blocking})))
-                        )
+                        if receipt.get("acceptance_mode") != "merged_waived_cancelled_check":
+                            receipt["detail"] = (
+                                "Required checks satisfied; %d required check(s) concluded skipped/neutral, which "
+                                "GitHub counts as passing: %s" % (
+                                    len(non_blocking),
+                                    ", ".join(sorted({f"{c['name']}={c['conclusion']}" for c in non_blocking})))
+                            )
         return receipt
     except _GateAuthError as exc:
         return fault_receipt(receipt, exc, assignee)
@@ -888,6 +895,94 @@ def _record_unverifiable_status(receipt: dict, status: dict, sha: str, app_id: i
         "the task and workspace while this native capability is unavailable."
     )
     return classification
+
+
+def _waived_cancelled_acceptance(pr, current, repo, branch, sha, outcomes, receipt,
+                                 waiver, profile_home) -> bool:
+    """Aceita check(s) cancelado(s) de infra sob dispensa nominal + prova equivalente.
+
+    Só no ramo sem ``required_status_checks`` e com PR ``MERGED`` um run classificado
+    ``infra`` (o que ``cancelled`` vira) deixa de bloquear, e apenas quando as quatro
+    condições valem: dispensa nominal (autor ≠ assignee, com data e motivo), prova
+    equivalente medida no próprio merge commit, merge commit contido na branch
+    (``behind_by == 0``) e todos os outros runs do head verdes. Cada recusa deixa o
+    recibo como hoje e só grava ``receipt["waiver_refused"]`` com o motivo curto.
+    """
+    if receipt.get("acceptance_mode") == "merged_no_required_checks_cancelled_proven":
+        return False
+    if not waiver or pr.get("state") != "MERGED":
+        return False
+    merge_commit = current.get("merge_commit_sha")
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_commit or ""):
+        return False
+    blocking = [x for x in outcomes if x not in _NON_BLOCKING]
+    if not blocking:
+        return False
+    if any(x not in _WAIVABLE for x in blocking):
+        offending = sorted({x for x in blocking if x not in _WAIVABLE})
+        receipt["waiver_refused"] = (
+            f"the waiver never covers {offending[0]}; only cancelled/infra runs are waivable")
+        return False
+    cancelled = sorted({c["name"] for c in receipt["checks"]
+                        if c.get("classification") == "infra"})
+    named = set((waiver.get("checks") or {}).keys())
+    unnamed = set(cancelled) - named
+    if unnamed:
+        receipt["waiver_refused"] = (
+            f"cancelled check(s) not named by the waiver: {', '.join(sorted(unnamed))}")
+        return False
+    extra = named - set(cancelled)
+    if extra:
+        receipt["waiver_refused"] = (
+            f"waiver names check(s) that are not cancelled at head: {', '.join(sorted(extra))}")
+        return False
+    for name in cancelled:
+        proof = (waiver["checks"][name] or {}).get("proof")
+        proven = (
+            isinstance(proof, dict)
+            and all(isinstance(proof.get(key), str) and proof.get(key).strip()
+                    for key in ("command", "output", "measured_at"))
+            and str(proof.get("sha") or "").lower() == merge_commit.lower()
+        )
+        if not proven:
+            receipt["waiver_refused"] = (
+                f"no equivalent proof measured at the merge commit for {name}")
+            return False
+    compare = _api(f"repos/{repo}/compare/{merge_commit}...{branch}", profile_home=profile_home)
+    behind = int(compare.get("behind_by") or 0)
+    if compare.get("status") not in {"ahead", "identical"} or behind != 0:
+        receipt["waiver_refused"] = (
+            f"the merge commit is not contained in {branch!r} (behind_by={behind})")
+        return False
+    for check in receipt["checks"]:
+        if check.get("classification") == "infra":
+            check["classification"] = "waived"
+            check["waived"] = True
+    outcomes[:] = ["waived" if x == "infra" else x for x in outcomes]
+    receipt.pop("cancelled_without_proof", None)
+    receipt.pop("waiver_refused", None)
+    receipt["acceptance_mode"] = "merged_waived_cancelled_check"
+    receipt["waiver"] = {"author": waiver.get("author"), "at": waiver.get("at"),
+                         "reason": waiver.get("reason")}
+    waived_checks = []
+    for name in cancelled:
+        entry = waiver["checks"][name] or {}
+        proof = entry.get("proof") or {}
+        check = next(c for c in receipt["checks"] if c.get("name") == name)
+        waived_checks.append({
+            "name": name, "url": check.get("url"), "conclusion": check.get("conclusion"),
+            "author": entry.get("author"), "at": entry.get("at"), "reason": entry.get("reason"),
+            "proof": {"command": proof.get("command"), "output": proof.get("output"),
+                      "measured_at": proof.get("measured_at"), "sha": proof.get("sha")},
+        })
+    waived_checks.sort(key=lambda c: c["name"])
+    receipt["waived_checks"] = waived_checks
+    receipt["detail"] = (
+        f"The merged head {sha} has {len(cancelled)} cancelled check(s) "
+        f"({', '.join(cancelled)}) waived by {waiver.get('author')!r} at {waiver.get('at')}; "
+        f"equivalent proof was measured at the merge commit {merge_commit}."
+    )
+    return True
 
 
 def _classify(check: dict, sha: str, outcome: str | None, is_run: bool) -> str:

@@ -1541,3 +1541,288 @@ def test_skipped_on_the_same_tree_counts_as_proof(github):
                   if c["name"] == "image ${{ matrix.app }}")
     assert proven["proven_by"]["conclusion"] == "skipped"
     assert proven["proven_by"]["commit"] == candidate
+
+
+# --- WAIVCANCEL3: nominal waiver + proof measured at the merge commit ---
+
+HEAD_W = "a" * 40
+MERGE_W = "c" * 40
+
+
+def _waiver_comment(checks, *, at="2026-12-20T00:00:00Z",
+                    reason="CI was cancelled during the merge window"):
+    payload = {"checks": list(checks), "reason": reason, "at": at}
+    return "Nominal waiver\n```waiver\n" + json.dumps(payload) + "\n```"
+
+
+def _proof_comment(sha, names, *, command="gh run view {name}",
+                   measured_at="2026-12-20T00:00:00Z"):
+    checks = {name: {"command": command.format(name=name), "output": "green",
+                     "measured_at": measured_at, "sha": sha}
+              for name in names}
+    return "Equivalent proof\n```proof\n" + json.dumps(
+        {"sha": sha, "checks": checks}) + "\n```"
+
+
+def _merged_cancelled_state(github, *, cancelled=("deploy",), extra_runs=(),
+                            merge=MERGE_W, compare=None):
+    runs = [_check_run("build", 1, head=HEAD_W)]
+    runs += [_check_run(name, 10 + i, conclusion="cancelled", head=HEAD_W)
+             for i, name in enumerate(cancelled)]
+    runs += list(extra_runs)
+    github.update(
+        state="MERGED", required=[], head=HEAD_W, merge_commit=merge,
+        compare=compare or {"status": "ahead", "behind_by": 0, "ahead_by": 1},
+        runs=runs)
+
+
+@pytest.mark.platforms("linux")
+def test_waived_cancelled_check_accepts_with_nominal_waiver_and_proof(github):
+    _merged_cancelled_state(github)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="waived", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["deploy"]) + "\n" + _proof_comment(MERGE_W, ["deploy"]))
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    assert receipt["acceptance_mode"] == "merged_waived_cancelled_check"
+    assert "waiver_refused" not in receipt
+    assert "cancelled_without_proof" not in receipt
+    assert receipt["waiver"]["author"] == "operator"
+    waived = {c["name"]: c for c in receipt["waived_checks"]}
+    assert set(waived) == {"deploy"}
+    assert waived["deploy"]["conclusion"] == "cancelled"
+    assert waived["deploy"]["proof"]["sha"] == MERGE_W
+    assert MERGE_W in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_waived_cancelled_check_accepts_via_metadata_check_proof(github):
+    _merged_cancelled_state(github)
+    proof = {"checks": {"deploy": {"command": "gh run view deploy", "output": "green",
+                                   "measured_at": "2026-12-20T00:00:00Z", "sha": MERGE_W}}}
+    with connect() as conn:
+        tid = kb.create_task(conn, title="metadata proof", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator", _waiver_comment(["deploy"]))
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL,
+                                          "check_proof": proof}) is True
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["acceptance_mode"] == "merged_waived_cancelled_check"
+    assert receipt["waived_checks"][0]["proof"]["sha"] == MERGE_W
+
+
+@pytest.mark.platforms("linux")
+def test_waived_author_is_ignored(github):
+    from hermes_cli import kanban_pr_acceptance_store as kps
+
+    with connect() as conn:
+        tid = kb.create_task(conn, title="self waiver", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "worker",
+                       _waiver_comment(["deploy"]) + "\n" + _proof_comment(MERGE_W, ["deploy"]))
+        assert kps._acceptance_waiver(conn, tid, "worker", {}) is None
+        other = kps._acceptance_waiver(conn, tid, "operator", {})
+    assert other is not None
+    assert other["author"] == "worker"
+    assert set(other["checks"]) == {"deploy"}
+    assert other["checks"]["deploy"]["proof"]["sha"] == MERGE_W
+
+
+@pytest.mark.platforms("linux")
+def test_waived_cancelled_check_without_waiver_stays_infra(github):
+    _merged_cancelled_state(github)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="no waiver", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "infra"
+    assert receipt["acceptance_mode"] == "merged_no_required_checks"
+    assert "waiver_refused" not in receipt
+    assert receipt["cancelled_without_proof"]
+
+
+@pytest.mark.platforms("linux")
+def test_waived_never_covers_a_real_failure(github):
+    _merged_cancelled_state(github, extra_runs=[_check_run("unit", 50, conclusion="failure",
+                                                           head=HEAD_W)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="failure wins", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["deploy"]) + "\n" + _proof_comment(MERGE_W, ["deploy"]))
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "failure" in receipt["waiver_refused"]
+
+
+@pytest.mark.platforms("linux")
+def test_waiver_requires_every_cancelled_check_named(github):
+    _merged_cancelled_state(github, cancelled=("deploy", "migrate"))
+    with connect() as conn:
+        tid = kb.create_task(conn, title="partial waiver", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["deploy"]) + "\n" + _proof_comment(MERGE_W, ["deploy"]))
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "migrate" in receipt["waiver_refused"]
+
+
+@pytest.mark.platforms("linux")
+def test_waiver_naming_a_check_not_cancelled_is_refused(github):
+    _merged_cancelled_state(github)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="extra name", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["deploy", "ghost"])
+                       + "\n" + _proof_comment(MERGE_W, ["deploy", "ghost"]))
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "ghost" in receipt["waiver_refused"]
+
+
+@pytest.mark.platforms("linux")
+def test_waived_proof_sha_must_be_the_merge_commit(github):
+    _merged_cancelled_state(github)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="wrong sha", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["deploy"])
+                       + "\n" + _proof_comment("d" * 40, ["deploy"]))
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "no equivalent proof measured at the merge commit for deploy" == receipt["waiver_refused"]
+
+
+@pytest.mark.platforms("linux")
+def test_waived_proof_needs_output_and_date(github):
+    _merged_cancelled_state(github)
+    incomplete = {"sha": MERGE_W, "checks": {"deploy": {
+        "command": "gh run view deploy", "measured_at": "2026-12-20T00:00:00Z"}}}
+    with connect() as conn:
+        tid = kb.create_task(conn, title="incomplete proof", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator", _waiver_comment(["deploy"]))
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL,
+                                              "check_proof": incomplete})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "no equivalent proof measured at the merge commit for deploy" == receipt["waiver_refused"]
+
+
+@pytest.mark.platforms("linux")
+def test_waived_merge_not_contained_is_refused(github):
+    _merged_cancelled_state(github,
+                            compare={"status": "diverged", "behind_by": 2, "ahead_by": 1})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="diverged", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["deploy"]) + "\n" + _proof_comment(MERGE_W, ["deploy"]))
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "behind_by=2" in receipt["waiver_refused"]
+
+
+@pytest.mark.platforms("linux")
+def test_cancelled_proven_precedence_beats_a_waiver(github):
+    candidate = "f" * 40
+    github.update(
+        state="MERGED", required=[], head=HEAD_W, merge_commit=MERGE_W,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 1},
+        trees={HEAD_W: TREE_633, candidate: TREE_633},
+        pr_commits=[HEAD_W, candidate], branch_commits=[HEAD_W, candidate],
+        runs=[_check_run("build", 1, head=HEAD_W),
+              _check_run("deploy", 9, conclusion="cancelled", head=HEAD_W)],
+        runs_by_sha={candidate: [_check_run("deploy", 100)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="precedence", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["deploy"]) + "\n" + _proof_comment("d" * 40, ["deploy"]))
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["acceptance_mode"] == "merged_no_required_checks_cancelled_proven"
+    assert "waived_checks" not in receipt
+    assert "waiver_refused" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_waived_with_nothing_blocking_is_ignored(github):
+    github.update(state="MERGED", required=[], head=HEAD_W, merge_commit=MERGE_W,
+                  runs=[_check_run("build", 1, head=HEAD_W)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="all green", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator", _waiver_comment(["deploy"]))
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["acceptance_mode"] == "merged_no_required_checks"
+    assert "waived_checks" not in receipt
+    assert "waiver_refused" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_waiver_is_never_applied_when_required_checks_exist(github):
+    github.update(state="MERGED", required=[{"context": "required", "app": {"databaseId": 1}}],
+                  head=HEAD_W, merge_commit=MERGE_W,
+                  runs=[_check_run("required", 42, conclusion="cancelled", head=HEAD_W)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="required mode", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["required"]) + "\n" + _proof_comment(MERGE_W, ["required"]))
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt.get("acceptance_mode") != "merged_waived_cancelled_check"
+    assert "waived_checks" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_waived_detail_survives_a_skipped_sibling(github):
+    _merged_cancelled_state(
+        github, extra_runs=[_check_run("docs", 60, conclusion="skipped", head=HEAD_W)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="skipped sibling", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator",
+                       _waiver_comment(["deploy"]) + "\n" + _proof_comment(MERGE_W, ["deploy"]))
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["acceptance_mode"] == "merged_waived_cancelled_check"
+    assert MERGE_W in receipt["detail"]
+    assert "skipped/neutral" not in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_malformed_waived_block_is_ignored(github):
+    _merged_cancelled_state(github)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="malformed", completion_contract=PR_URL)
+        kb.add_comment(conn, tid, "operator", "waiver:\n```waiver\n{not json}\n```")
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "infra"
+    assert receipt["acceptance_mode"] == "merged_no_required_checks"
+    assert "waiver_refused" not in receipt
