@@ -1,7 +1,10 @@
 """Persist acceptance with the same ownership snapshot as the terminal write."""
 from __future__ import annotations
 
+import json
+import re
 import subprocess
+from datetime import datetime, timezone
 
 from hermes_cli.kanban_db_connect import write_txn
 from hermes_cli.kanban_pr_acceptance import (
@@ -19,6 +22,10 @@ _REBIND_RECOVERY = (
     "Point metadata.published_pr at the same-repository PR that carries the deliverable "
     "and passes the gate, then retry completion."
 )
+
+_WAIVER_BLOCK = re.compile(r"```waiver[ \t]*\n(.*?)```", re.S)
+_PROOF_BLOCK = re.compile(r"```proof[ \t]*\n(.*?)```", re.S)
+_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
 
 
 def _snapshot(conn, task_id):
@@ -130,6 +137,95 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
     return (run_id, status, published_pr), candidate
 
 
+def _utc_iso(created_at) -> str | None:
+    try:
+        return datetime.fromtimestamp(int(created_at), tz=timezone.utc).isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _acceptance_waiver(conn, task_id, assignee, metadata) -> dict | None:
+    """Dispensa nominal + prova equivalente que o registro do card oferece ao portão.
+
+    Fonte: os comentários da task (``task_comments`` na mesma conn) e
+    ``metadata['check_proof']`` (com precedência sobre os blocos ``proof``). O autor de
+    cada dispensa vem do banco, nunca do JSON: comentário cujo autor é o próprio
+    assignee do card é auto-dispensa e é ignorado (o worker não dispensa o próprio
+    card). Limite: uma dispensa só cobre os checks que nomeia; o portão não re-mede a
+    prova — exige comando, saída, data e o sha do merge commit e grava tudo no recibo.
+    Bloco malformado (JSON inválido, tipo errado, chave faltando) é ignorado — esta
+    função nunca levanta por isso; erro de SQLite propaga (falha local não vira recibo).
+    """
+    rows = conn.execute(
+        "SELECT body, author, created_at FROM task_comments WHERE task_id = ? ORDER BY id",
+        (task_id,)).fetchall()
+    owner = (assignee or "").strip().lower()
+
+    proofs: dict[str, dict] = {}
+
+    def merge_proofs(block):
+        if not isinstance(block, dict):
+            return
+        block_sha = block.get("sha")
+        block_checks = block.get("checks")
+        if not isinstance(block_checks, dict):
+            return
+        for name, raw in block_checks.items():
+            if not isinstance(name, str) or not name.strip() or not isinstance(raw, dict):
+                continue
+            command, output, measured_at = raw.get("command"), raw.get("output"), raw.get("measured_at")
+            sha = raw.get("sha") or block_sha
+            if not all(isinstance(v, str) and v.strip() for v in (command, output, measured_at)):
+                continue
+            if not isinstance(sha, str) or not _SHA_RE.fullmatch(sha):
+                continue
+            proofs[name] = {"command": command, "output": output,
+                            "measured_at": measured_at, "sha": sha}
+
+    per_check: dict[str, dict] = {}
+    latest: dict | None = None
+    for row in rows:
+        body = row["body"] or ""
+        author = (row["author"] or "").strip()
+        for match in _PROOF_BLOCK.finditer(body):
+            try:
+                merge_proofs(json.loads(match.group(1)))
+            except (ValueError, TypeError):
+                continue
+        if not author or author.lower() == owner:
+            continue
+        for match in _WAIVER_BLOCK.finditer(body):
+            try:
+                block = json.loads(match.group(1))
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(block, dict):
+                continue
+            named, reason = block.get("checks"), block.get("reason")
+            if (not isinstance(named, list) or not named
+                    or not all(isinstance(n, str) and n.strip() for n in named)
+                    or not isinstance(reason, str) or not reason.strip()):
+                continue
+            at = block.get("at")
+            if not (isinstance(at, str) and at.strip()):
+                at = _utc_iso(row["created_at"])
+            entry = {"author": author, "at": at, "reason": reason.strip()}
+            for name in named:
+                per_check[name] = entry
+            latest = entry
+
+    if not per_check or latest is None:
+        return None
+
+    if isinstance(metadata, dict):
+        merge_proofs(metadata.get("check_proof"))
+
+    checks = {name: {**entry, "proof": proofs.get(name)}
+              for name, entry in per_check.items()}
+    return {"author": latest["author"], "at": latest["at"], "reason": latest["reason"],
+            "checks": checks}
+
+
 def prepare_acceptance(conn, task_id, expected_run_id, metadata):
     snapshot = _snapshot(conn, task_id)
     if snapshot is None:
@@ -156,7 +252,8 @@ def prepare_acceptance(conn, task_id, expected_run_id, metadata):
     # same-repository green successor the card declares via metadata.published_pr.
     if _PR.fullmatch(contract) and match and published_pr != contract:
         return _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assignee)
-    return snapshot, collect_acceptance(contract, published_pr, assignee=assignee)
+    waiver = _acceptance_waiver(conn, task_id, assignee, metadata)
+    return snapshot, collect_acceptance(contract, published_pr, assignee=assignee, waiver=waiver)
 
 
 def record_acceptance(conn, task_id, acceptance):
