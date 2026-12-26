@@ -126,6 +126,7 @@ def test_linux_desktop_entry_reconhece_app_da_marca(tmp_path):
     assert lde._desktop_argv_tail(empty) == ["desktop"]
 
 
+@pytest.mark.platforms("linux")
 def test_main_desktop_delega_para_o_modulo_novo(tmp_path):
     staging = _staging_with_bee_bot(tmp_path)
 
