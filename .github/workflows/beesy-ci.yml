@@ -3,7 +3,7 @@ name: beesy-ci
 # CI mínimo da Beesy para a base de staging (v0.23.5 + as nossas mudanças).
 #
 # Os 47 workflows herdados do upstream pedem runners `blacksmith-*` que esta org
-# não tem, então nenhum deles roda. Este é o único que roda em `ubuntu-latest` e é
+# não tem, então nenhum deles roda. Este é o único que roda no runner da frota e é
 # o check que a proteção da branch exige ("sem check verde, não entra").
 #
 # Dispara no push de qualquer branch nossa. O check fica preso ao commit do head
@@ -25,7 +25,7 @@ concurrency:
 jobs:
   beesy-ci:
     name: beesy-ci
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, beesy-linux]
     timeout-minutes: 30
     steps:
       - name: Checkout
