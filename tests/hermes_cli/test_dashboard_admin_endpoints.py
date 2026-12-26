@@ -886,6 +886,39 @@ class TestUpdateCheckEndpoint:
         assert refused["error"] == "dashboard_update_managed_externally"
         assert refused["update_command"] == ""
 
+    def test_packaged_webapp_dashboard_is_not_applyable(self, monkeypatch, tmp_path):
+        from hermes_cli.web_routers import actions as _actions_mod
+
+        monkeypatch.setenv("HERMES_WEBAPP_DIST", str(tmp_path / "bundle"))
+        monkeypatch.setattr(
+            _cfg_mod,
+            "detect_install_method",
+            lambda *a, **k: pytest.fail("packaged webapp update check should not probe install method"),
+        )
+
+        assert _web_server_files.dashboard_serves_packaged_webapp() is True
+        assert _web_server_files._dashboard_local_update_managed_externally() is True
+
+        body = self.client.get("/api/hermes/update/check").json()
+        assert body["install_method"] == "managed-runtime"
+        assert body["update_available"] is False
+        assert body["can_apply"] is False
+        assert body["behind"] is None
+        assert body["update_command"] == ""
+        assert body["message"] == _actions_mod._PACKAGED_WEBAPP_UPDATE_MESSAGE
+
+    def test_git_install_stays_applyable_without_packaged_webapp(self, monkeypatch):
+        monkeypatch.delenv("HERMES_WEBAPP_DIST", raising=False)
+        monkeypatch.setattr(_cfg_mod, "detect_install_method", lambda *a, **k: "git")
+        monkeypatch.setattr("hermes_cli.source_check.check_for_updates", lambda **kw: {"behind": 2, "commits": []})
+
+        assert _web_server_files._dashboard_local_update_managed_externally() is False
+
+        body = self.client.get("/api/hermes/update/check").json()
+        assert body["install_method"] == "git"
+        assert body["can_apply"] is True
+        assert body["update_available"] is True
+
 
 class TestDebugShareEndpoint:
     """POST /api/ops/debug-share returns the paste URLs synchronously so the

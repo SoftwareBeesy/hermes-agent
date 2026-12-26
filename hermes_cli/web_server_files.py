@@ -386,16 +386,32 @@ def _default_hermes_root_is_opt_data() -> bool:
     return root == _HOSTED_MANAGED_FILES_ROOT
 
 
+def dashboard_serves_packaged_webapp() -> bool:
+    """True when the dashboard serves the Webapp bundle from HERMES_WEBAPP_DIST.
+
+    A packaged bundle cannot be rebuilt by ``hermes update`` (see
+    ``hermes_cli.webapp.prepare_webapp_renderer``), so the dashboard must not
+    advertise or apply an update: the package's installer owns the renderer.
+    """
+    from hermes_cli.webapp import packaged_webapp_dist
+
+    return packaged_webapp_dist() is not None
+
+
 def _dashboard_local_update_managed_externally() -> bool:
     """True when the dashboard should not offer ``hermes update``.
 
     Containerized dashboards are updated by the outer launcher/image — except a
     ``git`` install (bind-mounted checkout, e.g. the hermes-webui image), where
     the update button is the correct path. pip stays blocked in containers: its
-    apply path mutates the running container filesystem.
+    apply path mutates the running container filesystem. A dashboard serving a
+    packaged Webapp bundle (``HERMES_WEBAPP_DIST``) belongs here too: the
+    package's installer owns the renderer, which ``hermes update`` cannot rebuild.
     """
     from hermes_cli.web_server import PROJECT_ROOT
     from hermes_cli.config import detect_install_method
+    if dashboard_serves_packaged_webapp():
+        return True
     if _default_hermes_root_is_opt_data():
         return True
     try:
