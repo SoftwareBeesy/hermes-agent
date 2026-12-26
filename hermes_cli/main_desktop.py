@@ -21,6 +21,7 @@ import time as _time_mod
 
 from pathlib import Path
 from typing import Callable, Optional
+from hermes_cli import desktop_packaged
 from hermes_cli.desktop_console import desktop_console_output, desktop_launch_notice
 from hermes_platform.host import facts
 
@@ -159,36 +160,13 @@ def _desktop_packaged_executable(desktop_dir: Path) -> Optional[Path]:
 def _desktop_packaged_executable_in(release_dir: Path) -> Optional[Path]:
     """The unpacked Electron app executable under *release_dir* (live ``release`` or a staging dir).
 
-    *release_dir* is electron-builder's ``directories.output`` — the live ``apps/desktop/release`` or a
-    stage-and-swap staging dir (#86443).
+    Delega para :mod:`hermes_cli.desktop_packaged`, que primeiro tenta os nomes históricos e, só então,
+    a varredura ciente da marca. *release_dir* é o ``directories.output`` do electron-builder — o
+    ``apps/desktop/release`` vivo ou um staging do stage-and-swap (#86443).
     """
-    if sys.platform == "darwin":
-        candidates = list(release_dir.glob("mac*/Hermes.app/Contents/MacOS/Hermes"))
-    elif sys.platform == "win32":
-        candidates = [
-            release_dir / d / "Hermes.exe" for d in ("win-unpacked", "win-ia32-unpacked", "win-arm64-unpacked")
-        ]
-    else:
-        candidates = [
-            release_dir / d / n for d in ("linux-unpacked", "linux-arm64-unpacked") for n in ("hermes", "Hermes")
-        ]
-
-    existing = [p for p in candidates if p.exists()]
-    if not existing:
-        return None
-    if sys.platform == "win32" and len(existing) > 1:
-        # A stale win-arm64-unpacked next to the real win-unpacked: picking by
-        # mtime can hand a wrong-architecture Hermes.exe to the launcher. Prefer
-        # candidates whose PE machine matches the host; mtime when none parse.
-        # Multiple unpacked trees can coexist (e.g. a stale win-arm64-unpacked left behind by a cross-arch
-        # experiment next to the real win-unpacked). Picking purely by mtime can then hand a
-        # wrong-architecture Hermes.exe to the launcher, which Windows rejects with "This app can't run on
-        # your computer" (#69179).
-        expected = _expected_windows_pe_machines()
-        matching = [p for p in existing if _pe_machine_or_none(p) in expected]
-        if matching:
-            existing = matching
-    return max(existing, key=lambda p: p.stat().st_mtime)
+    # ``sys.platform`` é lido no call time: os testes existentes o monkeypatcham, e o default do
+    # módulo novo é congelado no import.
+    return desktop_packaged.packaged_executable_in(release_dir, sys.platform)
 
 
 # ─── Desktop stage-and-swap pack (#86443) ─────────────────────────────────── electron-builder packs IN
@@ -451,13 +429,6 @@ def _parse_pe_machine(path: Path) -> int:
                 f"truncated executable: file is {file_size} bytes but its PE sections extend to {max_section_end} bytes"
             )
     return machine
-
-
-def _pe_machine_or_none(path: Path) -> Optional[int]:
-    try:
-        return _parse_pe_machine(path)
-    except ValueError:
-        return None
 
 
 def _desktop_exe_integrity_error(path: Path) -> Optional[str]:
