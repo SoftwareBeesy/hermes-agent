@@ -41,7 +41,7 @@ from agent.conversation_compression_scaffolding import is_user_role_scaffolding
 from agent.context_compressor_tail import (
     demote_stale_tail_tools, lean_tail_budget, is_demoted_stub, skill_view_names_by_call_id, tail_cut_pricer,
     elide_keeping_skill_safety_rule, with_skill_safety_rule, without_skill_safety_rule, tail_cut_progress_floor,
-    cap_summary_to_ceiling, cap_stored_summary, summary_input_tool_stub, _collect_path_mentions, _collect_paths_from_jsonish,
+    cap_summary_to_ceiling, cap_stored_summaries, summary_input_tool_stub, _collect_path_mentions, _collect_paths_from_jsonish,
 )
 from agent.context_compressor_telemetry import CompressionTelemetryMixin
 from agent.error_classifier import ClassifiedError, FailoverReason, classify_api_error
@@ -4961,30 +4961,9 @@ Write only the summary body. Do not include any preamble or prefix."""
         compressed = self._sanitize_tool_pairs(compressed)
         spared = _pending_tool_round(compressed) if spare_pending_images else range(0)
         compressed = self._reappend_inflight_user_task(compressed, self._find_inflight_user_task(messages))
-        # The summary ceiling now governs the whole stored line: the model text AND the protected
-        # tail were capped before assembly, but the preserved live-request block sits AFTER the end
-        # marker and the forced-user-leading layout carries it there. Cap once, at the one funnel all
-        # three layouts cross; the preserved block itself is measured, never cut (#100818).
-        _prefix_tokens = estimate_tokens_rough(SUMMARY_PREFIX)
-        for _msg in compressed:
-            if not isinstance(_msg, dict) or not _msg.get(COMPRESSED_SUMMARY_METADATA_KEY):
-                continue
-            _content = _msg.get("content")
-            if not isinstance(_content, str) or _SUMMARY_END_MARKER not in _content:
-                continue
-            _capped, _meta = cap_stored_summary(_content, _SUMMARY_TOKENS_CEILING, prefix_tokens=_prefix_tokens)
-            if _capped == _content:
-                continue
-            _msg["content"] = _capped
-            if not self.quiet_mode:
-                logger.info(
-                    "summary ceiling: %s antes=%d depois=%d handoff=%d resto=%d",
-                    _meta["motivo"], _meta["antes_tok"], _meta["depois_tok"],
-                    _meta["handoff_tok"], _meta["resto_tok"],
-                )
+        _log = logger.info if not self.quiet_mode else None
+        cap_stored_summaries(compressed, _SUMMARY_TOKENS_CEILING, log=_log)
         self.compression_count += 1
-        # Replace historical image payloads with placeholders; multi-MB base64 blobs otherwise
-        # exceed body limits.
         # Replace image parts in all compressed messages before the newest image-bearing user turn with a
         # short text placeholder. Without this, tail messages keep their original multi-MB base-64 image
         # payloads forever, which can push every subsequent API request past the provider's body-size limit

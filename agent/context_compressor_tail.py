@@ -313,6 +313,33 @@ def cap_summary_text_with_tail(summary: str, token_limit: int) -> str:
     return _cap_summary_text_with_tail_meta(summary, token_limit)[0]
 
 
+def cap_stored_summaries(
+    messages: list[dict[str, Any]], token_limit: int, log: Any = None,
+) -> None:
+    """Apply :func:`cap_stored_summary` to every summary carrier in ``messages`` in place."""
+    from agent.context_compressor import COMPRESSED_SUMMARY_METADATA_KEY, SUMMARY_PREFIX
+    from agent.model_metadata import estimate_tokens_rough
+    from session_rules.turns import _SUMMARY_END_MARKER
+
+    prefix_tokens = estimate_tokens_rough(SUMMARY_PREFIX)
+    for msg in messages:
+        if not isinstance(msg, dict) or not msg.get(COMPRESSED_SUMMARY_METADATA_KEY):
+            continue
+        content = msg.get("content")
+        if not isinstance(content, str) or _SUMMARY_END_MARKER not in content:
+            continue
+        capped, meta = cap_stored_summary(content, token_limit, prefix_tokens=prefix_tokens)
+        if capped == content:
+            continue
+        msg["content"] = capped
+        if log is not None:
+            log(
+                "summary ceiling: %s antes=%d depois=%d handoff=%d resto=%d",
+                meta["motivo"], meta["antes_tok"], meta["depois_tok"],
+                meta["handoff_tok"], meta["resto_tok"],
+            )
+
+
 def cap_stored_summary(
     content: str, token_limit: int, *, prefix_tokens: int,
 ) -> tuple[str, dict[str, Any]]:
