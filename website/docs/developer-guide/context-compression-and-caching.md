@@ -661,6 +661,19 @@ Summary budget scales with the amount of content being compressed:
 - Minimum: 2,000 tokens
 - Maximum: `min(context_length × 0.05, 12,000)` tokens
 
+#### The ceiling covers the stored line
+
+The maximum is a ceiling on the whole line a summary carrier persists and re-injects, not only on
+the text the summarizer produced. After the window is assembled,
+`agent.context_compressor_tail.cap_stored_summary()` prices `prefix_tokens` + summary + the
+`_SUMMARY_END_MARKER` + the preserved block that follows it. The prefix is charged, the preserved
+block (the live request) is never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the floor kept for
+model text. A protected tail may claim at most `_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff;
+`[SKILL_PRUNED: …]` lines survive whole. When the preserved block alone fills the ceiling the
+reason is `bloco_preservado`; a shrunk protected tail reports `cauda_protegida`; otherwise `corpo`.
+The finalize pass logs `summary ceiling: antes=… depois=… handoff=… resto=…` when it changes a line,
+and re-running it is idempotent.
+
 ### Phase 4: Assemble Compressed Messages
 
 The compressed message list is:
