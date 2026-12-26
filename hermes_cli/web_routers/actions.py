@@ -20,6 +20,7 @@ from hermes_cli.config import format_docker_update_message, recommended_update_c
 from hermes_cli.update_contract import COMMIT_BUILD_UPDATE_MESSAGE, is_commit_build
 from hermes_cli.version_info import get_version_info
 from hermes_cli.web_deps import LateState, late
+from hermes_cli.web_server_files import dashboard_serves_packaged_webapp
 from hermes_cli.web_server_gateway import _ACTION_LOG_FILES
 from hermes_cli.web_routers._common import http_failure
 
@@ -56,6 +57,10 @@ _UPDATE_ACTION_COMPLETED_RE = re.compile(r"^=== hermes-update completed ([0-9a-f
 _UPDATE_ACTION_STARTED_RE = re.compile(r"^=== hermes-update started .* ([0-9a-f]{32}) ===$")
 
 _MANAGED_EXTERNALLY_MESSAGE = "Hermes updates are managed outside this dashboard in containerized environments."
+_PACKAGED_WEBAPP_UPDATE_MESSAGE = (
+    "This dashboard serves its Webapp bundle from a package (HERMES_WEBAPP_DIST). "
+    "Update it with that package's installer — the built-in updater is disabled here."
+)
 
 # Per-kind dashboard error codes the UI keys on, by admission-refusal code.
 _UPDATE_REFUSAL_ERROR_CODES = {
@@ -250,6 +255,9 @@ async def update_hermes():
     if is_commit_build(_server_path("PROJECT_ROOT")):
         return _update_refused("commit-build", COMMIT_BUILD_UPDATE_MESSAGE, "")
 
+    if dashboard_serves_packaged_webapp():
+        return _update_refused("dashboard_update_managed_by_package", _PACKAGED_WEBAPP_UPDATE_MESSAGE, "")
+
     if _dashboard_local_update_managed_externally():
         message = _MANAGED_EXTERNALLY_MESSAGE + " The built-in local updater is disabled here."
         # No runnable command exists here: the outer launcher/image owns updates.
@@ -309,6 +317,15 @@ async def check_hermes_update(force: bool = False, profile: Optional[str] = None
             "current_version": get_version_info().derived_version,
             "behind": None, "update_available": False, "can_apply": False,
             "update_command": "", "message": COMMIT_BUILD_UPDATE_MESSAGE,
+        }
+
+    if dashboard_serves_packaged_webapp():
+        return {
+            "install_method": "managed-runtime",
+            "current_version": get_version_info().derived_version,
+            "behind": None,
+            "update_available": False, "can_apply": False,
+            "update_command": "", "message": _PACKAGED_WEBAPP_UPDATE_MESSAGE,
         }
 
     if _dashboard_local_update_managed_externally():
