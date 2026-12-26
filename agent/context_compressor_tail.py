@@ -185,6 +185,223 @@ def _cap_summary_text(summary: str, token_limit: int) -> str:
     return best
 
 
+# The deterministic tail (Pruned Skills, anchor index, verbatim user messages, recovery footer,
+# Skill Safety Rule) may claim at most this share of the handoff; the model text keeps the rest.
+_PROTECTED_TAIL_SHARE_MAX = 0.5
+# A handoff always keeps at least this much model text, even when the preserved block alone is
+# over the ceiling (the block is the live request — cutting it reopens #100818).
+_MIN_HANDOFF_BODY_TOKENS = 1_200
+
+
+def _split_marker_lines(text: str, marker_prefix: str) -> tuple[str, str]:
+    """``(elidable text, marker lines)``: a ``[SKILL_PRUNED:`` line is never cut."""
+    if marker_prefix not in text:
+        return text, ""
+    kept: list[str] = []
+    rest: list[str] = []
+    for line in text.splitlines(keepends=True):
+        (kept if marker_prefix in line else rest).append(line)
+    return "".join(rest), "".join(kept)
+
+
+def _shrink_text(text: str, char_budget: int, marker_prefix: str) -> str:
+    """``text`` within ``char_budget`` chars by eliding its middle, keeping every marker line whole."""
+    from agent.compression_marker import ELISION_MARKER_MAX_LEN, elide_middle
+
+    if len(text) <= char_budget:
+        return text
+    rest, markers = _split_marker_lines(text, marker_prefix)
+    if not rest:
+        return markers
+    available = char_budget - len(markers)
+    if available <= ELISION_MARKER_MAX_LEN:
+        return markers
+    head = (available - ELISION_MARKER_MAX_LEN) * 2 // 3
+    tail = available - ELISION_MARKER_MAX_LEN - head
+    return elide_middle(rest, head, tail) + markers
+
+
+def _cap_text_preserving_markers(text: str, token_limit: int, marker_prefix: str) -> str:
+    """Cap the mutable part to ``token_limit`` estimated tokens, keeping prune-marker lines intact."""
+    from agent.compression_marker import ELISION_MARKER_MAX_LEN, elide_middle
+    from agent.model_metadata import CHARS_PER_TOKEN, estimate_tokens_rough
+
+    if estimate_tokens_rough(text) <= token_limit:
+        return text
+    rest, markers = _split_marker_lines(text, marker_prefix)
+
+    def render(char_budget: int) -> str:
+        if not rest:
+            return markers
+        available = char_budget - len(markers)
+        if available <= ELISION_MARKER_MAX_LEN:
+            return markers
+        head = (available - ELISION_MARKER_MAX_LEN) * 2 // 3
+        tail = available - ELISION_MARKER_MAX_LEN - head
+        return elide_middle(rest, head, tail) + markers
+
+    high = max(len(text), token_limit * CHARS_PER_TOKEN)
+    low, best = 0, render(0)
+    while low <= high:
+        mid = (low + high) // 2
+        candidate = render(mid)
+        if estimate_tokens_rough(candidate) <= token_limit:
+            best, low = candidate, mid + 1
+        else:
+            high = mid - 1
+    return best
+
+
+def _cap_summary_text_with_tail_meta(summary: str, token_limit: int) -> tuple[str, bool]:
+    """``(capped summary, tail_was_cut)``: body and protected tail share ``token_limit``.
+
+    Each protected block keeps its heading line verbatim; only its interior is cuttable, and a
+    ``[SKILL_PRUNED:`` line is never cut. Interiors are shrunk largest-first until the tail fits
+    ``_PROTECTED_TAIL_SHARE_MAX`` of the ceiling. The body then gets the remaining budget with a
+    ``_MIN_HANDOFF_BODY_TOKENS`` floor (an over-budget preserved block is measured, never cut).
+    """
+    from agent.context_compressor import SKILL_PRUNED_MARKER_PREFIX
+    from agent.model_metadata import CHARS_PER_TOKEN, estimate_tokens_rough
+
+    body, blocks = _split_protected_sections(summary)
+    split_blocks: list[list[str]] = []
+    for block in blocks:
+        header, _, interior = block.partition("\n")
+        split_blocks.append([header, interior])
+
+    def tail_text() -> str:
+        return "".join(
+            "\n\n" + header + (("\n" + interior) if interior else "")
+            for header, interior in split_blocks
+        )
+
+    tail_budget = max(0, int(token_limit * _PROTECTED_TAIL_SHARE_MAX))
+    original_tail_tokens = estimate_tokens_rough(tail_text())
+    tail_cut = original_tail_tokens > tail_budget
+    while estimate_tokens_rough(tail_text()) > tail_budget:
+        excess = estimate_tokens_rough(tail_text()) - tail_budget
+        shrunk = False
+        for idx in sorted(range(len(split_blocks)), key=lambda i: len(split_blocks[i][1]), reverse=True):
+            interior = split_blocks[idx][1]
+            if not interior:
+                continue
+            reduction = max(1, excess * CHARS_PER_TOKEN, len(interior) // 10)
+            target = max(0, len(interior) - reduction)
+            new_interior = _shrink_text(interior, target, SKILL_PRUNED_MARKER_PREFIX)
+            if len(new_interior) < len(interior):
+                split_blocks[idx][1] = new_interior
+                shrunk = True
+                break
+        if not shrunk:
+            break
+
+    tail_tokens = estimate_tokens_rough(tail_text())
+    body_budget = token_limit - tail_tokens - 1  # one token of ceil()/join slack
+    body_budget = max(body_budget, _MIN_HANDOFF_BODY_TOKENS)
+    body_text = _cap_text_preserving_markers(body, body_budget, SKILL_PRUNED_MARKER_PREFIX) if body else ""
+    return body_text + tail_text(), tail_cut
+
+
+def cap_summary_text_with_tail(summary: str, token_limit: int) -> str:
+    """Cap a handoff to ``token_limit`` estimated tokens over the body AND the protected tail.
+
+    Unlike :func:`_cap_summary_text`, a protected tail that overflows its share is shrunk from the
+    largest interior down, keeping each heading line and every ``[SKILL_PRUNED:`` marker. When the
+    protected tail alone exceeds half the ceiling the body is held at
+    :data:`_MIN_HANDOFF_BODY_TOKENS` and the result is measured rather than cut through the blocks.
+    """
+    return _cap_summary_text_with_tail_meta(summary, token_limit)[0]
+
+
+def cap_stored_summaries(
+    messages: list[dict[str, Any]], token_limit: int, log: Any = None,
+) -> None:
+    """Apply :func:`cap_stored_summary` to every summary carrier in ``messages`` in place."""
+    from agent.context_compressor import COMPRESSED_SUMMARY_METADATA_KEY, SUMMARY_PREFIX
+    from agent.model_metadata import estimate_tokens_rough
+    from session_rules.turns import _SUMMARY_END_MARKER
+
+    prefix_tokens = estimate_tokens_rough(SUMMARY_PREFIX)
+    for msg in messages:
+        if not isinstance(msg, dict) or not msg.get(COMPRESSED_SUMMARY_METADATA_KEY):
+            continue
+        content = msg.get("content")
+        if not isinstance(content, str) or _SUMMARY_END_MARKER not in content:
+            continue
+        capped, meta = cap_stored_summary(content, token_limit, prefix_tokens=prefix_tokens)
+        if capped == content:
+            continue
+        msg["content"] = capped
+        if log is not None:
+            log(
+                "summary ceiling: %s antes=%d depois=%d handoff=%d resto=%d",
+                meta["motivo"], meta["antes_tok"], meta["depois_tok"],
+                meta["handoff_tok"], meta["resto_tok"],
+            )
+
+
+def cap_stored_summary(
+    content: str, token_limit: int, *, prefix_tokens: int,
+) -> tuple[str, dict[str, Any]]:
+    """Apply the ceiling to the whole stored handoff line, including the preserved block.
+
+    ``content`` is what a summary carrier persists/re-injects: ``prefix + summary + END_MARKER +
+    preserved block``. The prefix is already priced through ``prefix_tokens``; the preserved block
+    (the live request, after the marker) is never cut — when it alone fills the ceiling the summary
+    drops to :data:`_MIN_HANDOFF_BODY_TOKENS` and the measured reason is ``bloco_preservado``.
+    Returns ``(content, metrics)``; a line without the end marker is returned untouched.
+    """
+    from agent.context_compressor import (
+        LEGACY_SUMMARY_PREFIX, SKILL_PRUNED_MARKER_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
+    )
+    from agent.model_metadata import estimate_tokens_rough
+    from session_rules.turns import _SUMMARY_END_MARKER
+
+    head, sep, rest = content.partition(_SUMMARY_END_MARKER)
+    if not sep:
+        return content, {"motivo": "sem_marcador"}
+
+    antes_tok = estimate_tokens_rough(content)
+    marker_re = re.compile(re.escape(SKILL_PRUNED_MARKER_PREFIX) + r"[^\]]*\]")
+    original_markers = marker_re.findall(content)
+
+    prefix_text = ""
+    for candidate in (SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX, *_HISTORICAL_SUMMARY_PREFIXES):
+        if candidate and head.startswith(candidate):
+            prefix_text = candidate
+            break
+    head_body = head[len(prefix_text):].rstrip()
+
+    def metrics(new_content: str, motivo: str, handoff: str, piso: bool) -> dict[str, Any]:
+        preserved = all(new_content.count(m) >= content.count(m) for m in set(original_markers))
+        return {
+            "antes_tok": antes_tok,
+            "depois_tok": estimate_tokens_rough(new_content),
+            "handoff_tok": estimate_tokens_rough(handoff),
+            "resto_tok": estimate_tokens_rough(rest),
+            "motivo": motivo,
+            "marcadores_preservados": bool(preserved and _SUMMARY_END_MARKER in new_content),
+            "piso_aplicado": piso,
+        }
+
+    if antes_tok <= token_limit:
+        return content, metrics(content, "corpo", prefix_text + head, False)
+
+    fixo = prefix_tokens + estimate_tokens_rough(sep) + estimate_tokens_rough(rest)
+    orcamento = token_limit - fixo
+    piso_aplicado = orcamento < _MIN_HANDOFF_BODY_TOKENS
+    if piso_aplicado:
+        orcamento = _MIN_HANDOFF_BODY_TOKENS
+        motivo = "bloco_preservado"
+    else:
+        motivo = "corpo"
+    head_body, tail_cut = _cap_summary_text_with_tail_meta(head_body, orcamento)
+    if not piso_aplicado and tail_cut:
+        motivo = "cauda_protegida"
+    new_content = prefix_text + head_body + "\n\n" + sep + rest
+    return new_content, metrics(new_content, motivo, prefix_text + head_body + "\n\n" + sep, piso_aplicado)
+
+
 def cap_summary_to_ceiling(
     summary: str, token_limit: int, skill_names: list[str] | tuple[str, ...] = (),
 ) -> str:
