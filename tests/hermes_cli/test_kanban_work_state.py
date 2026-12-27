@@ -142,6 +142,23 @@ def test_worker_context_carries_all_seven_fields(conn):
     assert ctx.index(SECTION_HEADING) < ctx.index("## Comment thread")
 
 
+def test_work_state_precedes_body(conn):
+    body = (
+        "Contexto original do card.\n\n"
+        "## Escopo\n- só y.py\n\n"
+        f"{_block({field: field for field in CANONICAL_FIELDS})}\n"
+    )
+    task_id = kb.create_task(conn, title="ordem", body=body)
+    kb.add_comment(conn, task_id, "operator", "nota normal da thread")
+
+    ctx = kb.build_worker_context(conn, task_id)
+
+    assert ctx.index("# Kanban task") < ctx.index(STATE_HEADING) < ctx.index("## Body")
+    assert ctx.index(STATE_HEADING) < ctx.index("## Comment thread")
+    assert ctx.index("## Body") < ctx.index("## Escopo")
+    assert ctx.count(STATE_HEADING) == 1
+
+
 def test_newest_state_comment_supersedes_body(conn):
     body = f"{STATE_HEADING}\n- feito: nada\n- objetivo: entregar\n"
     task_id = kb.create_task(conn, title="retomada", body=body)

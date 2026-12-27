@@ -115,6 +115,9 @@ def _ctx_header(lines: list[str], task: Task) -> None:
     if task.branch_name:
         lines.append(f"Branch:   {task.branch_name}")
     lines.append("")
+
+
+def _ctx_body(lines: list[str], task: Task) -> None:
     # A body-carried work-state block is rendered by _ctx_work_state, not here, so
     # the newest snapshot is not duplicated (or contradicted) under ## Body.
     body = strip_work_state(task.body)
