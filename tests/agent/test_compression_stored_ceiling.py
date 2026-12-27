@@ -15,6 +15,8 @@ fixed lead — decides ``bloco_preservado``.
 import copy
 import logging
 
+import pytest
+
 from unittest.mock import patch
 
 from agent.context_compressor import (
@@ -729,6 +731,34 @@ def test_prefix_led_cited_end_marker_uses_last_boundary():
     assert capped.endswith("\n\n" + preserved)
 
 
+def test_cited_delimiter_after_cited_marker_keeps_real_lead():
+    # The body quotes the end marker, and right after it quotes the merge delimiter. That cited
+    # delimiter lands in the window after the penultimate marker with no summary prefix following it,
+    # while the real lead (delimiter + prefix) is earlier. The search must prefer a prefix-followed
+    # delimiter over the whole head before falling back to the window's last delimiter; otherwise
+    # the cited one becomes the split and strands the real lead in the elided prior context.
+    pre = "[PRIOR-CONTEXT] " + ("P" * (20_000 * 4))
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+    before_cite = "## Goal\n" + ("A" * (3_000 * 4))
+    cited_marker = "\n\n" + _SUMMARY_END_MARKER + "\n\n"
+    cited_delim = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n"
+    after_cite = "B" * (12_000 * 4)
+    preserved = "LIVE-REQUEST " + ("R" * (1_000 * 4))
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + pre + lead + before_cite + cited_marker
+        + cited_delim + after_cite + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
+
+    capped, meta = _cap(content)
+
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    assert capped.startswith(lead)  # the real lead is at the start, not stranded in ``pre``
+    assert SUMMARY_PREFIX in capped
+    assert "[PRIOR-CONTEXT]" not in capped  # prior context may yield
+    assert capped.endswith("\n\n" + preserved)  # the live request survives byte for byte
+
+
 # ── list target: newest handoff, even when a header-led old one is parts[0] (H2) ────────────────
 
 
@@ -749,6 +779,55 @@ def test_list_targets_newest_handoff_when_first_part_is_header_led_old():
     assert parts[0]["text"] == old_text  # the older header-led handoff is byte for byte
     assert parts[-1]["text"] != new_text  # the newest handoff was the one cut
     assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+
+
+# ── older handoffs are elided before a false ``bloco_preservado`` (I1) ─────────────────────────
+
+
+def _header_led_old(old_tokens: int) -> str:
+    return (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n[PRIOR-CONTEXT] old prior\n"
+        + "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+        + "\n## Goal\n" + ("O" * (old_tokens * 4)) + "\n\n" + _SUMMARY_END_MARKER
+    )
+
+
+def _new_handoff(new_tokens: int = 3_000) -> str:
+    return SUMMARY_PREFIX + "\n## Goal\n" + ("N" * (new_tokens * 4)) + "\n\n" + _SUMMARY_END_MARKER
+
+
+@pytest.mark.parametrize("old_tokens", [12_000, 10_000])
+def test_list_elides_old_handoff_before_false_bloco_preservado(old_tokens):
+    old_text, new_text = _header_led_old(old_tokens), _new_handoff()
+    parts = [{"type": "text", "text": old_text}, {"type": "text", "text": new_text}]
+    records, log = _log_collector()
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert rewrote is True
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+    assert parts[1]["text"] == new_text  # the newest handoff is byte for byte
+    assert SUMMARY_PREFIX in parts[0]["text"]  # the old handoff's fixed lead survives
+    assert _SUMMARY_END_MARKER in parts[0]["text"]
+    assert "[PRIOR-CONTEXT]" not in parts[0]["text"]  # its elidable prior context yields
+    line = next(line for line in records if "layout=lista" in line)
+    assert "motivo=bloco_preservado" not in line  # no live request was over the ceiling
+    assert "excesso=0 " in line
+
+
+def test_list_partial_old_handoff_cut_keeps_new_summary():
+    # ~10k, not 12k: the line fits by cutting only part of the old handoff, so the newest summary
+    # must not be squeezed to its floor.
+    old_text, new_text = _header_led_old(10_000), _new_handoff()
+    parts = [{"type": "text", "text": old_text}, {"type": "text", "text": new_text}]
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
+
+    assert rewrote is True
+    assert parts[1]["text"] == new_text
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+    assert "O" in parts[0]["text"]  # a partial cut, not the old handoff driven to its floor
 
 
 # ── idempotency under bloco_preservado with a skill marker in prior context (H4.4/H4.5) ────────
@@ -784,11 +863,14 @@ def test_bloco_preservado_keeps_skill_marker_and_lead_across_passes():
     assert thrice.endswith("\n\n" + preserved)
 
 
-def test_second_pass_within_ceiling_is_noop():
-    content = _stored("## Goal\n" + ("K" * (9_000 * 4)))
+def test_second_pass_on_capped_line_is_noop():
+    content = _stored("## Goal\n" + ("K" * (20_000 * 4)))
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
 
     once, meta = _cap(content)
+    assert meta["antes_tok"] > _SUMMARY_TOKENS_CEILING, meta
     assert estimate_tokens_rough(once) <= _SUMMARY_TOKENS_CEILING, meta
+    assert once != content  # the first pass actually cut the line
     twice, _ = _cap(once)
 
-    assert twice == once
+    assert twice == once  # a capped line reprocesses byte for byte

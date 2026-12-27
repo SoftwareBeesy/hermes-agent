@@ -678,11 +678,14 @@ starts neither way quotes it in prose and is not a handoff. In all three layouts
 merged delimiter and merged-context header — the boundary is the **last** `_SUMMARY_END_MARKER`: the
 folded merge writes the marker last, and the prefix-led and header-led branches split on `rfind`. The
 lead is the last delimiter before the boundary that a known summary prefix follows, falling back to
-the last delimiter when none does; when the window after the penultimate marker holds no delimiter,
-the search repeats over the whole text before the boundary. A delimiter the
-summary body merely cites does not become the boundary and strand the real lead in the prior-context
-text. Any prior-context text before
-that delimiter is elidable (`pre`), cut only after the body. A line that starts with the merged-context
+the last delimiter when none does. The search tries, in order: the window after the penultimate
+marker with a summary prefix following, the whole head with a prefix following, the window without
+that preference, then the whole head without it — so a delimiter the body merely cites cannot
+become the boundary and strand the real lead in the prior-context text. Any prior-context text
+before that delimiter is elidable (`pre`). The body claims the remaining budget first (up to its full
+size) and `pre` receives only what is left, so a body that alone fills the budget drops `pre`
+entirely; when the body fits whole, the leftover is spent on `pre` by eliding its middle (head and
+tail kept). A line that starts with the merged-context
 header but has no delimiter before the end marker has no boundary between old context and the summary:
 it is not recognized as a handoff (`sem_lead`), is left untouched, and logs its measured shape
 (`sem_delimitador`, delimiter/marker counts) rather than guess a cut. The lead and the preserved block
@@ -709,7 +712,12 @@ Candidates are text parts that contain the end marker; the target is one that
 `cap_stored_summary()` cuts, so the two layouts agree on the boundary — the first part only when its
 text begins with a known summary prefix (the `force_user_leading` merge) or when it is the only
 recognized one; otherwise the last, because the newest handoff ends the line and a header-led first
-part is an older folded handoff. A part that only quotes the end marker has no lead and is never
+part is an older folded handoff. When the target's own fixed lead plus the other parts already fill
+the ceiling, the elidable context is exhausted before the reason is called: every *other* recognized
+handoff is capped oldest first (the order of the recognized parts) to what the remaining parts leave,
+never below its own fixed lead, re-measuring the total after each cut. Only when the line still
+exceeds after all of them sit at their floor are the rest the live request and the reason is the true
+`bloco_preservado`. A part that only quotes the end marker has no lead and is never
 rewritten, and if no
 candidate has a lead the log reports `alvo_nao_reconhecido`; every other part is left byte for byte.
 The finalize pass logs

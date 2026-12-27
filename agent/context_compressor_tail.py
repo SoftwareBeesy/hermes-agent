@@ -405,13 +405,24 @@ def _last_folded_delimiter_index(head: str, delim: str, prefixes: tuple[str, ...
 
     earlier_end = head.rfind(_SUMMARY_END_MARKER)
     start = earlier_end + len(_SUMMARY_END_MARKER) if earlier_end >= 0 else 0
-    positions = [m.start() for m in re.finditer(re.escape(delim), head) if m.start() >= start]
-    if not positions and start > 0:
-        positions = [m.start() for m in re.finditer(re.escape(delim), head)]
-    if not positions:
-        return -1
-    with_prefix = [pos for pos in positions if any(p and head.startswith(p, pos + len(delim)) for p in prefixes)]
-    return with_prefix[-1] if with_prefix else positions[-1]
+    window = [m.start() for m in re.finditer(re.escape(delim), head) if m.start() >= start]
+    whole = [m.start() for m in re.finditer(re.escape(delim), head)]
+
+    def preferred(positions: list[int]) -> list[int]:
+        return [pos for pos in positions if any(p and head.startswith(p, pos + len(delim)) for p in prefixes)]
+
+    # First the window, then the whole head, each preferring a delimiter a known summary prefix
+    # follows. A delimiter the body merely cites can sit in the window with no prefix after it while
+    # the real lead (prefix-followed) is earlier; searching the whole head for a prefix before
+    # falling back to the window's last delimiter keeps that cited one from stranding the real lead.
+    for positions in (window, whole):
+        with_prefix = preferred(positions)
+        if with_prefix:
+            return with_prefix[-1]
+    for positions in (window, whole):
+        if positions:
+            return positions[-1]
+    return -1
 
 
 def _parts_text_tokens(parts: list[Any]) -> int:
@@ -496,10 +507,12 @@ def cap_stored_summary_parts(
 
     The marker part is only one text part of the row; the live request (and any images) ride the
     others. So the ceiling is charged against the whole line: ``outros`` is the text-token cost of
-    every other part, and the marker part gets ``token_limit - outros``. When the other parts alone
-    already fill the ceiling they are the preserved live request and must not be cut, so the marker
-    part drops to its minimum and the measured reason is ``bloco_preservado`` (the only over-ceiling
-    case). Images and every non-target part are left byte for byte.
+    every other part, and the marker part gets ``token_limit - outros``. Before declaring the other
+    parts the preserved live request, every *other* recognized handoff is elided to its own fixed
+    lead, oldest first, each capped to what the remaining parts leave; only when the line still
+    exceeds after all of them sit at their floor are the rest the live request, the marker part drops
+    to its minimum, and the measured reason is ``bloco_preservado`` (the only over-ceiling case).
+    Images and every non-target part that is not an older handoff are left byte for byte.
 
     The target is a text part whose lead is a summary prefix (the first part when the merge put the
     summary first, otherwise the last -- the newest handoff ends the line); a part that only quotes the
@@ -544,15 +557,41 @@ def cap_stored_summary_parts(
     text = target["text"]
     _, lead, _, sep, rest = _stored_handoff_parts(text)
     fixo_part = estimate_tokens_rough(lead + "\n\n" + sep + rest)
-    outros = _parts_text_tokens_excluding(parts, target)
     antes = _parts_text_tokens(parts)
+    changed = False
+
+    outros = _parts_text_tokens_excluding(parts, target)
+    if outros + fixo_part > token_limit:
+        # The target's own fixed lead plus the other parts already fill the ceiling. Before that is
+        # declared the live request, elide the elidable context: every *other* recognized handoff is
+        # capped oldest first (the order of ``alvos``) to what the remaining parts leave, never below
+        # its own fixed lead. The total is re-measured after each cut, so only as many old handoffs
+        # shrink as the line needs.
+        for part in alvos:
+            if part is target:
+                continue
+            if _parts_text_tokens(parts) <= token_limit:
+                break
+            other = _stored_handoff_parts(part["text"])
+            if other is None:
+                continue
+            _, other_lead, _, other_sep, other_rest = other
+            fixo_other = estimate_tokens_rough(other_lead + "\n\n" + other_sep + other_rest)
+            outros_other = _parts_text_tokens_excluding(parts, part)
+            orcamento_other = max(fixo_other, token_limit - outros_other)
+            capped_other, _ = cap_stored_summary(part["text"], orcamento_other)
+            if capped_other != part["text"]:
+                part["text"] = capped_other
+                changed = True
+        outros = _parts_text_tokens_excluding(parts, target)
 
     if outros + fixo_part > token_limit:
-        # The other parts plus the marker part's own fixed lead already fill the ceiling: the live
-        # request wins, the body drops to the minimum, and the measured reason is ``bloco_preservado``.
+        # After every other handoff sits at its floor, the rest is the live request: it wins, the
+        # body drops to the minimum, and the measured reason is ``bloco_preservado``.
         capped, meta = cap_stored_summary(text, fixo_part + _MIN_HANDOFF_BODY_TOKENS)
         motivo = "bloco_preservado"
         target["text"] = capped
+        changed = changed or capped != text
         if log is not None:
             depois = _parts_text_tokens(parts)
             log(
@@ -560,7 +599,7 @@ def cap_stored_summary_parts(
                 motivo, antes, depois, meta["handoff_tok"], meta["resto_tok"],
                 meta["marcadores_preservados"], max(0, depois - token_limit), note,
             )
-        return capped != text
+        return changed
 
     orcamento_part = token_limit - outros
     capped, meta = cap_stored_summary(text, orcamento_part)
@@ -590,6 +629,9 @@ def cap_stored_summary_parts(
 
     if target["text"] == text:
         target["text"] = text
+    else:
+        changed = True
+    if not changed:
         return False
     if log is not None:
         depois = _parts_text_tokens(parts)
