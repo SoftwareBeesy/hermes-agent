@@ -26,6 +26,9 @@ def worker_env(monkeypatch, tmp_path):
     monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
     from pathlib import Path as _Path
     monkeypatch.setattr(_Path, "home", lambda: tmp_path)
+    from hermes_cli import profiles_run_elsewhere
+
+    monkeypatch.setattr(profiles_run_elsewhere, "profile_exists_here", lambda name: True)
 
     from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_db_connect as kbc

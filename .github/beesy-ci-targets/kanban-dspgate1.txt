@@ -1,0 +1,15 @@
+# DSPGATE1 — PR acceptance receipts não são bloqueio de credencial; assignee
+# inexistente recusado no create/assign; aviso de supressão nomeia os cards.
+# test_kanban_db.py NÃO entra: os dois testes de spawn (TestSharedBoardPaths::
+# test_dispatcher_spawn_injects_kanban_paths_without_stale_session e
+# test_default_spawn_pins_repo_root_on_module_worker_pythonpath) sobem worker via
+# scope systemd de usuário; passam na bancada e falham no runner do GitHub
+# ("cannot create restart-safe systemd scope … no current run id"). Nenhum outro
+# alvo lista esse arquivo. O PR não toca esse arquivo.
+tests/hermes_cli/test_kanban_respawn_guard_receipt.py
+tests/hermes_cli/test_kanban_assignee_validation.py
+tests/tools/test_kanban_tools.py
+tests/tools/test_kanban_manager_seat.py
+tests/hermes_cli/test_kanban_cli.py
+tests/hermes_cli/test_kanban_dispatch_unknown_assignee_event.py
+tests/gateway/test_kanban_suppression_notice.py

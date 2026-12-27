@@ -78,16 +78,36 @@ TERMINAL_WORKER_REAP_GRACE_SECONDS = 120
 # The auth family is a curated list, not an open `auth\w*` stem: that stem
 # also matched ordinary English words like "author"/"authored"/"authoring"/
 # "authoritative" in worker progress prose, parking a healthy card forever
-# (#117009).
+# (#117009). A bare `auth` is not enough either: required-check names such as
+# "spike auth probe" carry the word without a failure qualifier.
 _RESPAWN_BLOCKER_RE = re.compile(
     r"\b(quota|rate[\s_\-]?limit|429|403|"
-    r"auth|authenticat(?:e|es|ed|ing|ion)|authoriz(?:e|es|ed|ing|ation)|"
+    r"auth[\s_\-]*(?:failed|failure|error|required|denied|expired|invalid|login|token)|"
+    r"authenticat(?:e|es|ed|ing|ion)|authoriz(?:e|es|ed|ing|ation)|"
     r"authoris(?:e|es|ed|ing|ation)|authz|"
     r"unauthorized|forbidden|billing|subscription|"
     r"access[\s_]denied|permission[\s_]denied|"
     r"invalid[\s_]api[\s_]key)\b",
     re.IGNORECASE,
 )
+
+# A failed completion stores the PR-acceptance receipt in ``last_failure_error``
+# verbatim (``record_acceptance``): "PR acceptance <classification>: <detail>
+# <recovery>". The detail quotes required-check names as GitHub reports them,
+# and a check named "spike auth probe" made the prose blocker regex park a
+# healthy card (#117009, card t_a1f71a80). The receipt prefix is machine-
+# generated and stable, so classify it before scanning the quoted checks; only
+# a receipt whose own classification is ``auth`` is a credential wall.
+_ACCEPTANCE_RECEIPT_RE = re.compile(
+    r"^\s*PR acceptance\s+(?P<classification>[a-z_]+)\s*:",
+    re.IGNORECASE,
+)
+
+
+def _acceptance_receipt_class(text: str) -> Optional[str]:
+    """The receipt's own classification (``"infra"``, ``"auth"``, ...) or ``None``."""
+    match = _ACCEPTANCE_RECEIPT_RE.match(text or "")
+    return match.group("classification").lower() if match else None
 
 # Within this window a completed run counts as "recent proof"; don't re-spawn.
 _RESPAWN_GUARD_SUCCESS_WINDOW = 3600  # 1 hour
@@ -240,33 +260,55 @@ class DispatchResult:
     recusadas ficam prontas para o tick seguinte."""
 
 
+_SUPPRESSION_IDS_PER_REASON = 5
+
+
 def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
     """One line naming why the tick(s) held ready work back, or ``""``.
 
-    ``active_pr=1, recent_success=2, rate_limited=1, skipped_locked=1,
-    memory_pressure=critical`` — the respawn-guard reasons counted per task
-    plus the tick-level holds. Feeds the "dispatcher stuck" warnings of the
-    CLI daemon and the embedded gateway dispatcher, which otherwise report a
-    bare zero-spawn count while ``hermes kanban tail`` is the only place the
-    guard reason is written (#111910).
+    ``active_pr=2 (t_a1, t_b2), recent_success=1 (t_c3), rate_limited=1
+    (t_d4), nonspawnable=1 (t_e5), skipped_locked=1,
+    memory_pressure=critical`` — the respawn-guard reasons and the task they
+    held, plus the tick-level holds. Each reason keeps its ``k=v`` prefix and
+    names up to five card ids in queue order, then ``+N`` for the rest, so
+    ``hermes kanban list --status ready`` is not the only way to find the
+    stranded cards. Feeds the "dispatcher stuck" warnings of the CLI daemon and
+    the embedded gateway dispatcher, which otherwise report a bare zero-spawn
+    count (#111910).
     """
     counts: dict[str, int] = {}
+    ids: dict[str, list[str]] = {}
     pressure: Optional[str] = None
     admission: Optional[str] = None
+
+    def _hold(reason: str, task_ids: Iterable[str]) -> None:
+        for task_id in task_ids:
+            ids.setdefault(reason, []).append(task_id)
+            counts[reason] = counts.get(reason, 0) + 1
+
     for res in results:
         if res is None:
             continue
-        for _task_id, reason in res.respawn_guarded:
-            counts[reason] = counts.get(reason, 0) + 1
-        if res.rate_limited:
-            counts["rate_limited"] = counts.get("rate_limited", 0) + len(res.rate_limited)
+        for task_id, reason in res.respawn_guarded:
+            _hold(reason, [task_id])
+        _hold("rate_limited", res.rate_limited)
+        _hold("nonspawnable", res.skipped_nonspawnable)
         if res.skipped_locked:
             counts["skipped_locked"] = counts.get("skipped_locked", 0) + 1
         if res.memory_pressure:
             pressure = res.memory_pressure
         if res.admission_blocked:
             admission = res.admission_blocked
-    parts = [f"{k}={v}" for k, v in sorted(counts.items())]
+
+    parts = []
+    for reason in sorted(counts):
+        part = f"{reason}={counts[reason]}"
+        held = ids.get(reason) or []
+        if held:
+            shown = ", ".join(held[:_SUPPRESSION_IDS_PER_REASON])
+            extra = len(held) - _SUPPRESSION_IDS_PER_REASON
+            part += f" ({shown}{f', +{extra}' if extra > 0 else ''})"
+        parts.append(part)
     if pressure:
         parts.append(f"memory_pressure={pressure}")
     if admission:
@@ -1784,8 +1826,12 @@ def check_respawn_guard(
     # benign commands such as ``claude auth status`` (#117097).
     err = _kb._lossy_text(row["last_failure_error"])
     latest_outcome = latest_run["outcome"] if latest_run is not None else None
-    if err and latest_outcome != "crashed" and not infrastructure and _RESPAWN_BLOCKER_RE.search(err):
-        return "blocker_auth"
+    receipt_class = _acceptance_receipt_class(err)
+    if err and latest_outcome != "crashed" and not infrastructure:
+        if receipt_class == "auth":
+            return "blocker_auth"
+        if receipt_class is None and _RESPAWN_BLOCKER_RE.search(err):
+            return "blocker_auth"
 
     # Review-lane spawns stop here: a recent completed run and a fresh PR URL
     # are the canonical *inputs* to a review handoff, not duplicate-work signals.
