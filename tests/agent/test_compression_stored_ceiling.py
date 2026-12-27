@@ -6,6 +6,7 @@ the preserved live-request block after ``_SUMMARY_END_MARKER``, and the restatem
 funnel that prices prefix + summary + tail + marker + preserved block together.
 """
 
+import copy
 import logging
 
 from unittest.mock import patch
@@ -26,8 +27,10 @@ PREFIX_TOKENS = estimate_tokens_rough(SUMMARY_PREFIX)
 try:
     from agent.context_compressor_tail import (
         _MIN_HANDOFF_BODY_TOKENS,
+        _parts_text_tokens,
         cap_stored_summaries,
         cap_stored_summary,
+        cap_stored_summary_parts,
     )
 except ImportError:  # base tree red proof: the ceiling used to run on the summary string only
     from agent.context_compressor_tail import cap_summary_to_ceiling
@@ -53,10 +56,32 @@ except ImportError:  # base tree red proof: the ceiling used to run on the summa
             "piso_aplicado": False,
         }
 
+    def cap_stored_summary_parts(parts: list, token_limit: int, *, log=None) -> bool:
+        for part in parts:
+            if (
+                isinstance(part, dict) and part.get("type") == "text"
+                and isinstance(part.get("text"), str) and _SUMMARY_END_MARKER in part["text"]
+            ):
+                original = part["text"]
+                capped, _meta = cap_stored_summary(original, token_limit, prefix_tokens=PREFIX_TOKENS)
+                part["text"] = capped
+                return capped != original
+        return False
+
+    def _parts_text_tokens(parts: list) -> int:
+        return estimate_tokens_rough(
+            "".join(p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str))
+        )
+
     def cap_stored_summaries(messages: list[dict], token_limit: int, log=None) -> None:
         for msg in messages:
             content = msg.get("content")
-            if not msg.get(COMPRESSED_SUMMARY_METADATA_KEY) or not isinstance(content, str):
+            if not msg.get(COMPRESSED_SUMMARY_METADATA_KEY):
+                continue
+            if isinstance(content, list):
+                cap_stored_summary_parts(content, token_limit, log=log)
+                continue
+            if not isinstance(content, str):
                 continue
             capped, _meta = cap_stored_summary(content, token_limit, prefix_tokens=PREFIX_TOKENS)
             msg["content"] = capped
@@ -142,40 +167,66 @@ def test_idempotent():
 
 def test_list_content_carrier_caps_marker_part():
     handoff = SUMMARY_PREFIX + "\n## Goal\n" + ("G" * (14_000 * 4))
+    marker_part = {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER}
+    live_part = {"type": "text", "text": "LIVE-REQUEST " + ("L" * (5_000 * 4))}
     image_part = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
-    text_part = {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER}
-    parts = [image_part, text_part]
-    carrier = {"role": "user", "content": parts, COMPRESSED_SUMMARY_METADATA_KEY: True}
+    image_copy = copy.deepcopy(image_part)
+    parts = [marker_part, live_part, image_part]
 
-    cap_stored_summaries([carrier], _SUMMARY_TOKENS_CEILING)
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
 
-    assert carrier["content"][0] == image_part  # image part survives byte for byte
-    capped_text = carrier["content"][1]["text"]
-    assert estimate_tokens_rough(capped_text) <= _SUMMARY_TOKENS_CEILING
+    assert rewrote is True
+    assert _SUMMARY_END_MARKER in parts[0]["text"]  # the marker survives
+    assert parts[1] == live_part  # every other part is byte for byte
+    assert parts[2] == image_copy
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+
+
+def test_list_target_is_prefixed_handoff_not_quoting_part():
+    cited = {"type": "text", "text": "earlier note quoting " + _SUMMARY_END_MARKER + " in prose"}
+    cited_copy = copy.deepcopy(cited)
+    handoff = SUMMARY_PREFIX + "\n## Goal\n" + ("H" * (14_000 * 4))
+    marker_part = {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER}
+    live_part = {"type": "text", "text": "LIVE " + ("L" * (1_000 * 4))}
+    parts = [cited, live_part, marker_part]
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
+
+    assert rewrote is True
+    assert parts[0] == cited_copy  # the quoting part is not the target, stays byte for byte
+    assert _SUMMARY_END_MARKER in parts[2]["text"]
+    assert parts[1] == live_part
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
 
 
 def test_budget_band_never_exceeds_ceiling():
-    body = "## Goal\n" + ("B" * (2_000 * 4)) + "\n\n## Skill Safety Rule\n" + ("S" * (2_000 * 4))
-    preserved = "LIVE-REQUEST " + ("P" * (8_000 * 4))
-    content = _stored(body, preserved)
-
-    capped, meta = _cap(content)
-
-    assert meta["motivo"] in {"corpo", "cauda_protegida"}, meta
-    assert meta["piso_aplicado"] is False, meta
-    assert meta["depois_tok"] <= _SUMMARY_TOKENS_CEILING, meta
-    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
-
-
-def test_budget_band_preserved_block_floor():
-    body = "## Goal\n" + ("B" * (2_000 * 4)) + "\n\n## Skill Safety Rule\n" + ("S" * (2_000 * 4))
+    body = "## Goal\n" + ("B" * (2_000 * 4))
     preserved = "LIVE-REQUEST " + ("Q" * (9_400 * 4))
     content = _stored(body, preserved)
 
     capped, meta = _cap(content)
 
+    # 9,400 tok of live request still leaves room: the ceiling owns the line, the floor does not fire.
+    assert meta["motivo"] == "corpo", meta
+    assert meta["piso_aplicado"] is False, meta
+    assert meta["depois_tok"] <= _SUMMARY_TOKENS_CEILING, meta
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    _, _, rest = capped.partition(_SUMMARY_END_MARKER)
+    assert rest == "\n\n" + preserved  # the live request survives byte for byte
+
+
+def test_budget_band_preserved_block_floor():
+    body = "## Goal\n" + ("B" * (2_000 * 4))
+    preserved = "LIVE-REQUEST " + ("Q" * (10_500 * 4))
+    content = _stored(body, preserved)
+
+    capped, meta = _cap(content)
+
+    # 10,500 tok of live request alone overshoots: the only case allowed over the ceiling.
     assert meta["motivo"] == "bloco_preservado", meta
     assert meta["piso_aplicado"] is True
+    assert meta["handoff_tok"] >= _MIN_HANDOFF_BODY_TOKENS
+    assert estimate_tokens_rough(capped) > _SUMMARY_TOKENS_CEILING
     _, _, rest = capped.partition(_SUMMARY_END_MARKER)
     assert rest == "\n\n" + preserved  # the live request survives byte for byte
 
@@ -189,14 +240,31 @@ def test_marker_prefix_inside_prose_is_cut():
 
     assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
     assert meta["motivo"] == "corpo", meta
+    assert "[SKILL_PRUNED: citado-no-meio-do-texto]" not in capped  # prose quote got elided
+
+
+def test_long_skill_marker_line_survives():
+    long_marker = _skill_pruned_marker("s" * 64)
+    assert len(long_marker) > 115  # past ELISION_MARKER_MAX_LEN: size alone would drop it
+    body = "## Goal\n" + ("X" * 30_000) + "\n" + long_marker + "\n" + ("Y" * 30_000)
+    content = _stored(body)
+
+    capped, meta = _cap(content)
+
+    assert capped.count(long_marker) == 1  # the whole marker line survives, not a prefix cut
+    assert capped.count(_SUMMARY_END_MARKER) == 1
+    assert meta["marcadores_preservados"] is True
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    assert meta["motivo"] == "corpo", meta
 
 
 def test_end_to_end_finalize_caps_carrier(caplog):
-    body = "## Goal\n" + ("E" * (14_000 * 4))
-    preserved = "LIVE-REQUEST " + ("L" * (30_000 * 4))
+    handoff = SUMMARY_PREFIX + "\n## Goal\n" + ("E" * (14_000 * 4))
+    marker_part = {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER}
+    live_part = {"type": "text", "text": "LIVE-REQUEST " + ("L" * (5_000 * 4))}
     carrier = {
         "role": "user",
-        "content": _stored(body, preserved),
+        "content": [marker_part, live_part],
         COMPRESSED_SUMMARY_METADATA_KEY: True,
     }
     compressor = _mk_compressor()
@@ -205,14 +273,12 @@ def test_end_to_end_finalize_caps_carrier(caplog):
     out = compressor._finalize_compressed([carrier], [], 1, False)
 
     row = next(m for m in out if m.get(COMPRESSED_SUMMARY_METADATA_KEY))
-    handoff, _, rest = row["content"].partition(_SUMMARY_END_MARKER)
-    handoff_tok = estimate_tokens_rough(handoff)
-    assert handoff_tok <= _SUMMARY_TOKENS_CEILING  # (a) the whole stored line fits
-    assert handoff.startswith(SUMMARY_PREFIX)
-    model_body = handoff[len(SUMMARY_PREFIX):]
-    assert estimate_tokens_rough(model_body) <= _MIN_HANDOFF_BODY_TOKENS  # (b) body held at the floor
-    assert rest == "\n\n" + preserved  # (c) preserved block byte for byte
+    parts = row["content"]
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING  # (a) the whole line fits
+    marker_text = next(p["text"] for p in parts if _SUMMARY_END_MARKER in p.get("text", ""))
+    assert marker_text.startswith(SUMMARY_PREFIX)  # (b) the handoff still leads
+    assert live_part in parts  # the live request part is byte for byte
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("summary ceiling:")]
     assert lines, "expected a summary ceiling log line"
-    assert "motivo=" in lines[0] and "layout=string" in lines[0]  # (d) measured reason + layout
+    assert "motivo=" in lines[0] and "layout=lista" in lines[0]  # (c) measured reason + list layout
     print(lines[0])

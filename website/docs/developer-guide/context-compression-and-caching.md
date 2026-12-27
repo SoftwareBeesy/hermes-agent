@@ -668,21 +668,28 @@ The hard ceiling on the stored line is `_SUMMARY_TOKENS_CEILING` (10,000), not t
 stored line is held to 10,000 regardless). The ceiling binds the whole line a summary carrier
 persists and re-injects, not only on the text the summarizer produced. After the window is assembled,
 `agent.context_compressor_tail.cap_stored_summary()` prices `prefix_tokens` + summary + the
-`_SUMMARY_END_MARKER` + the preserved block that follows it. The prefix is charged, the preserved
-block (the live request) is never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the floor kept for
-model text — clamped so the floor alone can never push the line over the ceiling. A protected tail
-may claim at most `_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff; a `[SKILL_PRUNED: …]` line that
-*is* the whole line survives, while prose that merely quotes the prefix mid-paragraph is ordinary
-text and can be elided. When the preserved block alone fills the ceiling the reason is
+`_SUMMARY_END_MARKER` + the preserved block that follows it, and
+`cap_stored_summary_parts()` does the same for a multimodal part list. The prefix is charged, the
+preserved block (the live request) is never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the
+preferred floor for model text — held only while the whole line fits, otherwise the body falls to
+whatever the ceiling leaves, even below the floor. A protected tail may claim at most
+`_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff; a `[SKILL_PRUNED: …]` line that *is* the whole
+line survives even when it runs past `ELISION_MARKER_MAX_LEN` (a 64-char skill name), while prose
+that merely quotes the prefix mid-paragraph is ordinary text and can be elided. When the preserved
+block (string layout) or the other parts alone (list layout) fill the ceiling, the reason is
 `bloco_preservado`; a shrunk protected tail reports `cauda_protegida`; otherwise `corpo`.
 
 Two layouts reach the cap: a stored string (`layout=string`) and a multimodal part list
 (`layout=lista`, the summary merged into a live tail row that carries images). In the list layout
-only the text part holding the end marker is rewritten; every other part — images included — is
-left byte for byte. The finalize pass logs
-`summary ceiling: motivo=… antes=… depois=… handoff=… resto=… layout=string|lista` (or
+the live request and any images ride the other parts, so the marker text part is charged against
+the whole line: it gets `token_limit − outros`, where `outros` is the text cost of every other part.
+The target is the text part that starts (after leading space) with a summary prefix — with several,
+the last one wins, so an earlier part that merely quotes the end marker is not the one rewritten —
+and every other part is left byte for byte. The finalize pass logs
+`summary ceiling: motivo=… antes=… depois=… handoff=… resto=… layout=string|lista` (with
+` candidatas=<n>` appended when more than one prefixed part could hold the marker), or
 `summary ceiling: sem_marcador antes=… depois=… layout=lista` when the marker is not inside a single
-text part) when it changes a line, and re-running it is idempotent outside the `bloco_preservado`
+text part, when it changes a line. Re-running it is idempotent outside the `bloco_preservado`
 case; there a second application drives the body to the floor and then stabilises.
 
 ### Phase 4: Assemble Compressed Messages
