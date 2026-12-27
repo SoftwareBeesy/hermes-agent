@@ -659,3 +659,136 @@ def test_below_ceiling_carrier_untouched(caplog):
     assert row["content"] == before["content"]  # byte for byte
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("summary ceiling:")]
     assert not lines  # no ceiling log when nothing was cut
+
+
+# ── cited end marker: the lead search must not give up (H1/H3) ───────────────────────────────────
+
+
+def _cited_marker_line() -> tuple[str, str]:
+    """Header-led folded line whose body quotes the end marker after the real lead."""
+    pre = "[PRIOR-CONTEXT] " + ("P" * (2_000 * 4))
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+    before_cite = "## Goal\n" + ("A" * (3_000 * 4))
+    cited = "\n\n" + _SUMMARY_END_MARKER + "\n\n"
+    after_cite = "B" * (12_000 * 4)
+    preserved = "LIVE-REQUEST " + ("R" * (1_000 * 4))
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + pre + lead + before_cite + cited + after_cite
+        + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+    return content, preserved
+
+
+def test_cited_end_marker_in_body_still_caps_string():
+    content, preserved = _cited_marker_line()
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
+    records, log = _log_collector()
+
+    capped, meta = cap_stored_summary(content, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    assert meta["motivo"] != "sem_lead", meta
+    assert SUMMARY_PREFIX in capped  # the real lead survives
+    assert "[PRIOR-CONTEXT]" not in capped  # older prior-context text yields first
+    assert capped.endswith("\n\n" + preserved)  # the live request survives byte for byte
+    assert not any("sem_lead" in line for line in records), records
+
+
+def test_cited_end_marker_in_body_still_caps_list():
+    content, preserved = _cited_marker_line()
+    parts = [{"type": "text", "text": content}]
+    records, log = _log_collector()
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert rewrote is True
+    assert not any("alvo_nao_reconhecido" in line for line in records), records
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+    assert SUMMARY_PREFIX in parts[0]["text"]
+    assert "[PRIOR-CONTEXT]" not in parts[0]["text"]
+    assert parts[0]["text"].endswith("\n\n" + preserved)
+
+
+def test_prefix_led_cited_end_marker_uses_last_boundary():
+    body = "## Goal\n" + ("A" * (2_000 * 4))
+    cited = "\n\n" + _SUMMARY_END_MARKER + "\n\n"
+    after_cite = "B" * (14_000 * 4)
+    preserved = "LIVE-REQUEST " + ("R" * (1_000 * 4))
+    content = (
+        SUMMARY_PREFIX + "\n" + body + cited + after_cite
+        + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
+
+    capped, meta = _cap(content)
+
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    assert meta["motivo"] != "bloco_preservado", meta  # the cited marker is not the boundary
+    assert capped.rsplit(_SUMMARY_END_MARKER, 1)[-1] == "\n\n" + preserved  # real boundary last
+    assert capped.endswith("\n\n" + preserved)
+
+
+# ── list target: newest handoff, even when a header-led old one is parts[0] (H2) ────────────────
+
+
+def test_list_targets_newest_handoff_when_first_part_is_header_led_old():
+    old_body = "## Goal\n" + ("O" * (500 * 4))
+    old_text = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n[PRIOR-CONTEXT] old prior\n"
+        + "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+        + "\n" + old_body + "\n\n" + _SUMMARY_END_MARKER
+    )
+    new_text = SUMMARY_PREFIX + "\n## Goal\n" + ("N" * (14_000 * 4)) + "\n\n" + _SUMMARY_END_MARKER
+    parts = [{"type": "text", "text": old_text}, {"type": "text", "text": new_text}]
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
+
+    assert rewrote is True
+    assert parts[0]["text"] == old_text  # the older header-led handoff is byte for byte
+    assert parts[-1]["text"] != new_text  # the newest handoff was the one cut
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+
+
+# ── idempotency under bloco_preservado with a skill marker in prior context (H4.4/H4.5) ────────
+
+
+def test_bloco_preservado_keeps_skill_marker_and_lead_across_passes():
+    marker = _skill_pruned_marker("nome-longo-de-skill")
+    pre = "[PRIOR-CONTEXT] " + ("P" * (20_000 * 4)) + "\n" + marker + "\n"
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+    body = "## Goal\n" + ("H" * (12_000 * 4))
+    preserved = "LIVE-REQUEST " + ("R" * (10_500 * 4))  # over the ceiling alone
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + pre + lead + body
+        + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+
+    once, meta = _cap(content)
+    assert meta["motivo"] == "bloco_preservado", meta
+    assert marker in once  # the marker line is preserved in the prior-context remainder
+    assert lead in once  # the folded delimiter + prefix is the lead
+    assert once.endswith("\n\n" + preserved)
+
+    twice, meta2 = _cap(once)
+    assert marker in twice, meta2  # the second pass cannot drop the marker
+    assert lead in twice, meta2  # nor eat the delimiter/prefix
+    assert estimate_tokens_rough(twice) <= estimate_tokens_rough(once)  # nor grow the line
+    assert twice.endswith("\n\n" + preserved)
+
+    thrice, meta3 = _cap(twice)
+    assert marker in thrice, meta3
+    assert lead in thrice, meta3
+    assert estimate_tokens_rough(thrice) <= estimate_tokens_rough(twice)
+    assert thrice.endswith("\n\n" + preserved)
+
+
+def test_second_pass_within_ceiling_is_noop():
+    content = _stored("## Goal\n" + ("K" * (9_000 * 4)))
+
+    once, meta = _cap(content)
+    assert estimate_tokens_rough(once) <= _SUMMARY_TOKENS_CEILING, meta
+    twice, _ = _cap(once)
+
+    assert twice == once

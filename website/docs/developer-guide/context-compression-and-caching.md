@@ -674,9 +674,12 @@ persists and re-injects, not only on the text the summarizer produced. After the
 delimiter (`_MERGED_SUMMARY_DELIMITER`, the folded tail row) together with the prefix when one
 follows it; the delimiter alone is the minimum lead, so a summary body without a prefix is still
 elidable text after it, not a reason to abandon the fold. A part that carries the end marker but
-starts neither way quotes it in prose and is not a handoff. In the folded layout the merge writes the
-marker last, so the boundary is the last end marker and the lead is the last delimiter before it that
-a known summary prefix follows, falling back to the last delimiter when none does — a delimiter the
+starts neither way quotes it in prose and is not a handoff. In all three layouts — summary prefix,
+merged delimiter and merged-context header — the boundary is the **last** `_SUMMARY_END_MARKER`: the
+folded merge writes the marker last, and the prefix-led and header-led branches split on `rfind`. The
+lead is the last delimiter before the boundary that a known summary prefix follows, falling back to
+the last delimiter when none does; when the window after the penultimate marker holds no delimiter,
+the search repeats over the whole text before the boundary. A delimiter the
 summary body merely cites does not become the boundary and strand the real lead in the prior-context
 text. Any prior-context text before
 that delimiter is elidable (`pre`), cut only after the body. A line that starts with the merged-context
@@ -703,17 +706,21 @@ the live request and any images ride the other parts, so the marker text part is
 the whole line: it gets `token_limit − outros`, where `outros` is the text cost of every other part.
 Candidates are text parts that contain the end marker; the target is one that
 `_stored_handoff_parts()` recognizes — the same lead, end marker and preserved block
-`cap_stored_summary()` cuts, so the two layouts agree on the boundary — the first part when it leads
-the row (or when it is the only recognized one), otherwise the last, because the newest handoff ends
-the line. A part that only quotes the end marker has no lead and is never rewritten, and if no
+`cap_stored_summary()` cuts, so the two layouts agree on the boundary — the first part only when its
+text begins with a known summary prefix (the `force_user_leading` merge) or when it is the only
+recognized one; otherwise the last, because the newest handoff ends the line and a header-led first
+part is an older folded handoff. A part that only quotes the end marker has no lead and is never
+rewritten, and if no
 candidate has a lead the log reports `alvo_nao_reconhecido`; every other part is left byte for byte.
 The finalize pass logs
 `summary ceiling: motivo=… antes=… depois=… handoff=… resto=… marcadores=… excesso=… layout=string|lista`
 (with ` candidatas=<n>` appended when more than one lead could hold the marker), where `excesso` is
 the tokens still over the ceiling after the cut (0 when the line fits); or
 `summary ceiling: sem_marcador antes=… depois=… layout=lista` when the marker is not inside a single
-text part, when it changes a line. Re-running it is idempotent outside the `bloco_preservado`
-case; there a second application drives the body to the floor and then stabilises.
+text part, when it changes a line. Re-running it is idempotent once the line fits the ceiling
+(`twice == once`); in the `bloco_preservado` case a second application keeps the fixed lead, the
+delimiter and any `[SKILL_PRUNED: …]` line retained in the prior-context text, and shrinks the body to
+the floor instead of growing the line.
 
 ### Phase 4: Assemble Compressed Messages
 

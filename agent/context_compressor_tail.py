@@ -392,17 +392,22 @@ def _fixed_lead(text: str) -> str:
 def _last_folded_delimiter_index(head: str, delim: str, prefixes: tuple[str, ...]) -> int:
     """Index in ``head`` (the text before the last end marker) of the folded lead delimiter, or -1.
 
-    The merge writes the summary last, so only a delimiter *after* the penultimate end marker can lead
-    the current handoff: an earlier one leads an older handoff nested in the prior-context text. Among
-    those, prefer the last one followed by a known summary prefix -- the true lead -- so a delimiter the
-    summary body merely cites does not become the cut boundary and strand the real lead in ``pre``.
-    With no prefix-followed delimiter, fall back to the last one (the prefix is optional on a fold).
+    The merge writes the summary last, so a delimiter *after* the penultimate end marker is preferred as
+    the lead: an earlier one usually leads an older handoff nested in the prior-context text. Among the
+    window, prefer the last one followed by a known summary prefix -- the true lead -- so a delimiter the
+    summary body merely cites does not become the cut boundary and strand the real lead in ``pre``. When
+    the window after the penultimate marker holds no delimiter, repeat the search over the whole ``head``
+    (same prefix preference): a delimiter before the penultimate marker must not blank the search. Only a
+    handoff with no delimiter at all returns -1. With no prefix-followed delimiter, fall back to the last
+    one (the prefix is optional on a fold).
     """
     from session_rules.turns import _SUMMARY_END_MARKER
 
     earlier_end = head.rfind(_SUMMARY_END_MARKER)
     start = earlier_end + len(_SUMMARY_END_MARKER) if earlier_end >= 0 else 0
     positions = [m.start() for m in re.finditer(re.escape(delim), head) if m.start() >= start]
+    if not positions and start > 0:
+        positions = [m.start() for m in re.finditer(re.escape(delim), head)]
     if not positions:
         return -1
     with_prefix = [pos for pos in positions if any(p and head.startswith(p, pos + len(delim)) for p in prefixes)]
@@ -464,10 +469,10 @@ def _stored_handoff_parts(content: str) -> tuple[str, str, str, str, str] | None
                 return None
             head = content[:boundary]
             return "", lead, head[len(lead):], _SUMMARY_END_MARKER, content[boundary + len(_SUMMARY_END_MARKER):]
-        head, sep, rest = content.partition(_SUMMARY_END_MARKER)
-        if not sep:
+        boundary = content.rfind(_SUMMARY_END_MARKER)
+        if boundary < 0:
             return None
-        return "", lead, head[len(lead):], sep, rest
+        return "", lead, content[len(lead):boundary], _SUMMARY_END_MARKER, content[boundary + len(_SUMMARY_END_MARKER):]
     if not content.startswith(_MERGED_PRIOR_CONTEXT_HEADER + "\n"):
         return None
     boundary = content.rfind(_SUMMARY_END_MARKER)
@@ -503,7 +508,9 @@ def cap_stored_summary_parts(
     layouts agree on which end marker is the boundary (the last one). Returns True when the marker
     part was rewritten.
     """
-    from agent.context_compressor import SKILL_PRUNED_MARKER_PREFIX
+    from agent.context_compressor import (
+        LEGACY_SUMMARY_PREFIX, SKILL_PRUNED_MARKER_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
+    )
     from agent.model_metadata import estimate_tokens_rough
     from session_rules.turns import _SUMMARY_END_MARKER
 
@@ -523,7 +530,12 @@ def cap_stored_summary_parts(
             tokens = _parts_text_tokens(parts)
             log("summary ceiling: alvo_nao_reconhecido antes=%d depois=%d layout=lista", tokens, tokens)
         return False
-    if len(alvos) == 1 or alvos[0] is parts[0]:
+    summary_prefixes = (SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX, *_HISTORICAL_SUMMARY_PREFIXES)
+    if len(alvos) == 1:
+        target = alvos[0]
+    elif alvos[0] is parts[0] and alvos[0]["text"].startswith(summary_prefixes):
+        # The merge put the summary first (``force_user_leading``); only then is the first part the
+        # newest handoff. A header-led first part is an older folded handoff, so the newest ends the line.
         target = alvos[0]
     else:
         target = alvos[-1]
