@@ -661,6 +661,75 @@ Summary budget scales with the amount of content being compressed:
 - Minimum: 2,000 tokens
 - Maximum: `min(context_length × 0.05, 12,000)` tokens
 
+#### The ceiling covers the stored line
+
+The hard ceiling on the stored line is `_SUMMARY_TOKENS_CEILING` (10,000), not the pre-existing
+`Maximum: min(context_length × 0.05, 12,000)` above (that formula bounds the summarizer's budget; the
+stored line is held to 10,000 regardless). The ceiling binds the whole line a summary carrier
+persists and re-injects, not only on the text the summarizer produced. After the window is assembled,
+`agent.context_compressor_tail.cap_stored_summary()` prices the fixed lead + summary + the
+`_SUMMARY_END_MARKER` + the preserved block that follows it, and
+`cap_stored_summary_parts()` does the same for a multimodal part list. The fixed lead is detected by
+`_fixed_lead()`: the summary prefix first (the `force_user_leading` merge) or the merged-context
+delimiter (`_MERGED_SUMMARY_DELIMITER`, the folded tail row) together with the prefix when one
+follows it; the delimiter alone is the minimum lead, so a summary body without a prefix is still
+elidable text after it, not a reason to abandon the fold. A part that carries the end marker but
+starts neither way quotes it in prose and is not a handoff. In all three layouts — summary prefix,
+merged delimiter and merged-context header — the boundary is the **last** `_SUMMARY_END_MARKER`: the
+folded merge writes the marker last, and the prefix-led and header-led branches split on `rfind`. The
+lead is the last delimiter before the boundary that a known summary prefix follows, falling back to
+the last delimiter when none does. The search tries, in order: the window after the penultimate
+marker with a summary prefix following, the whole head with a prefix following, the window without
+that preference, then the whole head without it — so a delimiter the body merely cites cannot
+become the boundary and strand the real lead in the prior-context text. Any prior-context text
+before that delimiter is elidable (`pre`). The body claims the remaining budget first (up to its full
+size) and `pre` receives only what is left, so a body that alone fills the budget drops `pre`
+entirely; when the body fits whole, the leftover is spent on `pre` by eliding its middle (head and
+tail kept). A line that starts with the merged-context
+header but has no delimiter before the end marker has no boundary between old context and the summary:
+it is not recognized as a handoff (`sem_lead`), is left untouched, and logs its measured shape
+(`sem_delimitador`, delimiter/marker counts) rather than guess a cut. The lead and the preserved block
+(the live request) are
+never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the preferred floor for model text — held only
+while the whole line fits, otherwise the body falls to whatever the ceiling leaves, even below the
+floor. A protected tail may claim at most `_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff; a
+`[SKILL_PRUNED: …]` line that *is* the whole line survives even when it runs past
+`ELISION_MARKER_MAX_LEN` (a 64-char skill name), while prose that merely quotes the prefix
+mid-paragraph is ordinary text and can be elided. The ceiling owns the line: the only reason allowed
+over it is `bloco_preservado` (the fixed lead and the preserved block, string layout, or the other
+parts, list layout, alone fill it); a recut that would drive the marker part's budget below its own
+fixed lead does not fabricate that reason — the check is the ceiling alone, so at equality with the
+fixed lead the body drops to zero rather than a token past it. A shrunk protected tail reports
+`cauda_protegida`; when elision leaves un-cuttable `[SKILL_PRUNED: …]` marker lines in the kept body
+that keep the line over, the reason is `marcadores`; otherwise `corpo`.
+
+Two layouts reach the cap: a stored string (`layout=string`) and a multimodal part list
+(`layout=lista`, the summary merged into a live tail row that carries images). In the list layout
+the live request and any images ride the other parts, so the marker text part is charged against
+the whole line: it gets `token_limit − outros`, where `outros` is the text cost of every other part.
+Candidates are text parts that contain the end marker; the target is one that
+`_stored_handoff_parts()` recognizes — the same lead, end marker and preserved block
+`cap_stored_summary()` cuts, so the two layouts agree on the boundary — the first part only when its
+text begins with a known summary prefix (the `force_user_leading` merge) or when it is the only
+recognized one; otherwise the last, because the newest handoff ends the line and a header-led first
+part is an older folded handoff. When the target's own fixed lead plus the other parts already fill
+the ceiling, the elidable context is exhausted before the reason is called: every *other* recognized
+handoff is capped oldest first (the order of the recognized parts) to what the remaining parts leave,
+never below its own fixed lead, re-measuring the total after each cut. Only when the line still
+exceeds after all of them sit at their floor are the rest the live request and the reason is the true
+`bloco_preservado`. A part that only quotes the end marker has no lead and is never
+rewritten, and if no
+candidate has a lead the log reports `alvo_nao_reconhecido`; every other part is left byte for byte.
+The finalize pass logs
+`summary ceiling: motivo=… antes=… depois=… handoff=… resto=… marcadores=… excesso=… layout=string|lista`
+(with ` candidatas=<n>` appended when more than one lead could hold the marker), where `excesso` is
+the tokens still over the ceiling after the cut (0 when the line fits); or
+`summary ceiling: sem_marcador antes=… depois=… layout=lista` when the marker is not inside a single
+text part, when it changes a line. Re-running it is idempotent once the line fits the ceiling
+(`twice == once`); in the `bloco_preservado` case a second application keeps the fixed lead, the
+delimiter and any `[SKILL_PRUNED: …]` line retained in the prior-context text, and shrinks the body to
+the floor instead of growing the line.
+
 ### Phase 4: Assemble Compressed Messages
 
 The compressed message list is:
