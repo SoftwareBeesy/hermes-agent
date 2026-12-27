@@ -508,10 +508,11 @@ def cap_stored_summary_parts(
     The marker part is only one text part of the row; the live request (and any images) ride the
     others. So the ceiling is charged against the whole line: ``outros`` is the text-token cost of
     every other part, and the marker part gets ``token_limit - outros``. Before declaring the other
-    parts the preserved live request, every *other* recognized handoff is elided to its own fixed
-    lead, oldest first, each capped to what the remaining parts leave; only when the line still
-    exceeds after all of them sit at their floor are the rest the live request, the marker part drops
-    to its minimum, and the measured reason is ``bloco_preservado`` (the only over-ceiling case).
+    parts the preserved live request, every *other* recognized handoff is elided from the oldest to
+    the newest -- the target (newest) is never elided -- each capped to what the remaining parts
+    leave; only when the line still exceeds after all of them sit at their floor are the rest the
+    live request, the marker part drops to its minimum, and the measured reason is
+    ``bloco_preservado`` (the only over-ceiling case).
     Images and every non-target part that is not an older handoff are left byte for byte.
 
     The target is a text part whose lead is a summary prefix (the first part when the merge put the
@@ -555,19 +556,22 @@ def cap_stored_summary_parts(
     note = f" candidatas={len(alvos)}" if len(alvos) > 1 else ""
 
     text = target["text"]
-    _, lead, _, sep, rest = _stored_handoff_parts(text)
+    _, lead, corpo_alvo, sep, rest = _stored_handoff_parts(text)
     fixo_part = estimate_tokens_rough(lead + "\n\n" + sep + rest)
     antes = _parts_text_tokens(parts)
     changed = False
+    elididos = 0
 
     outros = _parts_text_tokens_excluding(parts, target)
-    if outros + fixo_part > token_limit:
-        # The target's own fixed lead plus the other parts already fill the ceiling. Before that is
-        # declared the live request, elide the elidable context: every *other* recognized handoff is
-        # capped oldest first (the order of ``alvos``) to what the remaining parts leave, never below
-        # its own fixed lead. The total is re-measured after each cut, so only as many old handoffs
-        # shrink as the line needs.
-        for part in alvos:
+    corpo_min_alvo = min(estimate_tokens_rough(corpo_alvo), _MIN_HANDOFF_BODY_TOKENS)
+    if outros + fixo_part + corpo_min_alvo > token_limit:
+        # The target's own fixed lead, its minimum body, and the other parts already fill the
+        # ceiling. Before that is declared the live request, elide the elidable context: every
+        # *other* recognized handoff is capped to what the remaining parts leave, never below its own
+        # fixed lead, from the oldest to the newest; the target (newest) is never elided. The total is
+        # re-measured after each cut, so only as many old handoffs shrink as the line needs.
+        ordem = list(reversed(alvos)) if len(alvos) > 1 and target is alvos[0] else alvos
+        for part in ordem:
             if part is target:
                 continue
             if _parts_text_tokens(parts) <= token_limit:
@@ -583,6 +587,7 @@ def cap_stored_summary_parts(
             if capped_other != part["text"]:
                 part["text"] = capped_other
                 changed = True
+                elididos += 1
         outros = _parts_text_tokens_excluding(parts, target)
 
     if outros + fixo_part > token_limit:
@@ -595,9 +600,9 @@ def cap_stored_summary_parts(
         if log is not None:
             depois = _parts_text_tokens(parts)
             log(
-                "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d marcadores=%s excesso=%d layout=lista%s",
+                "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d marcadores=%s excesso=%d layout=lista%s elididos=%d",
                 motivo, antes, depois, meta["handoff_tok"], meta["resto_tok"],
-                meta["marcadores_preservados"], max(0, depois - token_limit), note,
+                meta["marcadores_preservados"], max(0, depois - token_limit), note, elididos,
             )
         return changed
 
@@ -636,9 +641,9 @@ def cap_stored_summary_parts(
     if log is not None:
         depois = _parts_text_tokens(parts)
         log(
-            "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d marcadores=%s excesso=%d layout=lista%s",
+            "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d marcadores=%s excesso=%d layout=lista%s elididos=%d",
             motivo, antes, depois, meta["handoff_tok"], meta["resto_tok"],
-            meta["marcadores_preservados"], max(0, depois - token_limit), note,
+            meta["marcadores_preservados"], max(0, depois - token_limit), note, elididos,
         )
     return True
 

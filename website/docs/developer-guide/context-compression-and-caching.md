@@ -714,15 +714,18 @@ text begins with a known summary prefix (the `force_user_leading` merge) or when
 recognized one; otherwise the last, because the newest handoff ends the line and a header-led first
 part is an older folded handoff. When the target's own fixed lead plus the other parts already fill
 the ceiling, the elidable context is exhausted before the reason is called: every *other* recognized
-handoff is capped oldest first (the order of the recognized parts) to what the remaining parts leave,
-never below its own fixed lead, re-measuring the total after each cut. Only when the line still
+handoff is capped from the oldest to the newest (the target, the newest handoff, is never elided) to
+what the remaining parts leave, never below its own fixed lead, re-measuring the total after each cut.
+Only when the line still
 exceeds after all of them sit at their floor are the rest the live request and the reason is the true
 `bloco_preservado`. A part that only quotes the end marker has no lead and is never
 rewritten, and if no
 candidate has a lead the log reports `alvo_nao_reconhecido`; every other part is left byte for byte.
 The finalize pass logs
 `summary ceiling: motivo=… antes=… depois=… handoff=… resto=… marcadores=… excesso=… layout=string|lista`
-(with ` candidatas=<n>` appended when more than one lead could hold the marker), where `excesso` is
+(with ` candidatas=<n>` appended when more than one lead could hold the marker, and ` elididos=<n>`
+appended in the list layout to count the older handoffs the elision loop actually rewrote, `0` when it
+rewrote none), where `excesso` is
 the tokens still over the ceiling after the cut (0 when the line fits); or
 `summary ceiling: sem_marcador antes=… depois=… layout=lista` when the marker is not inside a single
 text part, when it changes a line. Re-running it is idempotent once the line fits the ceiling
