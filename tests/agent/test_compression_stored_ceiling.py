@@ -30,6 +30,7 @@ from agent.context_compressor import (
 from agent.context_compressor_tail import (
     _MIN_HANDOFF_BODY_TOKENS,
     _parts_text_tokens,
+    _stored_handoff_parts,
     cap_stored_summaries,
     cap_stored_summary,
     cap_stored_summary_parts,
@@ -796,7 +797,7 @@ def _new_handoff(new_tokens: int = 3_000) -> str:
     return SUMMARY_PREFIX + "\n## Goal\n" + ("N" * (new_tokens * 4)) + "\n\n" + _SUMMARY_END_MARKER
 
 
-@pytest.mark.parametrize("old_tokens", [12_000, 10_000])
+@pytest.mark.parametrize("old_tokens", [12_000, 10_000, 8_900])
 def test_list_elides_old_handoff_before_false_bloco_preservado(old_tokens):
     old_text, new_text = _header_led_old(old_tokens), _new_handoff()
     parts = [{"type": "text", "text": old_text}, {"type": "text", "text": new_text}]
@@ -827,7 +828,54 @@ def test_list_partial_old_handoff_cut_keeps_new_summary():
     assert rewrote is True
     assert parts[1]["text"] == new_text
     assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
-    assert "O" in parts[0]["text"]  # a partial cut, not the old handoff driven to its floor
+    _, _, old_body_after, _, _ = _stored_handoff_parts(parts[0]["text"])
+    assert len(old_body_after) >= 400  # a partial cut, not the old handoff driven to its floor
+
+
+def test_list_elides_oldest_handoff_not_the_newest():
+    # ``[S3 (newest, parts[0]), S2 (middle), S1 (oldest, largest)]``: one partial cut must go to the
+    # oldest handoff, leaving the middle one whole. The target in parts[0] is the newest.
+    s3_text = _new_handoff(3_000)
+    s2_text = _new_handoff(4_000)
+    s1_text = _header_led_old(6_000)
+    parts = [
+        {"type": "text", "text": s3_text},
+        {"type": "text", "text": s2_text},
+        {"type": "text", "text": s1_text},
+    ]
+    s1_body_before = _stored_handoff_parts(s1_text)[2]
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
+
+    assert rewrote is True
+    assert parts[0]["text"] == s3_text  # the newest handoff (the target) is never elided
+    assert _stored_handoff_parts(parts[1]["text"])[2] == _stored_handoff_parts(s2_text)[2]
+    assert _stored_handoff_parts(parts[2]["text"])[2] != s1_body_before  # the oldest yields first
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+
+
+def test_list_log_counts_elided_handoffs():
+    old_text, new_text = _header_led_old(12_000), _new_handoff()
+    parts = [{"type": "text", "text": old_text}, {"type": "text", "text": new_text}]
+    records, log = _log_collector()
+
+    cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    line = next(line for line in records if "layout=lista" in line)
+    assert "elididos=1" in line
+
+
+def test_list_log_counts_zero_elided_handoffs():
+    body = "## Goal\n" + ("Z" * (14_000 * 4))
+    parts = _merged_parts(body, force_user_leading=True)
+    records, log = _log_collector()
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert rewrote is True
+    line = next(line for line in records if "layout=lista" in line)
+    assert "elididos=0" in line
 
 
 # ── idempotency under bloco_preservado with a skill marker in prior context (H4.4/H4.5) ────────
