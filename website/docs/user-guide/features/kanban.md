@@ -788,7 +788,7 @@ For best results, pair it with a profile whose toolsets are restricted to board 
 
 ## Work state
 
-A card carries its own work state in a `## Estado de trabalho` block with seven fields: `objetivo`, `aceite`, `feito`, `próximo passo`, `decisões aplicáveis`, `evidências` and `bloqueio`. The newest snapshot wins: the card body is the opening post, and any later comment that **opens** with that heading is a newer snapshot written by a worker. The worker context renders the winning snapshot before attachments, prior attempts and the comment thread, so a worker with no history resumes from the card; snapshot comments are not repeated as ordinary thread comments. `## Work state` with English labels parses the same way.
+A card carries its own work state in a `## Estado de trabalho` block with seven fields: `objetivo`, `aceite`, `feito`, `próximo passo`, `decisões aplicáveis`, `evidências` and `bloqueio`. The newest snapshot wins: the card body is the opening post, and any later comment that **opens** with that heading is a newer snapshot written by a worker. The worker context renders the winning snapshot immediately after the header and before the body, the attachments, prior attempts and the comment thread, so a worker with no history resumes from the card; snapshot comments are not repeated as ordinary thread comments. `## Work state` with English labels parses the same way.
 
 ## Dashboard (GUI)
 
