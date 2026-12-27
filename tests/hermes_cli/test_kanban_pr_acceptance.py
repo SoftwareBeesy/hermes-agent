@@ -1899,6 +1899,44 @@ def test_required_check_latest_failure_still_blocks_completion(github):
         receipt = _last_receipt(conn, tid)
     assert receipt["ok"] is False
     assert receipt["classification"] == "failure"
+    entries = _required_entries(receipt)
+    assert len(entries) == 1
+    assert entries[0]["id"] == 160969404255
+    assert entries[0]["conclusion"] == "failure"
+    assert entries[0]["superseded_ids"] == [160954784375]
+
+
+@pytest.mark.platforms("linux")
+def test_required_check_other_app_failure_still_blocks_completion(github):
+    """A green in one app must never supersede another app's red for a required context.
+
+    Required context with no fixed app: app 1 is cancelled (101) then success (102),
+    app 2 fails (200). Deduping per context alone would drop 200 as "superseded" and
+    let app 1's green accept completion; the gate must keep both newest-per-app
+    entries and block on app 2's failure.
+    """
+    github.update(state="MERGED", required=GATE_REQUIRED, merge_commit="d" * 40, runs=[
+        _check_run("meoffice gate", 101, conclusion="cancelled",
+                   started_at="2026-12-27T04:12:13Z", app_id=1),
+        _check_run("meoffice gate", 102, conclusion="success",
+                   started_at="2026-12-27T04:56:40Z", app_id=1),
+        _check_run("meoffice gate", 200, conclusion="failure",
+                   started_at="2026-12-27T04:30:00Z", app_id=2)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="other app failure", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    entries = [c for c in receipt["checks"] if c["name"] == "meoffice gate"]
+    by_id = {c["id"]: c for c in entries}
+    assert set(by_id) == {102, 200}
+    assert by_id[102]["superseded_ids"] == [101]
+    assert "superseded_ids" not in by_id[200]
+    for entry in entries:
+        assert 200 not in entry.get("superseded_ids", [])
 
 
 @pytest.mark.platforms("linux")

@@ -693,13 +693,24 @@ def collect_acceptance(contract: str, published_pr: str | None,
             for context, app_id in sorted(required, key=str):
                 matching = [r for r in runs if r["name"] == context and
                             (app_id in (None, -1) or r["app"]["id"] == app_id)]
-                superseded = []
-                if len(matching) > 1:
-                    newest = _newest_per_app(matching)
+                # Authorized relaxation (required-checks branch only): acceptance is
+                # graded per required context AND per reporting app, so only the newest
+                # head entry of each app is classified. Older entries of the same app
+                # are recorded on the receipt as superseded and never block, while a
+                # cancelled/red entry that *is* an app's newest one still blocks. A
+                # green from one app can never supersede another app's red.
+                by_app: dict = {}
+                for run in matching:
+                    by_app.setdefault((run.get("app") or {}).get("id"), []).append(run)
+                superseded_by_app: dict = {}
+                newest_runs: list = []
+                for key, group in sorted(by_app.items(), key=lambda item: str(item[0])):
+                    newest = _newest_per_app(group)
                     chosen = {id(r) for r in newest}
-                    superseded = sorted((r for r in matching if id(r) not in chosen),
-                                        key=_run_recency)
-                    matching = newest
+                    superseded_by_app[key] = sorted(
+                        (r for r in group if id(r) not in chosen), key=_run_recency)
+                    newest_runs.extend(newest)
+                matching = newest_runs
                 # Status APIs expose an actor, not the originating integration ID.
                 observed = [s for s in statuses if s["context"] == context]
                 latest = max(observed, key=lambda s: s["id"]) if observed else None
@@ -715,6 +726,14 @@ def collect_acceptance(contract: str, published_pr: str | None,
                     outcome = check.get("conclusion") if is_run else check["state"]
                     classification = _classify(check, sha, outcome, is_run)
                     outcomes.append(classification)
+                    if is_run:
+                        superseded = superseded_by_app.get(
+                            (check.get("app") or {}).get("id"), [])
+                    else:
+                        # A commit status carries no app; only a single app group's
+                        # superseded runs are unambiguously "the same app".
+                        superseded = (next(iter(superseded_by_app.values()))
+                                      if len(superseded_by_app) == 1 else [])
                     receipt["checks"].append({"name": context, "id": check["id"],
                         "url": check.get("html_url") or check.get("target_url"),
                         "head_sha": check.get("head_sha", check.get("sha")),
