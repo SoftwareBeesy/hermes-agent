@@ -602,10 +602,13 @@ def test_placeholder_card_completes_after_rebind(github):
 # --- KANMERGED1: a merged PR in a repo without required checks is accepted on its own CI ---
 
 def _check_run(name, run_id, *, conclusion="success", status="completed",
-               head="a" * 40, app_id=1):
-    return {"id": run_id, "name": name, "head_sha": head, "app": {"id": app_id},
-            "status": status, "conclusion": conclusion,
-            "html_url": f"https://github.com/acme/repo/actions/runs/{run_id}"}
+               head="a" * 40, app_id=1, started_at=None):
+    run = {"id": run_id, "name": name, "head_sha": head, "app": {"id": app_id},
+           "status": status, "conclusion": conclusion,
+           "html_url": f"https://github.com/acme/repo/actions/runs/{run_id}"}
+    if started_at is not None:
+        run["started_at"] = started_at
+    return run
 
 
 def _last_receipt(conn, tid):
@@ -1826,3 +1829,97 @@ def test_malformed_waived_block_is_ignored(github):
     assert receipt["classification"] == "infra"
     assert receipt["acceptance_mode"] == "merged_no_required_checks"
     assert "waiver_refused" not in receipt
+
+
+# --- PGSUP1: required acceptance grades the newest entry of each context, not a superseded one ---
+
+PGSUP1_REQUIRED = [{"context": "required", "app": {"databaseId": 1}}]
+
+
+def _required_entries(receipt):
+    return [c for c in receipt["checks"] if c["name"] == "required"]
+
+
+@pytest.mark.platforms("linux")
+def test_required_check_superseded_cancelled_does_not_block_completion(github):
+    github.update(state="MERGED", required=PGSUP1_REQUIRED, merge_commit="d" * 40, runs=[
+        _check_run("required", 160954784375, conclusion="cancelled",
+                   started_at="2026-12-27T04:12:13Z"),
+        _check_run("required", 160969404255, conclusion="success",
+                   started_at="2026-12-27T04:56:40Z")])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="superseded cancelled", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    entries = _required_entries(receipt)
+    assert len(entries) == 1
+    assert entries[0]["id"] == 160969404255
+    assert entries[0]["conclusion"] == "success"
+    assert entries[0]["superseded_ids"] == [160954784375]
+
+
+@pytest.mark.platforms("linux")
+def test_required_check_latest_cancelled_still_blocks_completion(github):
+    github.update(state="MERGED", required=PGSUP1_REQUIRED, merge_commit="d" * 40, runs=[
+        _check_run("required", 160954784375, conclusion="success",
+                   started_at="2026-12-27T04:12:13Z"),
+        _check_run("required", 160969404255, conclusion="cancelled",
+                   started_at="2026-12-27T04:56:40Z")])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="latest cancelled", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "infra"
+    entries = _required_entries(receipt)
+    assert len(entries) == 1
+    assert entries[0]["id"] == 160969404255
+    assert entries[0]["conclusion"] == "cancelled"
+    assert entries[0]["superseded_ids"] == [160954784375]
+
+
+@pytest.mark.platforms("linux")
+def test_required_check_latest_failure_still_blocks_completion(github):
+    github.update(state="MERGED", required=PGSUP1_REQUIRED, merge_commit="d" * 40, runs=[
+        _check_run("required", 160954784375, conclusion="success",
+                   started_at="2026-12-27T04:12:13Z"),
+        _check_run("required", 160969404255, conclusion="failure",
+                   started_at="2026-12-27T04:56:40Z")])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="latest failure", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+
+
+@pytest.mark.platforms("linux")
+def test_required_check_three_entries_picks_the_last_attempt(github):
+    github.update(state="MERGED", required=PGSUP1_REQUIRED, merge_commit="d" * 40, runs=[
+        _check_run("required", 160954784375, conclusion="cancelled",
+                   started_at="2026-12-27T04:12:13Z"),
+        _check_run("required", 160960000000, conclusion="failure",
+                   started_at="2026-12-27T04:30:00Z"),
+        _check_run("required", 160969404255, conclusion="success",
+                   started_at="2026-12-27T04:56:40Z")])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="three entries", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    entries = _required_entries(receipt)
+    assert len(entries) == 1
+    assert entries[0]["id"] == 160969404255
+    assert entries[0]["conclusion"] == "success"
+    assert entries[0]["superseded_ids"] == [160954784375, 160960000000]

@@ -693,6 +693,13 @@ def collect_acceptance(contract: str, published_pr: str | None,
             for context, app_id in sorted(required, key=str):
                 matching = [r for r in runs if r["name"] == context and
                             (app_id in (None, -1) or r["app"]["id"] == app_id)]
+                superseded = []
+                if len(matching) > 1:
+                    newest = _newest_per_app(matching)
+                    chosen = {id(r) for r in newest}
+                    superseded = sorted((r for r in matching if id(r) not in chosen),
+                                        key=_run_recency)
+                    matching = newest
                 # Status APIs expose an actor, not the originating integration ID.
                 observed = [s for s in statuses if s["context"] == context]
                 latest = max(observed, key=lambda s: s["id"]) if observed else None
@@ -711,7 +718,10 @@ def collect_acceptance(contract: str, published_pr: str | None,
                     receipt["checks"].append({"name": context, "id": check["id"],
                         "url": check.get("html_url") or check.get("target_url"),
                         "head_sha": check.get("head_sha", check.get("sha")),
-                        "classification": classification, "conclusion": outcome})
+                        "classification": classification, "conclusion": outcome,
+                        **({"superseded_ids": [r["id"] for r in superseded],
+                            "superseded_conclusions": [r.get("conclusion") for r in superseded]}
+                           if superseded else {})})
         # Re-read after all pages: old-head successes are never transferable.
         current = _api(f"repos/{repo}/pulls/{number}", profile_home=profile_home)
         if current["head"]["sha"] != sha or current["base"]["ref"] != branch or (current["state"] == "closed" and not current.get("merged")):
@@ -983,6 +993,28 @@ def _waived_cancelled_acceptance(pr, current, repo, branch, sha, outcomes, recei
         f"equivalent proof was measured at the merge commit {merge_commit}."
     )
     return True
+
+
+def _run_recency(run: dict) -> tuple[str, int]:
+    """Order check-runs of one required context by GitHub recency (newest last).
+
+    `filter=latest` is per check suite, so one head can carry several runs of the
+    same context. `started_at` (UTC ISO 8601, `Z`) is the order GitHub uses to
+    decide the merge; the run id breaks ties and stands in when it is missing.
+    """
+    started = run.get("started_at") or run.get("completed_at") or ""
+    return (str(started), int(run.get("id") or 0))
+
+
+def _newest_per_app(runs: list) -> list:
+    """One check-run per reporting app: the newest of each context's attempts."""
+    newest: dict = {}
+    for run in runs:
+        app = (run.get("app") or {}).get("id")
+        keep = newest.get(app)
+        if keep is None or _run_recency(run) > _run_recency(keep):
+            newest[app] = run
+    return [newest[key] for key in sorted(newest, key=str)]
 
 
 def _classify(check: dict, sha: str, outcome: str | None, is_run: bool) -> str:
