@@ -33,7 +33,11 @@ from agent.context_compressor_tail import (
     cap_stored_summary_parts,
 )
 from agent.model_metadata import estimate_tokens_rough
-from session_rules.turns import _MERGED_SUMMARY_DELIMITER, _SUMMARY_END_MARKER
+from session_rules.turns import (
+    _MERGED_PRIOR_CONTEXT_HEADER,
+    _MERGED_SUMMARY_DELIMITER,
+    _SUMMARY_END_MARKER,
+)
 
 
 def _cap(content: str) -> tuple[str, dict]:
@@ -235,6 +239,9 @@ def test_else_layout_cuts_delimiter_suffix_not_cited_part():
     assert rewrote is True
     assert parts[1] == cited_copy  # the citing part is not the target
     assert parts[-1]["text"].startswith("\n\n" + _MERGED_SUMMARY_DELIMITER)  # delimiter survives
+    assert parts[-1]["text"].startswith(
+        "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+    )  # the fixed lead keeps its prefix after the delimiter
     assert _SUMMARY_END_MARKER in parts[-1]["text"]
     assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
 
@@ -260,13 +267,14 @@ def test_else_layout_targets_newest_handoff_part():
 
 def test_marker_in_prose_only_is_not_a_target():
     prose = {"type": "text", "text": "a note that mentions " + _SUMMARY_END_MARKER + " mid sentence"}
+    prose_copy = copy.deepcopy(prose)
     parts = [prose]
     records, log = _log_collector()
 
     rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
 
     assert rewrote is False
-    assert parts[0]["text"] == prose["text"]
+    assert parts[0] == prose_copy
     assert any("alvo_nao_reconhecido" in line for line in records)
 
 
@@ -346,7 +354,82 @@ def test_list_markers_force_overflow_is_labelled_marcadores():
     assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING  # markers keep the line over
     marker_line = next(line for line in records if "layout=lista" in line)
     assert "motivo=marcadores" in marker_line
-    assert "excesso=0 " not in marker_line and not marker_line.endswith("excesso=0")
+    assert "excesso=0 " not in marker_line
+
+    # A second application is idempotent: the markers are still un-cuttable, nothing more to cut.
+    again = copy.deepcopy(parts)
+    cap_stored_summary_parts(again, _SUMMARY_TOKENS_CEILING)
+    assert again[0]["text"] == parts[0]["text"]
+    for i in range(12):
+        assert again[0]["text"].count(_skill_pruned_marker(f"s{i}")) == 1
+    assert _parts_text_tokens(again) > _SUMMARY_TOKENS_CEILING
+
+
+# ── equality with the ceiling: the body yields, never a fabricated floor ────────────────────────
+
+
+def test_fixed_part_at_ceiling_drops_body_not_bloco_preservado():
+    preserved = "LIVE-REQUEST " + ("R" * (3_000 * 4))
+    content = _stored("## Goal\n" + ("H" * (8_000 * 4)), preserved)
+    # The lead, marker and preserved block alone land exactly on the ceiling.
+    fixo = estimate_tokens_rough(SUMMARY_PREFIX + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved)
+    assert estimate_tokens_rough(content) > fixo
+
+    capped, meta = cap_stored_summary(content, fixo)
+
+    assert meta["piso_aplicado"] is False, meta
+    assert meta["motivo"] != "bloco_preservado", meta
+    assert estimate_tokens_rough(capped) <= fixo, meta
+    _, _, rest = capped.partition(_SUMMARY_END_MARKER)
+    assert rest == "\n\n" + preserved  # the live request survives byte for byte
+
+
+def test_list_fixed_part_at_ceiling_cuts_body_without_floor():
+    body = "## Goal\n" + ("H" * (8_000 * 4))
+    target = SUMMARY_PREFIX + "\n\n" + body + "\n\n" + _SUMMARY_END_MARKER
+    fixo_part = estimate_tokens_rough(SUMMARY_PREFIX + "\n\n" + _SUMMARY_END_MARKER)
+    others = _SUMMARY_TOKENS_CEILING - fixo_part  # outros + fixo_part == ceiling
+    parts = [
+        {"type": "text", "text": target},
+        {"type": "text", "text": "L" * (others * 4)},
+    ]
+    records, log = _log_collector()
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    # At equality the ceiling still owns the body: it drops to the lead, not one token past.
+    assert rewrote is True
+    assert not any("bloco_preservado" in line for line in records)
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+    assert _SUMMARY_END_MARKER in parts[0]["text"]
+
+
+def test_header_led_string_keeps_fixed_lead_and_drops_prior_context():
+    pre = "[PRIOR-CONTEXT] " + ("P" * (20_000 * 4))
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+    body = "## Goal\n" + ("H" * (8_000 * 4))
+    preserved = "LIVE-REQUEST " + ("R" * (1_000 * 4))
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + pre + lead + body
+        + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
+
+    capped, meta = cap_stored_summary(content, _SUMMARY_TOKENS_CEILING)
+
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    assert lead in capped  # the folded delimiter + prefix survives as the lead
+    assert pre not in capped  # the older prior-context text is what yields
+    assert capped.endswith("\n\n" + preserved)  # the live request survives byte for byte
+
+
+def test_no_markers_reports_not_preserved():
+    content = _stored("## Goal\nshort body " + ("W" * 200))
+
+    _, meta = _cap(content)
+
+    assert meta["marcadores_preservados"] is False  # ``all([])`` must not read as preserved
 
 
 # ── end-to-end through ``_finalize_compressed`` ─────────────────────────────────────────────────

@@ -672,19 +672,23 @@ persists and re-injects, not only on the text the summarizer produced. After the
 `cap_stored_summary_parts()` does the same for a multimodal part list. The fixed lead is detected by
 `_fixed_lead()`: the summary prefix first (the `force_user_leading` merge) or the merged-context
 delimiter plus prefix (`_MERGED_SUMMARY_DELIMITER`, the folded tail row); a part that carries the end
-marker but starts neither way quotes it in prose and is not a handoff. The lead and the preserved
-block (the live request) are never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the preferred floor
-for model text — held only while the whole line fits, otherwise the body falls to whatever the
-ceiling leaves, even below the floor. A protected tail may claim at most
-`_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff; a `[SKILL_PRUNED: …]` line that *is* the whole
-line survives even when it runs past `ELISION_MARKER_MAX_LEN` (a 64-char skill name), while prose
-that merely quotes the prefix mid-paragraph is ordinary text and can be elided. The ceiling owns the
-line: the only reason allowed over it is `bloco_preservado` (the fixed lead and the preserved block,
-string layout, or the other parts, list layout, alone fill it); a recut that would drive the marker
-part's budget below its own fixed lead does not fabricate that reason — the check is the ceiling
-alone. A shrunk protected tail reports `cauda_protegida`; when elision leaves un-cuttable
-`[SKILL_PRUNED: …]` marker lines keeping the line over, the reason is `marcadores`; otherwise
-`corpo`.
+marker but starts neither way quotes it in prose and is not a handoff. In the folded layout the merge
+writes the marker last, so the boundary is the last end marker and the lead is the last delimiter
+before it; any prior-context text before that delimiter is elidable (`pre`), cut only after the body.
+A line that starts with the merged-context header but has no delimiter before the end marker is not a
+handoff (`sem_lead`) and is left untouched. The lead and the preserved block (the live request) are
+never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the preferred floor for model text — held only
+while the whole line fits, otherwise the body falls to whatever the ceiling leaves, even below the
+floor. A protected tail may claim at most `_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff; a
+`[SKILL_PRUNED: …]` line that *is* the whole line survives even when it runs past
+`ELISION_MARKER_MAX_LEN` (a 64-char skill name), while prose that merely quotes the prefix
+mid-paragraph is ordinary text and can be elided. The ceiling owns the line: the only reason allowed
+over it is `bloco_preservado` (the fixed lead and the preserved block, string layout, or the other
+parts, list layout, alone fill it); a recut that would drive the marker part's budget below its own
+fixed lead does not fabricate that reason — the check is the ceiling alone, so at equality with the
+fixed lead the body drops to zero rather than a token past it. A shrunk protected tail reports
+`cauda_protegida`; when elision leaves un-cuttable `[SKILL_PRUNED: …]` marker lines in the kept body
+that keep the line over, the reason is `marcadores`; otherwise `corpo`.
 
 Two layouts reach the cap: a stored string (`layout=string`) and a multimodal part list
 (`layout=lista`, the summary merged into a live tail row that carries images). In the list layout
