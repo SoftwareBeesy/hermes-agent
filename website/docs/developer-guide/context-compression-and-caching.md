@@ -663,16 +663,27 @@ Summary budget scales with the amount of content being compressed:
 
 #### The ceiling covers the stored line
 
-The maximum is a ceiling on the whole line a summary carrier persists and re-injects, not only on
-the text the summarizer produced. After the window is assembled,
+The hard ceiling on the stored line is `_SUMMARY_TOKENS_CEILING` (10,000), not the pre-existing
+`Maximum: min(context_length × 0.05, 12,000)` above (that formula bounds the summarizer's budget; the
+stored line is held to 10,000 regardless). The ceiling binds the whole line a summary carrier
+persists and re-injects, not only on the text the summarizer produced. After the window is assembled,
 `agent.context_compressor_tail.cap_stored_summary()` prices `prefix_tokens` + summary + the
 `_SUMMARY_END_MARKER` + the preserved block that follows it. The prefix is charged, the preserved
 block (the live request) is never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the floor kept for
-model text. A protected tail may claim at most `_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff;
-`[SKILL_PRUNED: …]` lines survive whole. When the preserved block alone fills the ceiling the
-reason is `bloco_preservado`; a shrunk protected tail reports `cauda_protegida`; otherwise `corpo`.
-The finalize pass logs `summary ceiling: antes=… depois=… handoff=… resto=…` when it changes a line,
-and re-running it is idempotent.
+model text — clamped so the floor alone can never push the line over the ceiling. A protected tail
+may claim at most `_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff; a `[SKILL_PRUNED: …]` line that
+*is* the whole line survives, while prose that merely quotes the prefix mid-paragraph is ordinary
+text and can be elided. When the preserved block alone fills the ceiling the reason is
+`bloco_preservado`; a shrunk protected tail reports `cauda_protegida`; otherwise `corpo`.
+
+Two layouts reach the cap: a stored string (`layout=string`) and a multimodal part list
+(`layout=lista`, the summary merged into a live tail row that carries images). In the list layout
+only the text part holding the end marker is rewritten; every other part — images included — is
+left byte for byte. The finalize pass logs
+`summary ceiling: motivo=… antes=… depois=… handoff=… resto=… layout=string|lista` (or
+`summary ceiling: sem_marcador antes=… depois=… layout=lista` when the marker is not inside a single
+text part) when it changes a line, and re-running it is idempotent outside the `bloco_preservado`
+case; there a second application drives the body to the floor and then stabilises.
 
 ### Phase 4: Assemble Compressed Messages
 

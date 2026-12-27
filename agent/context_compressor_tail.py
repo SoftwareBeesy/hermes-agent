@@ -194,13 +194,21 @@ _MIN_HANDOFF_BODY_TOKENS = 1_200
 
 
 def _split_marker_lines(text: str, marker_prefix: str) -> tuple[str, str]:
-    """``(elidable text, marker lines)``: a ``[SKILL_PRUNED:`` line is never cut."""
+    """``(elidable text, marker lines)``: a ``[SKILL_PRUNED:`` line is never cut.
+
+    Only a line that *is* the marker survives: after ``strip()`` it must start with ``marker_prefix``
+    and fit ``ELISION_MARKER_MAX_LEN``. Prose that merely quotes the prefix mid-paragraph is ordinary
+    text and gets elided, or a single cited marker would make a whole paragraph uncuttable.
+    """
     if marker_prefix not in text:
         return text, ""
+    from agent.compression_marker import ELISION_MARKER_MAX_LEN
     kept: list[str] = []
     rest: list[str] = []
     for line in text.splitlines(keepends=True):
-        (kept if marker_prefix in line else rest).append(line)
+        stripped = line.strip()
+        is_marker = stripped.startswith(marker_prefix) and len(stripped) <= ELISION_MARKER_MAX_LEN
+        (kept if is_marker else rest).append(line)
     return "".join(rest), "".join(kept)
 
 
@@ -256,9 +264,11 @@ def _cap_summary_text_with_tail_meta(summary: str, token_limit: int) -> tuple[st
     """``(capped summary, tail_was_cut)``: body and protected tail share ``token_limit``.
 
     Each protected block keeps its heading line verbatim; only its interior is cuttable, and a
-    ``[SKILL_PRUNED:`` line is never cut. Interiors are shrunk largest-first until the tail fits
-    ``_PROTECTED_TAIL_SHARE_MAX`` of the ceiling. The body then gets the remaining budget with a
-    ``_MIN_HANDOFF_BODY_TOKENS`` floor (an over-budget preserved block is measured, never cut).
+    ``[SKILL_PRUNED:`` line that is the whole line is never cut. Interiors are shrunk largest-first
+    until the tail fits ``_PROTECTED_TAIL_SHARE_MAX`` of the ceiling. The body then gets the remaining
+    budget; the ``_MIN_HANDOFF_BODY_TOKENS`` floor is clamped to what the tail leaves so it can never,
+    by itself, push the result over ``token_limit`` (an over-budget preserved block is measured, never
+    cut).
     """
     from agent.context_compressor import SKILL_PRUNED_MARKER_PREFIX
     from agent.model_metadata import CHARS_PER_TOKEN, estimate_tokens_rough
@@ -296,27 +306,23 @@ def _cap_summary_text_with_tail_meta(summary: str, token_limit: int) -> tuple[st
             break
 
     tail_tokens = estimate_tokens_rough(tail_text())
-    body_budget = token_limit - tail_tokens - 1  # one token of ceil()/join slack
-    body_budget = max(body_budget, _MIN_HANDOFF_BODY_TOKENS)
+    available = token_limit - tail_tokens - 1  # one token of ceil()/join slack
+    piso = min(_MIN_HANDOFF_BODY_TOKENS, max(1, available))
+    body_budget = max(available, piso)
     body_text = _cap_text_preserving_markers(body, body_budget, SKILL_PRUNED_MARKER_PREFIX) if body else ""
     return body_text + tail_text(), tail_cut
-
-
-def cap_summary_text_with_tail(summary: str, token_limit: int) -> str:
-    """Cap a handoff to ``token_limit`` estimated tokens over the body AND the protected tail.
-
-    Unlike :func:`_cap_summary_text`, a protected tail that overflows its share is shrunk from the
-    largest interior down, keeping each heading line and every ``[SKILL_PRUNED:`` marker. When the
-    protected tail alone exceeds half the ceiling the body is held at
-    :data:`_MIN_HANDOFF_BODY_TOKENS` and the result is measured rather than cut through the blocks.
-    """
-    return _cap_summary_text_with_tail_meta(summary, token_limit)[0]
 
 
 def cap_stored_summaries(
     messages: list[dict[str, Any]], token_limit: int, log: Any = None,
 ) -> None:
-    """Apply :func:`cap_stored_summary` to every summary carrier in ``messages`` in place."""
+    """Apply :func:`cap_stored_summary` to every summary carrier in ``messages`` in place.
+
+    A carrier's ``content`` is either the stored string (the standalone summary row) or a multimodal
+    part list (``_merge_summary_into_tail_row`` folds the summary into a live tail row that may carry
+    images). Both layouts are capped; the part list only rewrites the text part holding the end marker
+    and leaves every other part byte for byte.
+    """
     from agent.context_compressor import COMPRESSED_SUMMARY_METADATA_KEY, SUMMARY_PREFIX
     from agent.model_metadata import estimate_tokens_rough
     from session_rules.turns import _SUMMARY_END_MARKER
@@ -326,6 +332,9 @@ def cap_stored_summaries(
         if not isinstance(msg, dict) or not msg.get(COMPRESSED_SUMMARY_METADATA_KEY):
             continue
         content = msg.get("content")
+        if isinstance(content, list):
+            cap_stored_summary_parts(content, token_limit, log=log)
+            continue
         if not isinstance(content, str) or _SUMMARY_END_MARKER not in content:
             continue
         capped, meta = cap_stored_summary(content, token_limit, prefix_tokens=prefix_tokens)
@@ -334,10 +343,66 @@ def cap_stored_summaries(
         msg["content"] = capped
         if log is not None:
             log(
-                "summary ceiling: %s antes=%d depois=%d handoff=%d resto=%d",
+                "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d layout=string",
                 meta["motivo"], meta["antes_tok"], meta["depois_tok"],
                 meta["handoff_tok"], meta["resto_tok"],
             )
+
+
+def _parts_text_tokens(parts: list[Any]) -> int:
+    """Rough tokens of the concatenated text parts of a multimodal content list."""
+    from agent.model_metadata import estimate_tokens_rough
+
+    return estimate_tokens_rough(
+        "".join(p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str))
+    )
+
+
+def cap_stored_summary_parts(
+    parts: list[Any], token_limit: int, *, log: Any = None,
+) -> bool:
+    """Cap the one text part that carries ``_SUMMARY_END_MARKER``; other parts stay byte-identical.
+
+    In every merge layout the end marker lands inside a single text part, so the ceiling applies to
+    that part's text (priced with its own prefix). Returns True when the part was rewritten.
+    """
+    from agent.context_compressor import (
+        LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
+    )
+    from agent.model_metadata import estimate_tokens_rough
+    from session_rules.turns import _SUMMARY_END_MARKER
+
+    target = next(
+        (
+            part for part in parts
+            if isinstance(part, dict) and part.get("type") == "text"
+            and isinstance(part.get("text"), str) and _SUMMARY_END_MARKER in part["text"]
+        ),
+        None,
+    )
+    if target is None:
+        if log is not None:
+            tokens = _parts_text_tokens(parts)
+            log("summary ceiling: sem_marcador antes=%d depois=%d layout=lista", tokens, tokens)
+        return False
+
+    text = target["text"]
+    part_prefix_tokens = 0
+    for candidate in (SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX, *_HISTORICAL_SUMMARY_PREFIXES):
+        if candidate and text.startswith(candidate):
+            part_prefix_tokens = estimate_tokens_rough(candidate)
+            break
+    capped, meta = cap_stored_summary(text, token_limit, prefix_tokens=part_prefix_tokens)
+    if capped == text:
+        return False
+    target["text"] = capped
+    if log is not None:
+        log(
+            "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d layout=lista",
+            meta["motivo"], meta["antes_tok"], meta["depois_tok"],
+            meta["handoff_tok"], meta["resto_tok"],
+        )
+    return True
 
 
 def cap_stored_summary(
@@ -349,6 +414,8 @@ def cap_stored_summary(
     preserved block``. The prefix is already priced through ``prefix_tokens``; the preserved block
     (the live request, after the marker) is never cut — when it alone fills the ceiling the summary
     drops to :data:`_MIN_HANDOFF_BODY_TOKENS` and the measured reason is ``bloco_preservado``.
+    Re-running it is idempotent outside the ``bloco_preservado`` case; there a second application
+    drives the body to the floor and then stabilises.
     Returns ``(content, metrics)``; a line without the end marker is returned untouched.
     """
     from agent.context_compressor import (
@@ -399,6 +466,22 @@ def cap_stored_summary(
     if not piso_aplicado and tail_cut:
         motivo = "cauda_protegida"
     new_content = prefix_text + head_body + "\n\n" + sep + rest
+    if not piso_aplicado:
+        # Final measured check: the floor clamp can still leave the line slightly over when a
+        # protected tail shrinks to its share. Re-cut with a smaller budget (at most 3 times,
+        # discounting the excess) so a non-preserved-block line is never silently over the ceiling.
+        for _ in range(3):
+            excess = estimate_tokens_rough(new_content) - token_limit
+            if excess <= 0:
+                break
+            orcamento = max(1, orcamento - excess)
+            head_body, tail_cut = _cap_summary_text_with_tail_meta(head_body, orcamento)
+            if tail_cut:
+                motivo = "cauda_protegida"
+            new_content = prefix_text + head_body + "\n\n" + sep + rest
+        if estimate_tokens_rough(new_content) > token_limit:
+            piso_aplicado = True
+            motivo = "bloco_preservado"
     return new_content, metrics(new_content, motivo, prefix_text + head_body + "\n\n" + sep, piso_aplicado)
 
 

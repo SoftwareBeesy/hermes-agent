@@ -24,7 +24,11 @@ from session_rules.turns import _SUMMARY_END_MARKER
 PREFIX_TOKENS = estimate_tokens_rough(SUMMARY_PREFIX)
 
 try:
-    from agent.context_compressor_tail import _MIN_HANDOFF_BODY_TOKENS, cap_stored_summary
+    from agent.context_compressor_tail import (
+        _MIN_HANDOFF_BODY_TOKENS,
+        cap_stored_summaries,
+        cap_stored_summary,
+    )
 except ImportError:  # base tree red proof: the ceiling used to run on the summary string only
     from agent.context_compressor_tail import cap_summary_to_ceiling
 
@@ -48,6 +52,14 @@ except ImportError:  # base tree red proof: the ceiling used to run on the summa
             ),
             "piso_aplicado": False,
         }
+
+    def cap_stored_summaries(messages: list[dict], token_limit: int, log=None) -> None:
+        for msg in messages:
+            content = msg.get("content")
+            if not msg.get(COMPRESSED_SUMMARY_METADATA_KEY) or not isinstance(content, str):
+                continue
+            capped, _meta = cap_stored_summary(content, token_limit, prefix_tokens=PREFIX_TOKENS)
+            msg["content"] = capped
 
 
 def _cap(content: str) -> tuple[str, dict]:
@@ -128,8 +140,59 @@ def test_idempotent():
     assert twice == once
 
 
+def test_list_content_carrier_caps_marker_part():
+    handoff = SUMMARY_PREFIX + "\n## Goal\n" + ("G" * (14_000 * 4))
+    image_part = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+    text_part = {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER}
+    parts = [image_part, text_part]
+    carrier = {"role": "user", "content": parts, COMPRESSED_SUMMARY_METADATA_KEY: True}
+
+    cap_stored_summaries([carrier], _SUMMARY_TOKENS_CEILING)
+
+    assert carrier["content"][0] == image_part  # image part survives byte for byte
+    capped_text = carrier["content"][1]["text"]
+    assert estimate_tokens_rough(capped_text) <= _SUMMARY_TOKENS_CEILING
+
+
+def test_budget_band_never_exceeds_ceiling():
+    body = "## Goal\n" + ("B" * (2_000 * 4)) + "\n\n## Skill Safety Rule\n" + ("S" * (2_000 * 4))
+    preserved = "LIVE-REQUEST " + ("P" * (8_000 * 4))
+    content = _stored(body, preserved)
+
+    capped, meta = _cap(content)
+
+    assert meta["motivo"] in {"corpo", "cauda_protegida"}, meta
+    assert meta["piso_aplicado"] is False, meta
+    assert meta["depois_tok"] <= _SUMMARY_TOKENS_CEILING, meta
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+
+
+def test_budget_band_preserved_block_floor():
+    body = "## Goal\n" + ("B" * (2_000 * 4)) + "\n\n## Skill Safety Rule\n" + ("S" * (2_000 * 4))
+    preserved = "LIVE-REQUEST " + ("Q" * (9_400 * 4))
+    content = _stored(body, preserved)
+
+    capped, meta = _cap(content)
+
+    assert meta["motivo"] == "bloco_preservado", meta
+    assert meta["piso_aplicado"] is True
+    _, _, rest = capped.partition(_SUMMARY_END_MARKER)
+    assert rest == "\n\n" + preserved  # the live request survives byte for byte
+
+
+def test_marker_prefix_inside_prose_is_cut():
+    body = "## Goal\n" + ("X" * 30_000) + "[SKILL_PRUNED: citado-no-meio-do-texto]" + ("Y" * 30_000)
+    content = _stored(body)
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
+
+    capped, meta = _cap(content)
+
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    assert meta["motivo"] == "corpo", meta
+
+
 def test_end_to_end_finalize_caps_carrier(caplog):
-    body = "## Goal\n" + ("E" * (9_000 * 4))
+    body = "## Goal\n" + ("E" * (14_000 * 4))
     preserved = "LIVE-REQUEST " + ("L" * (30_000 * 4))
     carrier = {
         "role": "user",
@@ -143,8 +206,13 @@ def test_end_to_end_finalize_caps_carrier(caplog):
 
     row = next(m for m in out if m.get(COMPRESSED_SUMMARY_METADATA_KEY))
     handoff, _, rest = row["content"].partition(_SUMMARY_END_MARKER)
-    assert estimate_tokens_rough(handoff) <= _SUMMARY_TOKENS_CEILING
-    assert rest == "\n\n" + preserved
+    handoff_tok = estimate_tokens_rough(handoff)
+    assert handoff_tok <= _SUMMARY_TOKENS_CEILING  # (a) the whole stored line fits
+    assert handoff.startswith(SUMMARY_PREFIX)
+    model_body = handoff[len(SUMMARY_PREFIX):]
+    assert estimate_tokens_rough(model_body) <= _MIN_HANDOFF_BODY_TOKENS  # (b) body held at the floor
+    assert rest == "\n\n" + preserved  # (c) preserved block byte for byte
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("summary ceiling:")]
     assert lines, "expected a summary ceiling log line"
+    assert "motivo=" in lines[0] and "layout=string" in lines[0]  # (d) measured reason + layout
     print(lines[0])
