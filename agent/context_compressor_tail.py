@@ -198,22 +198,25 @@ def _split_marker_lines(text: str, marker_prefix: str) -> tuple[str, str]:
     """``(elidable text, marker lines)``: a ``[SKILL_PRUNED:`` line is never cut.
 
     Only a line that *is* the marker survives: after ``strip()`` it must start with ``marker_prefix``
-    and either match the canonical prune-marker shape (a ``skill_view(name='…')`` reload clause, which
-    can run past ``ELISION_MARKER_MAX_LEN`` for a 64-char skill name) or be the prefix plus a short
-    rest. Prose that merely quotes the prefix mid-paragraph is ordinary text and gets elided, or a
-    single cited marker would make a whole paragraph uncuttable.
+    and the whole line must match the canonical prune-marker shape — the ``reload with
+    skill_view(name='…')`` clause, whatever prose sits between, and a closing ``]`` with nothing after
+    it. Matching the whole line (not a substring) keeps prose that merely quotes the prefix mid-line
+    elidable, while a marker with a long skill name (past ``ELISION_MARKER_MAX_LEN``) still survives;
+    the short ``<= ELISION_MARKER_MAX_LEN`` escape is kept for a prefix plus a short rest.
     """
     if marker_prefix not in text:
         return text, ""
     from agent.compression_marker import ELISION_MARKER_MAX_LEN
-    from agent.context_compressor import _SKILL_PRUNED_MARKER_RE
 
+    marker_line_re = re.compile(
+        re.escape(marker_prefix) + r"[^\]\n]*reload with skill_view\(name='[^']+'\)\]"
+    )
     kept: list[str] = []
     rest: list[str] = []
     for line in text.splitlines(keepends=True):
         stripped = line.strip()
         is_marker = stripped.startswith(marker_prefix) and (
-            _SKILL_PRUNED_MARKER_RE.search(stripped) is not None
+            marker_line_re.fullmatch(stripped) is not None
             or len(stripped) <= ELISION_MARKER_MAX_LEN
         )
         (kept if is_marker else rest).append(line)
@@ -331,11 +334,9 @@ def cap_stored_summaries(
     images). Both layouts are capped; the part list only rewrites the text part holding the end marker
     and leaves every other part byte for byte.
     """
-    from agent.context_compressor import COMPRESSED_SUMMARY_METADATA_KEY, SUMMARY_PREFIX
-    from agent.model_metadata import estimate_tokens_rough
+    from agent.context_compressor import COMPRESSED_SUMMARY_METADATA_KEY
     from session_rules.turns import _SUMMARY_END_MARKER
 
-    prefix_tokens = estimate_tokens_rough(SUMMARY_PREFIX)
     for msg in messages:
         if not isinstance(msg, dict) or not msg.get(COMPRESSED_SUMMARY_METADATA_KEY):
             continue
@@ -345,16 +346,42 @@ def cap_stored_summaries(
             continue
         if not isinstance(content, str) or _SUMMARY_END_MARKER not in content:
             continue
-        capped, meta = cap_stored_summary(content, token_limit, prefix_tokens=prefix_tokens)
+        capped, meta = cap_stored_summary(content, token_limit)
         if capped == content:
             continue
         msg["content"] = capped
         if log is not None:
             log(
-                "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d layout=string",
+                "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d marcadores=%s excesso=%d layout=string",
                 meta["motivo"], meta["antes_tok"], meta["depois_tok"],
-                meta["handoff_tok"], meta["resto_tok"],
+                meta["handoff_tok"], meta["resto_tok"], meta["marcadores_preservados"],
+                max(0, meta["depois_tok"] - token_limit),
             )
+
+
+def _fixed_lead(text: str) -> str:
+    """The immutable lead of a stored handoff text part: the prefix, or the merged delimiter + prefix.
+
+    ``_merge_summary_into_tail_row`` puts the summary prefix first (``force_user_leading``) or after the
+    merged-context delimiter (the folded tail row). A part that carries the end marker but starts
+    neither way quotes it in prose and is not a handoff lead, so it is not a cut target.
+    """
+    from agent.context_compressor import (
+        LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
+    )
+    from session_rules.turns import _MERGED_SUMMARY_DELIMITER
+
+    prefixes = (SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX, *_HISTORICAL_SUMMARY_PREFIXES)
+    for candidate in prefixes:
+        if candidate and text.startswith(candidate):
+            return candidate
+    delim = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n"
+    if text.startswith(delim):
+        tail = text[len(delim):]
+        for candidate in prefixes:
+            if candidate and tail.startswith(candidate):
+                return delim + candidate
+    return ""
 
 
 def _parts_text_tokens(parts: list[Any]) -> int:
@@ -378,17 +405,14 @@ def cap_stored_summary_parts(
     part drops to its minimum and the measured reason is ``bloco_preservado`` (the only over-ceiling
     case). Images and every non-target part are left byte for byte.
 
-    The target is the text part that starts (after leading space) with a summary prefix; quoting the
-    end marker in an earlier part must not move the cut. With several prefixed candidates the last
-    one wins (the newest handoff ends the line). Returns True when the marker part was rewritten.
+    The target is a text part whose lead is a summary prefix (the first part when the merge put the
+    summary first, otherwise the last — the newest handoff ends the line); a part that only quotes the
+    end marker in prose is not a target. Returns True when the marker part was rewritten.
     """
-    from agent.context_compressor import (
-        LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
-    )
+    from agent.context_compressor import SKILL_PRUNED_MARKER_PREFIX
     from agent.model_metadata import estimate_tokens_rough
     from session_rules.turns import _SUMMARY_END_MARKER
 
-    prefixes = (SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX, *_HISTORICAL_SUMMARY_PREFIXES)
     candidates = [
         part for part in parts
         if isinstance(part, dict) and part.get("type") == "text"
@@ -399,90 +423,102 @@ def cap_stored_summary_parts(
             tokens = _parts_text_tokens(parts)
             log("summary ceiling: sem_marcador antes=%d depois=%d layout=lista", tokens, tokens)
         return False
-    prefixed = [
-        part for part in candidates
-        if any(c and part["text"].lstrip().startswith(c) for c in prefixes)
-    ]
-    if prefixed:
-        target = prefixed[-1]
-        candidatas = len(prefixed)
+    alvos = [part for part in candidates if _fixed_lead(part["text"])]
+    if not alvos:
+        if log is not None:
+            tokens = _parts_text_tokens(parts)
+            log("summary ceiling: alvo_nao_reconhecido antes=%d depois=%d layout=lista", tokens, tokens)
+        return False
+    if len(alvos) == 1 or alvos[0] is parts[0]:
+        target = alvos[0]
     else:
-        target = candidates[0]
-        candidatas = 0
-    note = f" candidatas={candidatas}" if candidatas > 1 else ""
+        target = alvos[-1]
+    note = f" candidatas={len(alvos)}" if len(alvos) > 1 else ""
 
     text = target["text"]
-    part_prefix_tokens = 0
-    for candidate in prefixes:
-        if candidate and text.startswith(candidate):
-            part_prefix_tokens = estimate_tokens_rough(candidate)
-            break
-
+    lead = _fixed_lead(text)
+    _, sep, rest = text.partition(_SUMMARY_END_MARKER)
+    fixo_part = estimate_tokens_rough(lead + "\n\n" + sep + rest)
     tokens_target = estimate_tokens_rough(text)
     outros = _parts_text_tokens(parts) - tokens_target
     antes = outros + tokens_target
-    orcamento_part = token_limit - outros
-    if orcamento_part >= 1:
-        capped, meta = cap_stored_summary(text, orcamento_part, prefix_tokens=part_prefix_tokens)
-        motivo = meta["motivo"]
-        # Join/ceil rounding can leave the measured line a token over; recut the marker part until
-        # the whole line fits, unless the part's own preserved block is the over-ceiling case.
-        target["text"] = capped
-        if motivo != "bloco_preservado":
-            for _ in range(3):
-                excess = _parts_text_tokens(parts) - token_limit
-                if excess <= 0:
-                    break
-                orcamento_part = max(1, orcamento_part - excess)
-                capped, meta = cap_stored_summary(
-                    text, orcamento_part, prefix_tokens=part_prefix_tokens,
-                )
-                target["text"] = capped
-                motivo = meta["motivo"]
-                if motivo == "bloco_preservado":
-                    break
-    else:
-        # The other parts alone fill the ceiling: they are the live request, so the marker part is
-        # reduced to the minimum body (prefix + floor + marker + any preserved rest of its own).
-        _, sep, rest = text.partition(_SUMMARY_END_MARKER)
-        fixo_part = (
-            part_prefix_tokens + estimate_tokens_rough(sep) + estimate_tokens_rough(rest)
-        )
-        capped, meta = cap_stored_summary(
-            text, fixo_part + _MIN_HANDOFF_BODY_TOKENS, prefix_tokens=part_prefix_tokens,
-        )
+
+    if outros + fixo_part > token_limit:
+        # The other parts plus the marker part's own fixed lead already fill the ceiling: the live
+        # request wins, the body drops to the minimum, and the measured reason is ``bloco_preservado``.
+        capped, meta = cap_stored_summary(text, fixo_part + _MIN_HANDOFF_BODY_TOKENS)
         motivo = "bloco_preservado"
         target["text"] = capped
+        if log is not None:
+            depois = _parts_text_tokens(parts)
+            log(
+                "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d marcadores=%s excesso=%d layout=lista%s",
+                motivo, antes, depois, meta["handoff_tok"], meta["resto_tok"],
+                meta["marcadores_preservados"], max(0, depois - token_limit), note,
+            )
+        return capped != text
 
-    if capped == text:
+    orcamento_part = token_limit - outros
+    capped, meta = cap_stored_summary(text, orcamento_part)
+    target["text"] = capped
+    motivo = meta["motivo"]
+    # Join/ceil rounding can leave the measured line a token over; recut the marker part until the
+    # whole line fits, never below its own fixed lead (that would fabricate ``bloco_preservado``).
+    if motivo != "bloco_preservado":
+        budget = orcamento_part
+        for _ in range(3):
+            excess = _parts_text_tokens(parts) - token_limit
+            if excess <= 0:
+                break
+            new_budget = budget - excess
+            if new_budget <= fixo_part:
+                break
+            previous = target["text"]
+            recapped, meta = cap_stored_summary(text, new_budget)
+            if recapped == previous:
+                break
+            target["text"] = recapped
+            budget = new_budget
+            motivo = meta["motivo"]
+            if motivo == "bloco_preservado":
+                break
+    if (
+        motivo != "bloco_preservado"
+        and _parts_text_tokens(parts) > token_limit
+        and meta.get("marcadores_preservados")
+        and SKILL_PRUNED_MARKER_PREFIX in target["text"]
+    ):
+        motivo = "marcadores"
+
+    if target["text"] == text:
         target["text"] = text
         return False
     if log is not None:
         depois = _parts_text_tokens(parts)
         log(
-            "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d layout=lista%s",
-            motivo, antes, depois, meta["handoff_tok"], meta["resto_tok"], note,
+            "summary ceiling: motivo=%s antes=%d depois=%d handoff=%d resto=%d marcadores=%s excesso=%d layout=lista%s",
+            motivo, antes, depois, meta["handoff_tok"], meta["resto_tok"],
+            meta["marcadores_preservados"], max(0, depois - token_limit), note,
         )
     return True
 
 
 def cap_stored_summary(
-    content: str, token_limit: int, *, prefix_tokens: int,
+    content: str, token_limit: int,
 ) -> tuple[str, dict[str, Any]]:
     """Apply the ceiling to the whole stored handoff line, including the preserved block.
 
-    ``content`` is what a summary carrier persists/re-injects: ``prefix + summary + END_MARKER +
-    preserved block``. The prefix is already priced through ``prefix_tokens``; the preserved block
-    (the live request, after the marker) is never cut. The body is held at
-    :data:`_MIN_HANDOFF_BODY_TOKENS` only while the whole line fits; otherwise it falls to whatever
-    the ceiling leaves, even below the floor. The one reason allowed over the ceiling is
-    ``bloco_preservado``: the preserved block alone (plus prefix and marker) does not fit. Re-running
-    is idempotent outside that case; there a second application drives the body to the floor and then
-    stabilises. Returns ``(content, metrics)``; a line without the end marker is returned untouched.
+    ``content`` is what a summary carrier persists/re-injects: ``lead + summary + END_MARKER +
+    preserved block``, where ``lead`` is the summary prefix (or the merged delimiter plus prefix in a
+    folded tail part). The lead and the preserved block (the live request, after the marker) are never
+    cut. The body is held at :data:`_MIN_HANDOFF_BODY_TOKENS` only while the whole line fits;
+    otherwise it falls to whatever the ceiling leaves, even below the floor. The one reason allowed
+    over the ceiling is ``bloco_preservado``: the preserved block alone (plus lead and marker) does
+    not fit. Re-running is idempotent outside that case; there a second application drives the body to
+    the floor and then stabilises. Returns ``(content, metrics)``; a line without the end marker is
+    returned untouched.
     """
-    from agent.context_compressor import (
-        LEGACY_SUMMARY_PREFIX, SKILL_PRUNED_MARKER_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
-    )
+    from agent.context_compressor import SKILL_PRUNED_MARKER_PREFIX
     from agent.model_metadata import estimate_tokens_rough
     from session_rules.turns import _SUMMARY_END_MARKER
 
@@ -494,12 +530,9 @@ def cap_stored_summary(
     marker_re = re.compile(re.escape(SKILL_PRUNED_MARKER_PREFIX) + r"[^\]]*\]")
     original_markers = marker_re.findall(content)
 
-    prefix_text = ""
-    for candidate in (SUMMARY_PREFIX, LEGACY_SUMMARY_PREFIX, *_HISTORICAL_SUMMARY_PREFIXES):
-        if candidate and head.startswith(candidate):
-            prefix_text = candidate
-            break
-    head_body = head[len(prefix_text):].rstrip()
+    lead = _fixed_lead(content)
+    body_head = head[len(lead):] if lead else head
+    head_body = body_head.rstrip()
 
     def metrics(new_content: str, motivo: str, handoff: str, piso: bool) -> dict[str, Any]:
         preserved = all(new_content.count(m) >= content.count(m) for m in set(original_markers))
@@ -511,16 +544,17 @@ def cap_stored_summary(
             "motivo": motivo,
             "marcadores_preservados": bool(preserved and _SUMMARY_END_MARKER in new_content),
             "piso_aplicado": piso,
+            "excesso_tok": max(0, estimate_tokens_rough(new_content) - token_limit),
         }
 
     if antes_tok <= token_limit:
-        return content, metrics(content, "corpo", prefix_text + head, False)
+        return content, metrics(content, "corpo", lead + head_body + "\n\n" + sep, False)
 
-    fixo = prefix_tokens + estimate_tokens_rough(sep) + estimate_tokens_rough(rest)
+    fixo = estimate_tokens_rough(lead + "\n\n" + sep + rest)
     # The floor may lift the body above what the ceiling leaves only when the preserved block alone
-    # (with prefix and marker) is already over it. Otherwise the ceiling owns the line and the body
+    # (with lead and marker) is already over it. Otherwise the ceiling owns the line and the body
     # falls to whatever remains, even below the floor.
-    piso_aplicado = fixo > token_limit
+    piso_aplicado = (token_limit - fixo) < 1
     if piso_aplicado:
         orcamento = _MIN_HANDOFF_BODY_TOKENS
         motivo = "bloco_preservado"
@@ -530,7 +564,7 @@ def cap_stored_summary(
     head_body, tail_cut = _cap_summary_text_with_tail_meta(head_body, orcamento)
     if not piso_aplicado and tail_cut:
         motivo = "cauda_protegida"
-    new_content = prefix_text + head_body + "\n\n" + sep + rest
+    new_content = lead + head_body + "\n\n" + sep + rest
     if not piso_aplicado:
         # Final measured check: one token of ceil()/join slack can still leave the line slightly over.
         # Re-cut with a smaller budget (at most 3 times, discounting the excess) so a line whose
@@ -543,8 +577,16 @@ def cap_stored_summary(
             head_body, tail_cut = _cap_summary_text_with_tail_meta(head_body, orcamento)
             if tail_cut:
                 motivo = "cauda_protegida"
-            new_content = prefix_text + head_body + "\n\n" + sep + rest
-    return new_content, metrics(new_content, motivo, prefix_text + head_body + "\n\n" + sep, piso_aplicado)
+            new_content = lead + head_body + "\n\n" + sep + rest
+        # A line over the ceiling that only survives because a marker was kept whole is ``marcadores``.
+        if (
+            estimate_tokens_rough(new_content) > token_limit
+            and SKILL_PRUNED_MARKER_PREFIX in new_content
+        ):
+            motivo = "marcadores"
+    return new_content, metrics(
+        new_content, motivo, lead + head_body + "\n\n" + sep, piso_aplicado,
+    )
 
 
 def cap_summary_to_ceiling(

@@ -667,27 +667,37 @@ The hard ceiling on the stored line is `_SUMMARY_TOKENS_CEILING` (10,000), not t
 `Maximum: min(context_length × 0.05, 12,000)` above (that formula bounds the summarizer's budget; the
 stored line is held to 10,000 regardless). The ceiling binds the whole line a summary carrier
 persists and re-injects, not only on the text the summarizer produced. After the window is assembled,
-`agent.context_compressor_tail.cap_stored_summary()` prices `prefix_tokens` + summary + the
+`agent.context_compressor_tail.cap_stored_summary()` prices the fixed lead + summary + the
 `_SUMMARY_END_MARKER` + the preserved block that follows it, and
-`cap_stored_summary_parts()` does the same for a multimodal part list. The prefix is charged, the
-preserved block (the live request) is never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the
-preferred floor for model text — held only while the whole line fits, otherwise the body falls to
-whatever the ceiling leaves, even below the floor. A protected tail may claim at most
+`cap_stored_summary_parts()` does the same for a multimodal part list. The fixed lead is detected by
+`_fixed_lead()`: the summary prefix first (the `force_user_leading` merge) or the merged-context
+delimiter plus prefix (`_MERGED_SUMMARY_DELIMITER`, the folded tail row); a part that carries the end
+marker but starts neither way quotes it in prose and is not a handoff. The lead and the preserved
+block (the live request) are never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the preferred floor
+for model text — held only while the whole line fits, otherwise the body falls to whatever the
+ceiling leaves, even below the floor. A protected tail may claim at most
 `_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff; a `[SKILL_PRUNED: …]` line that *is* the whole
 line survives even when it runs past `ELISION_MARKER_MAX_LEN` (a 64-char skill name), while prose
-that merely quotes the prefix mid-paragraph is ordinary text and can be elided. When the preserved
-block (string layout) or the other parts alone (list layout) fill the ceiling, the reason is
-`bloco_preservado`; a shrunk protected tail reports `cauda_protegida`; otherwise `corpo`.
+that merely quotes the prefix mid-paragraph is ordinary text and can be elided. The ceiling owns the
+line: the only reason allowed over it is `bloco_preservado` (the fixed lead and the preserved block,
+string layout, or the other parts, list layout, alone fill it); a recut that would drive the marker
+part's budget below its own fixed lead does not fabricate that reason — the check is the ceiling
+alone. A shrunk protected tail reports `cauda_protegida`; when elision leaves un-cuttable
+`[SKILL_PRUNED: …]` marker lines keeping the line over, the reason is `marcadores`; otherwise
+`corpo`.
 
 Two layouts reach the cap: a stored string (`layout=string`) and a multimodal part list
 (`layout=lista`, the summary merged into a live tail row that carries images). In the list layout
 the live request and any images ride the other parts, so the marker text part is charged against
 the whole line: it gets `token_limit − outros`, where `outros` is the text cost of every other part.
-The target is the text part that starts (after leading space) with a summary prefix — with several,
-the last one wins, so an earlier part that merely quotes the end marker is not the one rewritten —
-and every other part is left byte for byte. The finalize pass logs
-`summary ceiling: motivo=… antes=… depois=… handoff=… resto=… layout=string|lista` (with
-` candidatas=<n>` appended when more than one prefixed part could hold the marker), or
+Candidates are text parts that contain the end marker; the target is one whose fixed lead is
+recognized — the first part when it leads the row (or when it is the only recognized one), otherwise
+the last, because the newest handoff ends the line. A part that only quotes the end marker has no
+lead and is never rewritten, and if no candidate has a lead the log reports `alvo_nao_reconhecido`;
+every other part is left byte for byte. The finalize pass logs
+`summary ceiling: motivo=… antes=… depois=… handoff=… resto=… marcadores=… excesso=… layout=string|lista`
+(with ` candidatas=<n>` appended when more than one lead could hold the marker), where `excesso` is
+the tokens still over the ceiling after the cut (0 when the line fits); or
 `summary ceiling: sem_marcador antes=… depois=… layout=lista` when the marker is not inside a single
 text part, when it changes a line. Re-running it is idempotent outside the `bloco_preservado`
 case; there a second application drives the body to the floor and then stabilises.

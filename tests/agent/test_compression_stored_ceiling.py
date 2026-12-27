@@ -3,7 +3,13 @@
 Three layouts put bytes outside the pre-assembly cut: a protected tail that overflows on its own,
 the preserved live-request block after ``_SUMMARY_END_MARKER``, and the restatement that
 ``_reappend_inflight_user_task`` merges onto the carrier. ``cap_stored_summary`` is the single
-funnel that prices prefix + summary + tail + marker + preserved block together.
+funnel that prices lead + summary + tail + marker + preserved block together.
+
+``_merge_summary_into_tail_row`` folds the summary into a live tail row two ways: prepended
+(``force_user_leading``, prefix first) or appended after the merged-context delimiter (the folded
+tail row). ``cap_stored_summary_parts`` must cut the real handoff part in both, never a part that
+only quotes the end marker in prose, and the ceiling — not a recut that drives the budget under the
+fixed lead — decides ``bloco_preservado``.
 """
 
 import copy
@@ -19,76 +25,19 @@ from agent.context_compressor import (
     _SUMMARY_TOKENS_CEILING,
     _skill_pruned_marker,
 )
+from agent.context_compressor_tail import (
+    _MIN_HANDOFF_BODY_TOKENS,
+    _parts_text_tokens,
+    cap_stored_summaries,
+    cap_stored_summary,
+    cap_stored_summary_parts,
+)
 from agent.model_metadata import estimate_tokens_rough
-from session_rules.turns import _SUMMARY_END_MARKER
-
-PREFIX_TOKENS = estimate_tokens_rough(SUMMARY_PREFIX)
-
-try:
-    from agent.context_compressor_tail import (
-        _MIN_HANDOFF_BODY_TOKENS,
-        _parts_text_tokens,
-        cap_stored_summaries,
-        cap_stored_summary,
-        cap_stored_summary_parts,
-    )
-except ImportError:  # base tree red proof: the ceiling used to run on the summary string only
-    from agent.context_compressor_tail import cap_summary_to_ceiling
-
-    _MIN_HANDOFF_BODY_TOKENS = 1_200
-
-    def cap_stored_summary(content: str, token_limit: int, *, prefix_tokens: int) -> tuple[str, dict]:
-        import re
-
-        antes = estimate_tokens_rough(content)
-        capped = cap_summary_to_ceiling(content, token_limit)
-        head, _, rest = capped.partition(_SUMMARY_END_MARKER)
-        marker_re = re.compile(re.escape(SKILL_PRUNED_MARKER_PREFIX) + r"[^\]]*\]")
-        return capped, {
-            "antes_tok": antes,
-            "depois_tok": estimate_tokens_rough(capped),
-            "handoff_tok": estimate_tokens_rough(head),
-            "resto_tok": estimate_tokens_rough(rest),
-            "motivo": "corpo",
-            "marcadores_preservados": all(
-                capped.count(m) >= content.count(m) for m in set(marker_re.findall(content))
-            ),
-            "piso_aplicado": False,
-        }
-
-    def cap_stored_summary_parts(parts: list, token_limit: int, *, log=None) -> bool:
-        for part in parts:
-            if (
-                isinstance(part, dict) and part.get("type") == "text"
-                and isinstance(part.get("text"), str) and _SUMMARY_END_MARKER in part["text"]
-            ):
-                original = part["text"]
-                capped, _meta = cap_stored_summary(original, token_limit, prefix_tokens=PREFIX_TOKENS)
-                part["text"] = capped
-                return capped != original
-        return False
-
-    def _parts_text_tokens(parts: list) -> int:
-        return estimate_tokens_rough(
-            "".join(p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str))
-        )
-
-    def cap_stored_summaries(messages: list[dict], token_limit: int, log=None) -> None:
-        for msg in messages:
-            content = msg.get("content")
-            if not msg.get(COMPRESSED_SUMMARY_METADATA_KEY):
-                continue
-            if isinstance(content, list):
-                cap_stored_summary_parts(content, token_limit, log=log)
-                continue
-            if not isinstance(content, str):
-                continue
-            capped, _meta = cap_stored_summary(content, token_limit, prefix_tokens=PREFIX_TOKENS)
-            msg["content"] = capped
+from session_rules.turns import _MERGED_SUMMARY_DELIMITER, _SUMMARY_END_MARKER
 
 
 def _cap(content: str) -> tuple[str, dict]:
-    return cap_stored_summary(content, _SUMMARY_TOKENS_CEILING, prefix_tokens=PREFIX_TOKENS)
+    return cap_stored_summary(content, _SUMMARY_TOKENS_CEILING)
 
 
 def _stored(body: str, preserved: str = "") -> str:
@@ -110,7 +59,32 @@ def _mk_compressor(**overrides):
         compressor = ContextCompressor(**kwargs)
         _ = compressor.context_length
     compressor._session_id = "sess-stored-ceiling"
+    compressor._summary_has_user_turn = False
     return compressor
+
+
+def _merged_parts(
+    body: str, *, force_user_leading: bool, prior_parts: tuple = (), with_image: bool = True,
+) -> list:
+    """Build the real carrier ``content`` list through ``_merge_summary_into_tail_row``."""
+    compressor = _mk_compressor()
+    parts: list = list(prior_parts)
+    if with_image:
+        parts.append({"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}})
+    msg = {"role": "user", "content": parts}
+    compressor._merge_summary_into_tail_row(
+        msg, f"{SUMMARY_PREFIX}\n{body}", "user", force_user_leading,
+    )
+    return msg["content"]
+
+
+def _log_collector():
+    records: list[str] = []
+
+    def log(fmt, *args):
+        records.append(fmt % args if args else fmt)
+
+    return records, log
 
 
 def test_protected_tail_over_budget_is_cut():
@@ -163,40 +137,6 @@ def test_idempotent():
     twice, _ = _cap(once)
 
     assert twice == once
-
-
-def test_list_content_carrier_caps_marker_part():
-    handoff = SUMMARY_PREFIX + "\n## Goal\n" + ("G" * (14_000 * 4))
-    marker_part = {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER}
-    live_part = {"type": "text", "text": "LIVE-REQUEST " + ("L" * (5_000 * 4))}
-    image_part = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
-    image_copy = copy.deepcopy(image_part)
-    parts = [marker_part, live_part, image_part]
-
-    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
-
-    assert rewrote is True
-    assert _SUMMARY_END_MARKER in parts[0]["text"]  # the marker survives
-    assert parts[1] == live_part  # every other part is byte for byte
-    assert parts[2] == image_copy
-    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
-
-
-def test_list_target_is_prefixed_handoff_not_quoting_part():
-    cited = {"type": "text", "text": "earlier note quoting " + _SUMMARY_END_MARKER + " in prose"}
-    cited_copy = copy.deepcopy(cited)
-    handoff = SUMMARY_PREFIX + "\n## Goal\n" + ("H" * (14_000 * 4))
-    marker_part = {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER}
-    live_part = {"type": "text", "text": "LIVE " + ("L" * (1_000 * 4))}
-    parts = [cited, live_part, marker_part]
-
-    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
-
-    assert rewrote is True
-    assert parts[0] == cited_copy  # the quoting part is not the target, stays byte for byte
-    assert _SUMMARY_END_MARKER in parts[2]["text"]
-    assert parts[1] == live_part
-    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
 
 
 def test_budget_band_never_exceeds_ceiling():
@@ -258,6 +198,160 @@ def test_long_skill_marker_line_survives():
     assert meta["motivo"] == "corpo", meta
 
 
+# ── real-merge layouts: the target part is the handoff, in both shapes ──────────────────────────
+
+
+def test_force_layout_cuts_leading_handoff_not_cited_part():
+    body = "## Goal\n" + ("H" * (14_000 * 4))
+    cited = {"type": "text", "text": "earlier note quoting " + _SUMMARY_END_MARKER + " in prose"}
+    cited_copy = copy.deepcopy(cited)
+    parts = _merged_parts(body, force_user_leading=True, prior_parts=(cited,))
+
+    assert parts[0]["text"].startswith(SUMMARY_PREFIX)  # the summary leads the row
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
+
+    assert rewrote is True
+    assert parts[0]["text"].startswith(SUMMARY_PREFIX)
+    assert _SUMMARY_END_MARKER in parts[0]["text"]
+    assert parts[1] == cited_copy  # the citing part is not the target, stays byte for byte
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+
+
+def test_else_layout_cuts_delimiter_suffix_not_cited_part():
+    body = "## Goal\n" + ("H" * (14_000 * 4))
+    cited = {"type": "text", "text": "earlier note quoting " + _SUMMARY_END_MARKER + " in prose"}
+    cited_copy = copy.deepcopy(cited)
+    parts = _merged_parts(body, force_user_leading=False, prior_parts=(cited,))
+    suffix = parts[-1]["text"]
+
+    assert suffix.startswith("\n\n" + _MERGED_SUMMARY_DELIMITER)  # the folded tail row
+    assert _SUMMARY_END_MARKER in suffix
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
+
+    assert rewrote is True
+    assert parts[1] == cited_copy  # the citing part is not the target
+    assert parts[-1]["text"].startswith("\n\n" + _MERGED_SUMMARY_DELIMITER)  # delimiter survives
+    assert _SUMMARY_END_MARKER in parts[-1]["text"]
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+
+
+def test_else_layout_targets_newest_handoff_part():
+    old = SUMMARY_PREFIX + "\n## Goal\n" + ("O" * (2_000 * 4)) + "\n\n" + _SUMMARY_END_MARKER
+    old_part = {"type": "text", "text": old}
+    old_copy = copy.deepcopy(old_part)
+    parts = _merged_parts(
+        "## Goal\n" + ("H" * (12_000 * 4)), force_user_leading=False, prior_parts=(old_part,),
+    )
+    suffix_before = parts[-1]["text"]
+
+    assert parts[1] == old_copy  # older handoff sits right after the merged-context header
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
+
+    assert rewrote is True
+    assert parts[1] == old_copy  # the older handoff is byte for byte
+    assert parts[-1]["text"] != suffix_before  # the newest handoff was the one cut
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+
+
+def test_marker_in_prose_only_is_not_a_target():
+    prose = {"type": "text", "text": "a note that mentions " + _SUMMARY_END_MARKER + " mid sentence"}
+    parts = [prose]
+    records, log = _log_collector()
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert rewrote is False
+    assert parts[0]["text"] == prose["text"]
+    assert any("alvo_nao_reconhecido" in line for line in records)
+
+
+# ── ceiling owns the line; only the fixed lead forces ``bloco_preservado`` ──────────────────────
+
+
+def test_body_cut_to_fit_when_fixed_lead_fits():
+    body = "## Goal\n" + ("H" * (14_000 * 4))
+    live = {"type": "text", "text": "LIVE-REQUEST " + ("L" * (1_000 * 4))}
+    parts = _merged_parts(body, force_user_leading=True, prior_parts=(live,))
+    records, log = _log_collector()
+
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING  # the body alone overshoots
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    # The fixed lead (prefix + marker) fits, so the ceiling owns the body: cut it, do not fabricate a
+    # preserved block from a recut that would drive the budget under the fixed lead.
+    assert rewrote is True
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+    assert not any("bloco_preservado" in line for line in records)
+
+
+def test_marker_part_at_ceiling_needs_no_cut():
+    target = SUMMARY_PREFIX + "\n\n" + _SUMMARY_END_MARKER  # empty body
+    fixo_part = estimate_tokens_rough(target)
+    other_tokens = _SUMMARY_TOKENS_CEILING - fixo_part  # outros + fixo_part == ceiling
+    parts = [
+        {"type": "text", "text": target},
+        {"type": "text", "text": "L" * (other_tokens * 4)},
+    ]
+    records, log = _log_collector()
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert rewrote is False  # nothing to cut: the empty body already fits
+    assert parts[0]["text"] == target
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+    assert not any("bloco_preservado" in line for line in records)
+
+
+def test_bloco_preservado_only_when_fixed_lead_cannot_fit():
+    target = SUMMARY_PREFIX + "\n\n" + _SUMMARY_END_MARKER  # empty body
+    fixo_part = estimate_tokens_rough(target)
+    other_tokens = _SUMMARY_TOKENS_CEILING - fixo_part + 1  # outros + fixo_part == ceiling + 1
+    parts = [
+        {"type": "text", "text": target},
+        {"type": "text", "text": "L" * (other_tokens * 4)},
+    ]
+    records, log = _log_collector()
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    # Even an empty body cannot fit: the live request wins, and the measured reason is recorded.
+    assert rewrote is False
+    assert parts[0]["text"] == target
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+    assert any("motivo=bloco_preservado" in line for line in records)
+
+
+def test_list_markers_force_overflow_is_labelled_marcadores():
+    markers = "\n".join(_skill_pruned_marker(f"s{i}") for i in range(12))
+    body = "## Goal\n" + markers
+    # Leave the marker part just enough room for the fixed lead but not for the 12 un-cuttable markers.
+    fixo_part = estimate_tokens_rough(SUMMARY_PREFIX + "\n\n" + _SUMMARY_END_MARKER)
+    target_budget = fixo_part + 100
+    other_tokens = _SUMMARY_TOKENS_CEILING - target_budget
+    live = {"type": "text", "text": "L" * (other_tokens * 4)}
+    parts = _merged_parts(body, force_user_leading=True, prior_parts=(live,), with_image=False)
+    records, log = _log_collector()
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert rewrote is True
+    for i in range(12):
+        assert parts[0]["text"].count(_skill_pruned_marker(f"s{i}")) == 1  # every marker survives
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING  # markers keep the line over
+    marker_line = next(line for line in records if "layout=lista" in line)
+    assert "motivo=marcadores" in marker_line
+    assert "excesso=0 " not in marker_line and not marker_line.endswith("excesso=0")
+
+
+# ── end-to-end through ``_finalize_compressed`` ─────────────────────────────────────────────────
+
+
 def test_end_to_end_finalize_caps_carrier(caplog):
     handoff = SUMMARY_PREFIX + "\n## Goal\n" + ("E" * (14_000 * 4))
     marker_part = {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER}
@@ -282,3 +376,25 @@ def test_end_to_end_finalize_caps_carrier(caplog):
     assert lines, "expected a summary ceiling log line"
     assert "motivo=" in lines[0] and "layout=lista" in lines[0]  # (c) measured reason + list layout
     print(lines[0])
+
+
+def test_below_ceiling_carrier_untouched(caplog):
+    handoff = SUMMARY_PREFIX + "\n## Goal\nshort body"
+    carrier = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": handoff + "\n\n" + _SUMMARY_END_MARKER},
+            {"type": "text", "text": "LIVE short"},
+        ],
+        COMPRESSED_SUMMARY_METADATA_KEY: True,
+    }
+    before = copy.deepcopy(carrier)
+    compressor = _mk_compressor()
+    caplog.set_level(logging.INFO, logger="agent.context_compressor")
+
+    out = compressor._finalize_compressed([carrier], [], 1, False)
+
+    row = next(m for m in out if m.get(COMPRESSED_SUMMARY_METADATA_KEY))
+    assert row["content"] == before["content"]  # byte for byte
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("summary ceiling:")]
+    assert not lines  # no ceiling log when nothing was cut
