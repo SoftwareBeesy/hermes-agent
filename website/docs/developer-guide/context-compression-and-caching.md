@@ -671,11 +671,14 @@ persists and re-injects, not only on the text the summarizer produced. After the
 `_SUMMARY_END_MARKER` + the preserved block that follows it, and
 `cap_stored_summary_parts()` does the same for a multimodal part list. The fixed lead is detected by
 `_fixed_lead()`: the summary prefix first (the `force_user_leading` merge) or the merged-context
-delimiter plus prefix (`_MERGED_SUMMARY_DELIMITER`, the folded tail row); a part that carries the end
-marker but starts neither way quotes it in prose and is not a handoff. In the folded layout the merge
-writes the marker last, so the boundary is the last end marker and the lead is the last delimiter
-before it; the prefix that follows the delimiter is optional (a summary body without one is still
-elidable text after the delimiter, not a reason to abandon the fold). Any prior-context text before
+delimiter (`_MERGED_SUMMARY_DELIMITER`, the folded tail row) together with the prefix when one
+follows it; the delimiter alone is the minimum lead, so a summary body without a prefix is still
+elidable text after it, not a reason to abandon the fold. A part that carries the end marker but
+starts neither way quotes it in prose and is not a handoff. In the folded layout the merge writes the
+marker last, so the boundary is the last end marker and the lead is the last delimiter before it that
+a known summary prefix follows, falling back to the last delimiter when none does — a delimiter the
+summary body merely cites does not become the boundary and strand the real lead in the prior-context
+text. Any prior-context text before
 that delimiter is elidable (`pre`), cut only after the body. A line that starts with the merged-context
 header but has no delimiter before the end marker has no boundary between old context and the summary:
 it is not recognized as a handoff (`sem_lead`), is left untouched, and logs its measured shape
@@ -698,11 +701,13 @@ Two layouts reach the cap: a stored string (`layout=string`) and a multimodal pa
 (`layout=lista`, the summary merged into a live tail row that carries images). In the list layout
 the live request and any images ride the other parts, so the marker text part is charged against
 the whole line: it gets `token_limit − outros`, where `outros` is the text cost of every other part.
-Candidates are text parts that contain the end marker; the target is one whose fixed lead is
-recognized — the first part when it leads the row (or when it is the only recognized one), otherwise
-the last, because the newest handoff ends the line. A part that only quotes the end marker has no
-lead and is never rewritten, and if no candidate has a lead the log reports `alvo_nao_reconhecido`;
-every other part is left byte for byte. The finalize pass logs
+Candidates are text parts that contain the end marker; the target is one that
+`_stored_handoff_parts()` recognizes — the same lead, end marker and preserved block
+`cap_stored_summary()` cuts, so the two layouts agree on the boundary — the first part when it leads
+the row (or when it is the only recognized one), otherwise the last, because the newest handoff ends
+the line. A part that only quotes the end marker has no lead and is never rewritten, and if no
+candidate has a lead the log reports `alvo_nao_reconhecido`; every other part is left byte for byte.
+The finalize pass logs
 `summary ceiling: motivo=… antes=… depois=… handoff=… resto=… marcadores=… excesso=… layout=string|lista`
 (with ` candidatas=<n>` appended when more than one lead could hold the marker), where `excesso` is
 the tokens still over the ceiling after the cut (0 when the line fits); or

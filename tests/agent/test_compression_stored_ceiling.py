@@ -464,6 +464,144 @@ def test_header_led_string_without_delimiter_is_not_a_handoff():
     assert any("sem_lead" in line and "sem_delimitador" in line for line in records), records
 
 
+def test_cited_delimiter_does_not_strand_the_real_lead():
+    # The summary body quotes the merge delimiter mid-text. The last delimiter in the head is the
+    # quoted one, followed by body text, while the *real* lead is the earlier delimiter followed by
+    # the summary prefix. Splitting on the last delimiter strands the prefix in the prior context and
+    # elides it first; the split must land on the delimiter that carries the prefix.
+    pre = "[PRIOR-CONTEXT] " + ("P" * (20_000 * 4))
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+    before_cite = "## Goal\n" + ("A" * (2_000 * 4))
+    cited = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n"
+    after_cite = "B" * (12_000 * 4)  # large enough to consume the body budget on its own
+    preserved = "LIVE-REQUEST " + ("R" * (1_000 * 4))
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + pre + lead + before_cite + cited + after_cite
+        + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
+
+    capped, meta = _cap(content)
+
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    assert SUMMARY_PREFIX in capped  # the real lead survives, not the cited delimiter's body
+    assert "[PRIOR-CONTEXT]" not in capped  # the older prior-context text is what yields
+    assert capped.endswith("\n\n" + preserved)  # the live request survives byte for byte
+
+
+def test_folded_string_without_prefix_stays_idempotent():
+    # A folded line whose summary body has no recognized prefix leads with the bare delimiter after
+    # the first pass. The body also quotes the end marker in prose, so the real boundary is the *last*
+    # marker. The second pass must read the leading delimiter as the fixed lead and split on the last
+    # marker; otherwise it erases the delimiter, keeps the quoted marker, and is not idempotent.
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n"
+    body = (
+        "## Goal\n" + ("A" * (3_000 * 4)) + "\n\n" + _SUMMARY_END_MARKER + "\n\n"
+        + ("B" * (5_000 * 4)) + "SENTINEL-MID-BODY" + ("B" * (5_000 * 4))
+    )
+    preserved = "LIVE-REQUEST " + ("R" * (10_500 * 4))  # over the ceiling alone
+    content = lead + body + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+
+    once, meta = _cap(content)
+    assert meta["motivo"] == "bloco_preservado", meta
+    assert once.startswith(lead), meta  # the body yields; the line is led by the delimiter
+    assert once.count(_SUMMARY_END_MARKER) == 1  # the quoted marker is elided, the real one stays
+    assert "SENTINEL-MID-BODY" not in once  # the post-citation body is cut, not preserved
+    assert once.endswith("\n\n" + preserved)  # the live request survives byte for byte
+    assert SUMMARY_PREFIX not in once
+
+    twice, meta2 = _cap(once)
+    assert meta2["motivo"] == "bloco_preservado", meta2
+    assert twice.startswith(lead), meta2  # the delimiter is the fixed lead, not body
+    assert twice.count(_SUMMARY_END_MARKER) == 1
+
+
+def test_second_pass_keeps_lead_under_bloco_preservado():
+    # bloco_preservado leaves the line above the ceiling by design. A second application must not
+    # eat the folded delimiter or its summary prefix while re-cutting the over-long line.
+    pre = "[PRIOR-CONTEXT] " + ("P" * (20_000 * 4))
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+    body = "## Goal\n" + ("H" * (12_000 * 4))
+    preserved = "LIVE-REQUEST " + ("R" * (10_500 * 4))
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + pre + lead + body
+        + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+
+    once, meta = _cap(content)
+    assert meta["motivo"] == "bloco_preservado", meta
+    assert once.startswith(lead), meta
+    assert estimate_tokens_rough(once) > _SUMMARY_TOKENS_CEILING
+
+    twice, meta2 = _cap(once)
+    assert twice.startswith(lead), meta2  # delimiter + prefix survive the second pass
+    assert twice.count(_MERGED_SUMMARY_DELIMITER) == 1
+    assert twice.endswith("\n\n" + preserved)  # the live request survives byte for byte
+
+
+def test_list_header_led_fold_is_capped():
+    # A single text part carrying the whole header-led folded line is the handoff, even though it
+    # starts with the merged-context header rather than the summary prefix. It must be capped to the
+    # ceiling, not reported as an unrecognized target and left over the ceiling.
+    pre = "[PRIOR-CONTEXT] " + ("P" * (20_000 * 4))
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n" + SUMMARY_PREFIX
+    body = "## Goal\n" + ("H" * (12_000 * 4))
+    preserved = "LIVE-REQUEST " + ("R" * (1_000 * 4))
+    text = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + pre + lead + body
+        + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+    parts = [{"type": "text", "text": text}]
+    records, log = _log_collector()
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert rewrote is True
+    assert not any("alvo_nao_reconhecido" in line for line in records), records
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+    assert lead in parts[0]["text"]  # the folded delimiter + prefix survive as the lead
+    assert "[PRIOR-CONTEXT]" not in parts[0]["text"]  # older prior-context text yields
+    assert parts[0]["text"].endswith("\n\n" + preserved)  # the live request survives byte for byte
+
+
+def test_list_folded_without_prefix_capped_like_string():
+    # The delimiter-led folded part with no recognized prefix must be capped exactly as the same
+    # line is when stored as a plain string: the ceiling does not depend on the container.
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n"
+    body = "## Goal\n" + ("H" * (14_000 * 4))
+    preserved = "LIVE-REQUEST " + ("R" * (1_000 * 4))
+    text = lead + body + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    parts = [{"type": "text", "text": text}]
+    assert _parts_text_tokens(parts) > _SUMMARY_TOKENS_CEILING
+
+    rewrote = cap_stored_summary_parts(parts, _SUMMARY_TOKENS_CEILING)
+
+    assert rewrote is True
+    assert _parts_text_tokens(parts) <= _SUMMARY_TOKENS_CEILING
+    assert parts[0]["text"].startswith(lead)  # the delimiter survives the cut
+    assert parts[0]["text"].endswith("\n\n" + preserved)  # the live request survives byte for byte
+    str_capped, _ = _cap(text)
+    assert parts[0]["text"] == str_capped  # same ceiling path, same result
+
+
+def test_sem_lead_below_ceiling_does_not_log():
+    # A header-led line with no delimiter is not a handoff. Below the ceiling there is nothing to
+    # cap, so it stays untouched and no ceiling log is emitted (the log is only for a real cut).
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + "short prior context"
+        + "\n\n" + _SUMMARY_END_MARKER
+    )
+    assert estimate_tokens_rough(content) <= _SUMMARY_TOKENS_CEILING
+    records, log = _log_collector()
+
+    capped, meta = cap_stored_summary(content, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert capped == content
+    assert meta["motivo"] == "sem_lead", meta
+    assert not any("sem_lead" in line for line in records), records
+
+
 def test_no_markers_reports_not_preserved():
     content = _stored("## Goal\nshort body " + ("W" * 200))
 

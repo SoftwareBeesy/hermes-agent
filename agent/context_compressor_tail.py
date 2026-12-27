@@ -362,11 +362,13 @@ def cap_stored_summaries(
 
 
 def _fixed_lead(text: str) -> str:
-    """The immutable lead of a stored handoff text part: the prefix, or the merged delimiter + prefix.
+    """The immutable lead of a stored handoff text part: the prefix, or the merged delimiter [+ prefix].
 
     ``_merge_summary_into_tail_row`` puts the summary prefix first (``force_user_leading``) or after the
-    merged-context delimiter (the folded tail row). A part that carries the end marker but starts
-    neither way quotes it in prose and is not a handoff lead, so it is not a cut target.
+    merged-context delimiter (the folded tail row). On the folded layout the delimiter is the minimum
+    fixed lead: the prefix that follows it is optional, so a summary body without one is still elidable
+    text after the delimiter rather than a reason to abandon the fold. A part that carries the end
+    marker but starts neither way quotes it in prose and is not a handoff lead, so it is not a cut target.
     """
     from agent.context_compressor import (
         LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
@@ -383,7 +385,28 @@ def _fixed_lead(text: str) -> str:
         for candidate in prefixes:
             if candidate and tail.startswith(candidate):
                 return delim + candidate
+        return delim
     return ""
+
+
+def _last_folded_delimiter_index(head: str, delim: str, prefixes: tuple[str, ...]) -> int:
+    """Index in ``head`` (the text before the last end marker) of the folded lead delimiter, or -1.
+
+    The merge writes the summary last, so only a delimiter *after* the penultimate end marker can lead
+    the current handoff: an earlier one leads an older handoff nested in the prior-context text. Among
+    those, prefer the last one followed by a known summary prefix -- the true lead -- so a delimiter the
+    summary body merely cites does not become the cut boundary and strand the real lead in ``pre``.
+    With no prefix-followed delimiter, fall back to the last one (the prefix is optional on a fold).
+    """
+    from session_rules.turns import _SUMMARY_END_MARKER
+
+    earlier_end = head.rfind(_SUMMARY_END_MARKER)
+    start = earlier_end + len(_SUMMARY_END_MARKER) if earlier_end >= 0 else 0
+    positions = [m.start() for m in re.finditer(re.escape(delim), head) if m.start() >= start]
+    if not positions:
+        return -1
+    with_prefix = [pos for pos in positions if any(p and head.startswith(p, pos + len(delim)) for p in prefixes)]
+    return with_prefix[-1] if with_prefix else positions[-1]
 
 
 def _parts_text_tokens(parts: list[Any]) -> int:
@@ -418,7 +441,9 @@ def _stored_handoff_parts(content: str) -> tuple[str, str, str, str, str] | None
     text before the lead (only in that header-led layout), ``body`` the elidable model text after the
     lead, ``sep`` the end marker and ``rest`` the preserved live request after it. In the folded
     layout the marker is written last by the merge, so the boundary is the *last* end marker (an
-    earlier one only quotes the prior row in prose) and the lead is the last delimiter before it.
+    earlier one only quotes the prior row in prose) and the lead is the last delimiter before it that
+    has a known prefix after it, falling back to the last delimiter when none does -- this keeps a
+    delimiter the summary body merely cites from being mistaken for the lead.
     """
     from agent.context_compressor import (
         LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
@@ -450,7 +475,7 @@ def _stored_handoff_parts(content: str) -> tuple[str, str, str, str, str] | None
         return None
     head = content[:boundary]
     rest = content[boundary + len(_SUMMARY_END_MARKER):]
-    idx = head.rfind(delim)
+    idx = _last_folded_delimiter_index(head, delim, prefixes)
     if idx < 0:
         return None
     after = head[idx + len(delim):]
@@ -472,8 +497,11 @@ def cap_stored_summary_parts(
     case). Images and every non-target part are left byte for byte.
 
     The target is a text part whose lead is a summary prefix (the first part when the merge put the
-    summary first, otherwise the last — the newest handoff ends the line); a part that only quotes the
-    end marker in prose is not a target. Returns True when the marker part was rewritten.
+    summary first, otherwise the last -- the newest handoff ends the line); a part that only quotes the
+    end marker in prose is not a target. The fixed lead, end marker and preserved block come from the
+    same :func:`_stored_handoff_parts` tuple :func:`cap_stored_summary` cuts, so the list and string
+    layouts agree on which end marker is the boundary (the last one). Returns True when the marker
+    part was rewritten.
     """
     from agent.context_compressor import SKILL_PRUNED_MARKER_PREFIX
     from agent.model_metadata import estimate_tokens_rough
@@ -489,7 +517,7 @@ def cap_stored_summary_parts(
             tokens = _parts_text_tokens(parts)
             log("summary ceiling: sem_marcador antes=%d depois=%d layout=lista", tokens, tokens)
         return False
-    alvos = [part for part in candidates if _fixed_lead(part["text"])]
+    alvos = [part for part in candidates if _stored_handoff_parts(part["text"]) is not None]
     if not alvos:
         if log is not None:
             tokens = _parts_text_tokens(parts)
@@ -502,8 +530,7 @@ def cap_stored_summary_parts(
     note = f" candidatas={len(alvos)}" if len(alvos) > 1 else ""
 
     text = target["text"]
-    lead = _fixed_lead(text)
-    _, sep, rest = text.partition(_SUMMARY_END_MARKER)
+    _, lead, _, sep, rest = _stored_handoff_parts(text)
     fixo_part = estimate_tokens_rough(lead + "\n\n" + sep + rest)
     outros = _parts_text_tokens_excluding(parts, target)
     antes = _parts_text_tokens(parts)
@@ -623,7 +650,9 @@ def cap_stored_summary(
             meta = metrics(content, "sem_lead", content, rest, False)
             meta["delimitadores"] = content.count(_MERGED_SUMMARY_DELIMITER)
             meta["marcadores"] = content.count(_SUMMARY_END_MARKER)
-            if log is not None:
+            # A ceiling log only means something when the line is over it; below the ceiling there is
+            # nothing to cut and the ``sem_lead`` note would just be noise.
+            if log is not None and antes_tok > token_limit:
                 log(
                     "summary ceiling: motivo=sem_lead sem_delimitador antes=%d depois=%d "
                     "delimitadores=%d marcadores=%d len=%d layout=string",
