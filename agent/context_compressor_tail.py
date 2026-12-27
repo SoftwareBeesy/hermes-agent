@@ -348,7 +348,7 @@ def cap_stored_summaries(
             continue
         if not isinstance(content, str) or _SUMMARY_END_MARKER not in content:
             continue
-        capped, meta = cap_stored_summary(content, token_limit)
+        capped, meta = cap_stored_summary(content, token_limit, log=log)
         if capped == content:
             continue
         msg["content"] = capped
@@ -413,11 +413,12 @@ def _stored_handoff_parts(content: str) -> tuple[str, str, str, str, str] | None
 
     ``lead`` is the fixed lead: a summary prefix at the start (the ``force_user_leading`` merge) or,
     on a folded tail row, the last ``_MERGED_SUMMARY_DELIMITER`` before the end marker together with
-    the prefix that follows it. ``pre`` is elidable prior-context text before the lead (only in that
-    header-led layout), ``body`` the elidable model text after the lead, ``sep`` the end marker and
-    ``rest`` the preserved live request after it. In the folded layout the marker is written last by
-    the merge, so the boundary is the *last* end marker (an earlier one only quotes the prior row in
-    prose) and the lead is the last delimiter before it.
+    the prefix that follows it (the prefix is optional: a summary body without one is still elidable
+    text after the delimiter, not a reason to abandon the fold). ``pre`` is elidable prior-context
+    text before the lead (only in that header-led layout), ``body`` the elidable model text after the
+    lead, ``sep`` the end marker and ``rest`` the preserved live request after it. In the folded
+    layout the marker is written last by the merge, so the boundary is the *last* end marker (an
+    earlier one only quotes the prior row in prose) and the lead is the last delimiter before it.
     """
     from agent.context_compressor import (
         LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _HISTORICAL_SUMMARY_PREFIXES,
@@ -454,9 +455,7 @@ def _stored_handoff_parts(content: str) -> tuple[str, str, str, str, str] | None
         return None
     after = head[idx + len(delim):]
     prefix = next((p for p in prefixes if p and after.startswith(p)), None)
-    if prefix is None:
-        return None
-    lead = delim + prefix
+    lead = delim if prefix is None else delim + prefix
     return head[:idx], lead, head[idx + len(lead):], _SUMMARY_END_MARKER, rest
 
 
@@ -564,7 +563,7 @@ def cap_stored_summary_parts(
 
 
 def cap_stored_summary(
-    content: str, token_limit: int,
+    content: str, token_limit: int, *, log: Any = None,
 ) -> tuple[str, dict[str, Any]]:
     """Apply the ceiling to the whole stored handoff line, including the preserved block.
 
@@ -584,7 +583,9 @@ def cap_stored_summary(
     """
     from agent.context_compressor import SKILL_PRUNED_MARKER_PREFIX
     from agent.model_metadata import estimate_tokens_rough
-    from session_rules.turns import _MERGED_PRIOR_CONTEXT_HEADER, _SUMMARY_END_MARKER
+    from session_rules.turns import (
+        _MERGED_PRIOR_CONTEXT_HEADER, _MERGED_SUMMARY_DELIMITER, _SUMMARY_END_MARKER,
+    )
 
     if _SUMMARY_END_MARKER not in content:
         return content, {"motivo": "sem_marcador"}
@@ -593,7 +594,9 @@ def cap_stored_summary(
     marker_re = re.compile(re.escape(SKILL_PRUNED_MARKER_PREFIX) + r"[^\]]*\]")
     original_markers = marker_re.findall(content)
 
-    def metrics(new_content: str, motivo: str, handoff: str, piso: bool) -> dict[str, Any]:
+    def metrics(
+        new_content: str, motivo: str, handoff: str, rest_text: str, piso: bool,
+    ) -> dict[str, Any]:
         preserved = bool(original_markers) and all(
             new_content.count(m) >= content.count(m) for m in set(original_markers)
         )
@@ -601,7 +604,7 @@ def cap_stored_summary(
             "antes_tok": antes_tok,
             "depois_tok": estimate_tokens_rough(new_content),
             "handoff_tok": estimate_tokens_rough(handoff),
-            "resto_tok": estimate_tokens_rough(rest),
+            "resto_tok": estimate_tokens_rough(rest_text),
             "motivo": motivo,
             "marcadores_preservados": bool(preserved and _SUMMARY_END_MARKER in new_content),
             "piso_aplicado": piso,
@@ -611,9 +614,23 @@ def cap_stored_summary(
     parts = _stored_handoff_parts(content)
     if parts is None:
         if content.startswith(_MERGED_PRIOR_CONTEXT_HEADER + "\n"):
-            # Led by the header but with no delimiter before the end marker: not a handoff, so there
-            # is no lead to protect and no fixed part to rebuild the line from. Leave it untouched.
-            return content, metrics(content, "sem_lead", content, False)
+            # Led by the header but with no delimiter before the end marker: the prior-context
+            # boundary that separates old context from the summary is missing, so it is not a
+            # recognized handoff and there is no fixed lead to rebuild the line from. Leave it
+            # untouched and report the measured shape.
+            boundary = content.rfind(_SUMMARY_END_MARKER)
+            rest = content[boundary + len(_SUMMARY_END_MARKER):]
+            meta = metrics(content, "sem_lead", content, rest, False)
+            meta["delimitadores"] = content.count(_MERGED_SUMMARY_DELIMITER)
+            meta["marcadores"] = content.count(_SUMMARY_END_MARKER)
+            if log is not None:
+                log(
+                    "summary ceiling: motivo=sem_lead sem_delimitador antes=%d depois=%d "
+                    "delimitadores=%d marcadores=%d len=%d layout=string",
+                    meta["antes_tok"], meta["depois_tok"], meta["delimitadores"],
+                    meta["marcadores"], len(content),
+                )
+            return content, meta
         head, sep, rest = content.partition(_SUMMARY_END_MARKER)
         pre, lead, body = "", "", head
     else:
@@ -639,7 +656,7 @@ def cap_stored_summary(
         return pre_cut, body_cut, tail_cut
 
     if antes_tok <= token_limit:
-        return content, metrics(content, "corpo", lead + body + "\n\n" + sep, False)
+        return content, metrics(content, "corpo", lead + body + "\n\n" + sep, rest, False)
 
     fixo = estimate_tokens_rough(lead + "\n\n" + sep + rest)
     # The floor may lift the body above what the ceiling leaves only when the fixed part alone (lead,
@@ -684,7 +701,7 @@ def cap_stored_summary(
         ):
             motivo = "marcadores"
     return new_content, metrics(
-        new_content, motivo, pre_cut + lead + body_cut + "\n\n" + sep, piso_aplicado,
+        new_content, motivo, pre_cut + lead + body_cut + "\n\n" + sep, rest, piso_aplicado,
     )
 
 

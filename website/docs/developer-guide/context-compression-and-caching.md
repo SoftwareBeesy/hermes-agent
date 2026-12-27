@@ -674,9 +674,13 @@ persists and re-injects, not only on the text the summarizer produced. After the
 delimiter plus prefix (`_MERGED_SUMMARY_DELIMITER`, the folded tail row); a part that carries the end
 marker but starts neither way quotes it in prose and is not a handoff. In the folded layout the merge
 writes the marker last, so the boundary is the last end marker and the lead is the last delimiter
-before it; any prior-context text before that delimiter is elidable (`pre`), cut only after the body.
-A line that starts with the merged-context header but has no delimiter before the end marker is not a
-handoff (`sem_lead`) and is left untouched. The lead and the preserved block (the live request) are
+before it; the prefix that follows the delimiter is optional (a summary body without one is still
+elidable text after the delimiter, not a reason to abandon the fold). Any prior-context text before
+that delimiter is elidable (`pre`), cut only after the body. A line that starts with the merged-context
+header but has no delimiter before the end marker has no boundary between old context and the summary:
+it is not recognized as a handoff (`sem_lead`), is left untouched, and logs its measured shape
+(`sem_delimitador`, delimiter/marker counts) rather than guess a cut. The lead and the preserved block
+(the live request) are
 never cut, and `_MIN_HANDOFF_BODY_TOKENS` (1,200) is the preferred floor for model text — held only
 while the whole line fits, otherwise the body falls to whatever the ceiling leaves, even below the
 floor. A protected tail may claim at most `_PROTECTED_TAIL_SHARE_MAX` (half) of the handoff; a

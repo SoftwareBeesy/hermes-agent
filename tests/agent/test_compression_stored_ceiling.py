@@ -424,6 +424,46 @@ def test_header_led_string_keeps_fixed_lead_and_drops_prior_context():
     assert capped.endswith("\n\n" + preserved)  # the live request survives byte for byte
 
 
+def test_header_led_string_without_prefix_still_caps_the_fold():
+    # The merge writes the delimiter before the summary; a summary body with no recognized prefix
+    # (a stubbed/aux summary) is still elidable text after it, not a reason to abandon the fold.
+    pre = "[PRIOR-CONTEXT] " + ("P" * (20_000 * 4))
+    lead = "\n\n" + _MERGED_SUMMARY_DELIMITER + "\n\n"
+    body = "## Goal\n" + ("H" * (8_000 * 4))
+    preserved = "LIVE-REQUEST " + ("R" * (1_000 * 4))
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n" + pre + lead + body
+        + "\n\n" + _SUMMARY_END_MARKER + "\n\n" + preserved
+    )
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
+
+    capped, meta = _cap(content)
+
+    assert meta["motivo"] != "sem_lead", meta
+    assert estimate_tokens_rough(capped) <= _SUMMARY_TOKENS_CEILING, meta
+    assert lead in capped  # the folded delimiter survives as the fixed lead
+    assert pre not in capped  # older prior-context text yields
+    assert capped.endswith("\n\n" + preserved)  # the live request survives byte for byte
+
+
+def test_header_led_string_without_delimiter_is_not_a_handoff():
+    # No delimiter separates prior context from the summary: the line is not a recognized handoff,
+    # so the ceiling must not guess a boundary -- it is returned untouched and the reason is logged.
+    content = (
+        _MERGED_PRIOR_CONTEXT_HEADER + "\n"
+        + ("H" * (20_000 * 4)) + "\n\n" + _SUMMARY_END_MARKER
+    )
+    assert estimate_tokens_rough(content) > _SUMMARY_TOKENS_CEILING
+
+    records, log = _log_collector()
+    capped, meta = cap_stored_summary(content, _SUMMARY_TOKENS_CEILING, log=log)
+
+    assert capped == content  # byte for byte: nothing to rebuild the line from
+    assert meta["motivo"] == "sem_lead", meta
+    assert meta["delimitadores"] == 0
+    assert any("sem_lead" in line and "sem_delimitador" in line for line in records), records
+
+
 def test_no_markers_reports_not_preserved():
     content = _stored("## Goal\nshort body " + ("W" * 200))
 
