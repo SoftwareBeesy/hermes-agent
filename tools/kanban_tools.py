@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 from agent.delegation_context import owned_kanban_task
 from agent.redact import redact_sensitive_text
 from hermes_cli.goals import judge_goal
+from hermes_cli.kanban_assignee import validate_assignee
 from tools.registry import no_cache_check_fn, registry, tool_error
 from hermes_cli.config import cfg_get, load_config
 from tools.kanban_tools_schemas import (
@@ -1232,6 +1233,8 @@ def _handle_create(args: dict, **kw) -> str:
     assignee = args.get("assignee")
     _check(assignee, "assignee is required — name the profile that should execute this "
                      "task (the dispatcher will only spawn tasks with an assignee)")
+    _assignee_refusal = validate_assignee(assignee)
+    _check(_assignee_refusal is None, _assignee_refusal or "")
     # Workspace sharing is always explicit: omitted fields mean a fresh scratch workspace
     # even for a dispatcher-spawned creator (reusing the parent's path would let a child
     # mutate review evidence or race its checkout). Project identity is the one safe thing
@@ -1434,6 +1437,8 @@ def _handle_assign(args: dict, **kw) -> str:
     raw = args.get("assignee")
     _check(raw is not None, "assignee is required (empty string unassigns)")
     assignee = str(raw).strip() or None
+    _assignee_refusal = validate_assignee(assignee)
+    _check(_assignee_refusal is None, _assignee_refusal or "")
     board_arg = args.get("board")
     cross = _is_cross_board_write(board_arg)
     if cross:

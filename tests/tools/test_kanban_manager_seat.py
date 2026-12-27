@@ -42,6 +42,13 @@ def boards(monkeypatch, tmp_path):
     ):
         monkeypatch.delenv(var, raising=False)
     kb._INITIALIZED_PATHS.clear()
+    # Manager-seat cards use synthetic assignees ("old-owner", "framework-dev");
+    # the write-boundary validator must see them as installed lanes. Patch only
+    # "spawnable from this host", not every profile-existence check.
+    from hermes_cli import profiles_run_elsewhere
+    monkeypatch.setattr(
+        profiles_run_elsewhere, "profile_exists_here", lambda name: True,
+    )
     kb.create_board("origem")
     kb.create_board("destino")
     # The manager session's own board is origem: no env pin, just the current board.

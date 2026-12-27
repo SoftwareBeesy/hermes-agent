@@ -28,6 +28,9 @@ def kanban_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HERMES_HOME", str(home))
     monkeypatch.setenv("HERMES_KANBAN_HOME", str(home))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    from hermes_cli import profiles_run_elsewhere
+
+    monkeypatch.setattr(profiles_run_elsewhere, "profile_exists_here", lambda name: True)
     kb._INITIALIZED_PATHS.clear()
     kb.init_db()
     return home

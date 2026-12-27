@@ -1856,6 +1856,11 @@ DEFAULT_CONFIG = {
         # Assignee when the orchestrator can't match one to an installed profile; "" = default
         # profile. A task never ends up with assignee=None.
         "default_assignee": "",
+        # Assignee names for a lane another host serves (list or comma-separated string): the
+        # create/assign handlers accept them without a local profile or profiles_run_elsewhere
+        # marker. Dispatch still records them as skipped_nonspawnable here; the sharing host
+        # claims the card. Use for boards shared across Hermes homes (#110995).
+        "external_assignees": [],
         # Global cap: positive int = the HOST never has more than N tasks 'running' across all
         # boards and both dispatch lanes. None = ~MemTotal / 512 MiB clamped to [2, 8]; where
         # MemTotal is unreadable (macOS/Windows) None means no cap.

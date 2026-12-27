@@ -1,0 +1,10 @@
+# DSPGATE1 — PR acceptance receipts não são bloqueio de credencial; assignee
+# inexistente recusado no create/assign; aviso de supressão nomeia os cards.
+tests/hermes_cli/test_kanban_respawn_guard_receipt.py
+tests/hermes_cli/test_kanban_assignee_validation.py
+tests/hermes_cli/test_kanban_db.py
+tests/tools/test_kanban_tools.py
+tests/tools/test_kanban_manager_seat.py
+tests/hermes_cli/test_kanban_cli.py
+tests/hermes_cli/test_kanban_dispatch_unknown_assignee_event.py
+tests/gateway/test_kanban_suppression_notice.py
