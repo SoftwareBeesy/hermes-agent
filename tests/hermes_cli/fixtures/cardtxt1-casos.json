@@ -88,9 +88,10 @@
   "card": "t_30dc0642",
   "title": "escuta de reunião do mework360 por link, com transcrição por falante (fase 1)",
   "body": "**Objetivo.** Fase 1 do plano da escuta de reunião: colar o link da reunião e a assistente entrar com nome próprio, só ouvindo, devolvendo transcrição separada por falante. Falar na sala é fase 2, fora de escopo.\n\n**Por que agora.** O serviço da VM 2000 está provado: criação de bot sai de pedida para ativa em 15 s numa sala de teste, processo vivo, log sem `Unsupported CPU`, 18 containers de pé. A CPU da VM 2000 já está em `x86-64-v2-AES`.\n\n**Incremento deste card.** Ler o link, criar escuta com `modo=anotadora` e `aviso_gravacao=true`, conversar com o serviço da VM 2000 por cliente HTTP, sincronizar trechos por falante em sqlite, encerrar de forma idempotente, com `--dry-run` sem rede e testes com dublê. Repo da assistente, pacote Python.\n\n**Entrega.** Run ESCUTA1 no runner, dev `fb-deeps",
-  "achados": [],
+  "achados": ["sem_entrega"],
   "corpo_inteiro_len": 1803,
-  "corte": 800
+  "corte": 800,
+  "nota": "CARDTXT2: mudou de [] para [sem_entrega] — o corpo rotula a entrega como '**Entrega.**', sem os dois-pontos que a dica do aviso promete ('ENTREGA:'); a palavra 'entrega' solta (ou com ponto) não é mais a frase de entrega."
  },
  {
   "card": "t_ca425bd4",
@@ -99,5 +100,19 @@
   "achados": [],
   "corpo_inteiro_len": 1467,
   "corte": 1300
+ },
+ {
+  "card": "cardtxt2-bom-entrega-como-titulo",
+  "title": "aviso de texto do card reconhece a entrega escrita como titulo markdown",
+  "body": "## O que fica pronto: o aviso de texto do card volta a reconhecer a entrega escrita como titulo markdown (## / lista / citacao / enfase) em vez de acusar sem_entrega.",
+  "achados": [],
+  "nota": "CARDTXT2: caso novo (lado bom) — '## O que fica pronto' abre o corpo e agora vale como a frase de entrega."
+ },
+ {
+  "card": "cardtxt2-ruim-entrega-solta",
+  "title": "aviso de texto do card nao aceita mais a palavra entrega solta no corpo",
+  "body": "Preparacao do conserto da regua de entrega do aviso de texto do card, medida nos quadros reais de 28/12.\n\nEntrega em 3 dias, pela frente CARDTXT2.",
+  "achados": ["sem_entrega"],
+  "nota": "CARDTXT2: caso novo (lado ruim) — 'Entrega em 3 dias' nao tem os dois-pontos de rotulo, entao o corpo nao diz o que fica pronto e o aviso volta."
  }
 ]

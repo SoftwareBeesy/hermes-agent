@@ -73,3 +73,29 @@ def test_detector_failure_cannot_block_creation(create_env, monkeypatch):
     assert "aviso_texto" not in d, d
     with kbc.connect_closing() as conn:
         assert kb.get_task(conn, d["task_id"]) is not None
+
+
+def test_cli_create_survives_detector_crash_with_exit_zero(create_env, monkeypatch, capsys):
+    # CARDTXT2: the same fail-open defense at the CLI call site (`_cmd_create`):
+    # a crashing detector must not change the exit code after the card exists.
+    import argparse
+
+    from hermes_cli import kanban, kanban_db as kb, kanban_db_connect as kbc
+    from hermes_cli.kanban_parser import build_parser
+
+    def _boom(*a, **kw):
+        raise RuntimeError("detector quebrado")
+
+    monkeypatch.setattr(kanban, "conferir_texto_do_card", _boom)
+    parser = argparse.ArgumentParser()
+    build_parser(parser.add_subparsers())
+    args = parser.parse_args([
+        "kanban", "create", "card criado mesmo com detector quebrado",
+        "--assignee", "peer", "--json",
+    ])
+    assert kanban._cmd_create(args) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d["id"], d
+    assert "aviso_texto" not in d, d
+    with kbc.connect_closing() as conn:
+        assert kb.get_task(conn, d["id"]) is not None

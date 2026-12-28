@@ -391,7 +391,12 @@ def _cmd_create(args: argparse.Namespace) -> int:
         task = kb.get_task(conn, task_id)
         # CARDTXT1 (D-065): advisory only — the card is created regardless; the
         # warning rides along on stderr (text) or as `aviso_texto` (--json).
-        aviso = conferir_texto_do_card(args.title, body)
+        # CARDTXT2: same fail-open shape as the MCP helper — a detector crash
+        # here must not change the exit code after the card is already created.
+        try:
+            aviso = conferir_texto_do_card(args.title, body)
+        except Exception:
+            aviso = None
     if getattr(args, "json", False):
         payload = _task_to_dict(task)
         if aviso:

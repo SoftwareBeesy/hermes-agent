@@ -1,0 +1,5 @@
+# CARDTXT2 — régua de ENTREGA no aviso de texto do card (título markdown conta;
+# 'entrega' só com dois-pontos; defesa fail-open na chamada da CLI).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_card_texto.py
+tests/tools/test_kanban_create_aviso_texto.py

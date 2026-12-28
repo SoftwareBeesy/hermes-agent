@@ -2,9 +2,11 @@
 
 The fixture (tests/hermes_cli/fixtures/cardtxt1-casos.json) holds five cards
 born off-pattern and five on-pattern, cut from the real boards with the
-verdict preserved. Contracts checked here: the ``achados`` list comes out in
-the public ORDEM order (the warning line is read by a human) and a card in
-pattern yields ``None`` — the detector never refuses anything.
+verdict preserved, plus the two CARDTXT2 régua cases (delivery written as a
+markdown title; bare 'entrega' no longer counting). Contracts checked here:
+the ``achados`` list comes out in the public ORDEM order (the warning line is
+read by a human) and a card in pattern yields ``None`` — the detector never
+refuses anything.
 """
 
 from __future__ import annotations
@@ -36,3 +38,33 @@ def test_every_warning_says_nothing_was_refused():
             continue
         assert conferencia["aviso"].endswith("Nada foi recusado: o card foi criado."), caso["card"]
         assert linha_de_aviso(conferencia).startswith("⚠  "), caso["card"]
+
+
+def test_entrega_escrita_como_titulo_markdown_e_reconhecida():
+    # CARDTXT2 (a): a frase de entrega no começo da linha vale mesmo precedida
+    # de marcação markdown ou envolvida por ênfase.
+    for corpo in (
+        "## O que fica pronto: o relatorio novo",
+        "### O QUE FICA PRONTO: o relatorio novo",
+        "**O QUE FICA PRONTO:** o relatorio novo",
+        "*_O que fica pronto_* o relatorio novo",
+        "- o que fica pronto: o relatorio novo",
+        "> Entrega: o relatorio novo",
+        "**Entrega:** o relatorio novo",
+        "_Entrega:_ o relatorio novo",
+    ):
+        assert conferir_texto_do_card("titulo simples e curto", corpo) is None, corpo
+
+
+def test_entrega_solta_sem_rotulo_nao_e_mais_entrega():
+    # CARDTXT2 (b): 'entrega' só conta como rótulo — seguida de ':' (ênfase
+    # permitida entre os dois) — no começo da linha.
+    for corpo in (
+        "Entrega em 3 dias pela frente.",
+        "entrega prevista para amanha.",
+        "o texto fala de entrega no meio do paragrafo.",
+        "**Entrega.** Run pela frente.",
+        "#### O que fica pronto: o relatorio novo",
+    ):
+        conferencia = conferir_texto_do_card("titulo simples e curto", corpo)
+        assert conferencia is not None and conferencia["achados"] == ["sem_entrega"], corpo
