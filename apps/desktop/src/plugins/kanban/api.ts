@@ -57,13 +57,18 @@ export interface OngoingBoard {
 export interface OngoingRow extends KanbanTask {
   board: string
   board_name: string
+  /** `own` when the bot is the assignee; `delegated` when it only created the
+   *  card for someone else. Absent on older backends (treated as `own`). */
+  origin?: 'delegated' | 'own'
+  /** Assignee of the row (the delegated bot), null when nobody owns it. */
+  owner?: null | string
 }
 
 /** `GET /ongoing` payload: one bot's in-flight work grouped by urgency. */
 export interface OngoingPayload {
   assignee: string
   boards: OngoingBoard[]
-  counts: { blocked: number; queue: number; running: number; waiting: number }
+  counts: { blocked: number; delegated: number; queue: number; running: number; waiting: number }
   groups: { blocked: OngoingRow[]; queue: OngoingRow[]; running: OngoingRow[] }
   now: number
 }

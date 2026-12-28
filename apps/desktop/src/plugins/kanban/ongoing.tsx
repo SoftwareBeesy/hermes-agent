@@ -78,19 +78,14 @@ const STATUS_RANK: Record<string, number> = {
 /** Blocked sub-order: a human decision first, a generic stall next, a
  *  dependency (waiting on other work, not on you) last. */
 const blockedRank = (task: KanbanTask): number =>
-  task.block_kind === 'needs_input' || task.block_kind === 'capability'
-    ? 0
-    : task.block_kind === 'dependency'
-      ? 2
-      : 1
+  task.block_kind === 'needs_input' || task.block_kind === 'capability' ? 0 : task.block_kind === 'dependency' ? 2 : 1
 
 const rankOf = (task: KanbanTask): number =>
   (STATUS_RANK[task.status] ?? 6) * 10 + (task.status === 'blocked' ? blockedRank(task) : 0)
 
 /** Blocked on a person (input, capability, an untyped stall) rather than on
  *  another card's completion. Dependency waits are not "esperando você". */
-export const needsYou = (task: KanbanTask): boolean =>
-  task.status === 'blocked' && task.block_kind !== 'dependency'
+export const needsYou = (task: KanbanTask): boolean => task.status === 'blocked' && task.block_kind !== 'dependency'
 
 export function ongoingTone(task: KanbanTask): OngoingTone {
   if (task.status === 'done') {
@@ -115,33 +110,30 @@ export function ongoingTone(task: KanbanTask): OngoingTone {
 export interface OngoingModel {
   blocked: OngoingRow[]
   boards: OngoingBoard[]
-  counts: { blocked: number; queue: number; running: number; waiting: number }
+  counts: { blocked: number; delegated: number; queue: number; running: number; waiting: number }
   now: number
   queue: OngoingRow[]
   running: OngoingRow[]
   total: number
 }
 
-const byAge = (a: KanbanTask, b: KanbanTask) =>
-  (a.created_at ?? 0) - (b.created_at ?? 0) || a.id.localeCompare(b.id)
+const byAge = (a: KanbanTask, b: KanbanTask) => (a.created_at ?? 0) - (b.created_at ?? 0) || a.id.localeCompare(b.id)
 
 /** Build the pane's view model from one bot's `/ongoing` payload. Pure —
  *  unit-tested. Running before review, blocked by kind oldest-first, queue in
  *  the backend's dispatch order (priority DESC, created_at ASC). */
 export function buildBotOngoing(payload: OngoingPayload | null | undefined): OngoingModel {
-  const running = [...(payload?.groups.running ?? [])].sort(
-    (a, b) => rankOf(a) - rankOf(b) || byAge(a, b)
-  )
-  const blocked = [...(payload?.groups.blocked ?? [])].sort(
-    (a, b) => blockedRank(a) - blockedRank(b) || byAge(a, b)
-  )
+  const running = [...(payload?.groups.running ?? [])].sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b))
+  const blocked = [...(payload?.groups.blocked ?? [])].sort((a, b) => blockedRank(a) - blockedRank(b) || byAge(a, b))
   const queue = [...(payload?.groups.queue ?? [])]
+  const delegated = [...running, ...blocked, ...queue].filter(row => row.origin === 'delegated').length
 
   return {
     blocked,
     boards: payload?.boards ?? [],
     counts: {
       blocked: blocked.length,
+      delegated,
       queue: queue.length,
       running: running.length,
       waiting: blocked.filter(needsYou).length
@@ -184,8 +176,7 @@ function StatusTag({ task }: { task: KanbanTask }) {
 
   const tone = ongoingTone(task)
 
-  const label =
-    tone === 'needs' ? k.ongoing.needs : tone === 'dependency' ? k.ongoing.dependency : k.ongoing.stuck
+  const label = tone === 'needs' ? k.ongoing.needs : tone === 'dependency' ? k.ongoing.dependency : k.ongoing.stuck
 
   return (
     <span className="shrink-0 text-[0.5625rem] font-medium uppercase tracking-wide" style={{ color: TONE_COLOR[tone] }}>
@@ -218,10 +209,17 @@ function BotRow({ now, row }: { now: number; row: OngoingRow }) {
       >
         <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: TONE_COLOR[tone] }} />
         <span className="min-w-0 flex-1 truncate">{row.title || row.id}</span>
+        {row.origin === 'delegated' && (
+          <span className="shrink-0 rounded-full bg-(--ui-bg-quaternary) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)">
+            {k.ongoing.delegatedTo(row.owner ?? null)}
+          </span>
+        )}
         <span className="shrink-0 rounded-full bg-(--ui-bg-quaternary) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)">
           {row.board_name || row.board}
         </span>
-        {age && <span className="shrink-0 text-[0.5625rem] tabular-nums text-(--ui-text-tertiary)">{k.ongoing.age(age)}</span>}
+        {age && (
+          <span className="shrink-0 text-[0.5625rem] tabular-nums text-(--ui-text-tertiary)">{k.ongoing.age(age)}</span>
+        )}
         <StatusTag task={row} />
       </button>
     </li>
@@ -230,15 +228,7 @@ function BotRow({ now, row }: { now: number; row: OngoingRow }) {
 
 type OngoingGroup = 'blocked' | 'queue' | 'running'
 
-function GroupSection({
-  group,
-  now,
-  rows
-}: {
-  group: OngoingGroup
-  now: number
-  rows: OngoingRow[]
-}) {
+function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; rows: OngoingRow[] }) {
   const k = useKanban()
 
   if (!rows.length) {
@@ -301,15 +291,17 @@ export function OngoingPane() {
   return (
     <div className="flex h-full flex-col overflow-auto px-3 py-3 text-foreground">
       <header className="mb-2 shrink-0">
-        <div
-          className="text-[0.75rem] font-semibold uppercase tracking-[0.08em]"
-          style={{ color: '#8b949e' }}
-        >
+        <div className="text-[0.75rem] font-semibold uppercase tracking-[0.08em]" style={{ color: '#8b949e' }}>
           {k.ongoing.title}
         </div>
         <div className="mt-0.5 text-[0.625rem] text-(--ui-text-tertiary)">
           {profile ? k.ongoing.subtitle(profile, clock(now)) : k.ongoing.pickBot}
         </div>
+        {profile && model.total > 0 && (
+          <div className="mt-0.5 text-[0.625rem] tabular-nums text-(--ui-text-tertiary)" data-testid="ongoing-summary">
+            {k.ongoing.summary(model.counts.running, model.counts.blocked, model.counts.queue, model.counts.delegated)}
+          </div>
+        )}
       </header>
 
       {!profile ? (

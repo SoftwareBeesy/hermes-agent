@@ -412,6 +412,18 @@ def _ongoing_bucket(status: str) -> str:
     return "queue"
 
 
+def _ongoing_live_tasks(conn: sqlite3.Connection, assignee: str) -> list[kanban_db.Task]:
+    """Live tasks the bot owns OR delegated: ``assignee`` or ``created_by`` is
+    the profile. One row per task even when both match; dispatch order kept."""
+    wanted = kanban_db._canonical_assignee(assignee) or assignee
+    rows = conn.execute(
+        "SELECT * FROM tasks WHERE (assignee = ? OR created_by = ?) AND status != 'archived' "
+        "ORDER BY priority DESC, created_at ASC",
+        (wanted, wanted),
+    ).fetchall()
+    return [kanban_db.Task.from_row(r) for r in rows if r["status"] in _ONGOING_LIVE]
+
+
 def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
     """Group one bot's live tasks across every board (or one, when ``board`` is
     given). Each board gets its own short-lived connection; nothing is written."""
@@ -422,13 +434,14 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
 
     boards: list[dict[str, str]] = []
     groups: dict[str, list[dict[str, Any]]] = {"running": [], "blocked": [], "queue": []}
+    wanted = kanban_db._canonical_assignee(assignee) or assignee
 
     for meta in metas:
         slug = meta.get("slug") or kanban_db.DEFAULT_BOARD
         name = meta.get("name") or slug
         boards.append({"slug": slug, "name": name})
         with closing(_conn(board=slug)) as conn:
-            live = [task for task in kanban_db.list_tasks(conn, assignee=assignee) if task.status in _ONGOING_LIVE]
+            live = _ongoing_live_tasks(conn, assignee)
             if not live:
                 continue
             run_starts = kanban_db.current_run_started_ats(conn, [task.id for task in live])
@@ -448,6 +461,8 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
                 row = _task_dict(task, current_run_started_at=run_starts.get(task.id))
                 row["board"] = slug
                 row["board_name"] = name
+                row["owner"] = task.assignee
+                row["origin"] = "own" if task.assignee == wanted else "delegated"
                 if task.status == "blocked":
                     row["blocked_at"] = blocked_at.get(task.id)
                 groups[_ongoing_bucket(task.status)].append(row)
@@ -465,6 +480,7 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
         "blocked": len(groups["blocked"]),
         "queue": len(groups["queue"]),
         "waiting": sum(1 for d in groups["blocked"] if d.get("block_kind") != "dependency"),
+        "delegated": sum(1 for group in groups.values() for d in group if d.get("origin") == "delegated"),
     }
     return {"now": int(time.time()), "assignee": assignee, "boards": boards, "groups": groups, "counts": counts}
 

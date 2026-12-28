@@ -61,8 +61,11 @@ def client(kanban_home):
 def _make(
     conn, title: str, *, status: str = "running", assignee: str = "bee-dev",
     block_kind: str | None = None, priority: int = 0, created_at: int | None = None,
+    created_by: str | None = None,
 ) -> str:
-    tid = kb.create_task(conn, title=title, assignee=assignee, priority=priority)
+    tid = kb.create_task(
+        conn, title=title, assignee=assignee, priority=priority, created_by=created_by,
+    )
     conn.execute(
         "UPDATE tasks SET status = ?, block_kind = ?, priority = ? WHERE id = ?",
         (status, block_kind, priority, tid),
@@ -152,7 +155,7 @@ def test_ongoing_sums_every_board_and_excludes_history(client, seeded):
     assert ids["other_bot"] not in every_live
     assert beta["b_done"] not in every_live
 
-    assert body["counts"] == {"running": 4, "blocked": 3, "queue": 4, "waiting": 2}
+    assert body["counts"] == {"running": 4, "blocked": 3, "queue": 4, "waiting": 2, "delegated": 0}
 
 
 def test_ongoing_board_filter_leans_on_one_board(client, seeded):
@@ -170,5 +173,40 @@ def test_ongoing_empty_bot_still_lists_scanned_boards(client, seeded):
     body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "nobody"}).json()
 
     assert body["groups"] == {"running": [], "blocked": [], "queue": []}
-    assert body["counts"] == {"running": 0, "blocked": 0, "queue": 0, "waiting": 0}
+    assert body["counts"] == {"running": 0, "blocked": 0, "queue": 0, "waiting": 0, "delegated": 0}
     assert [b["slug"] for b in body["boards"]] == ["default", "beta"]
+
+
+def test_ongoing_sums_delegated_cards_with_owner_and_origin(client, conn):
+    own = _make(conn, "Own work", status="running", assignee="bee-dev")
+    delegated = _make(conn, "Delegated work", status="todo", assignee="jarvis", created_by="bee-dev")
+    unassigned = _make(conn, "Delegated, no owner", status="ready", assignee=None, created_by="bee-dev")
+    foreign = _make(conn, "Not ours", status="running", assignee="jarvis")
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    rows = {row["id"]: row for group in body["groups"].values() for row in group}
+
+    assert set(rows) == {own, delegated, unassigned}
+    assert foreign not in rows
+    assert rows[own]["origin"] == "own"
+    assert rows[own]["owner"] == "bee-dev"
+    assert rows[delegated]["origin"] == "delegated"
+    assert rows[delegated]["owner"] == "jarvis"
+    assert rows[unassigned]["origin"] == "delegated"
+    assert rows[unassigned]["owner"] is None
+    assert body["assignee"] == "bee-dev"
+    assert body["counts"]["delegated"] == 2
+
+
+def test_ongoing_dedups_a_card_both_owned_and_created_by_the_bot(client, conn):
+    both = _make(conn, "Both", status="running", assignee="bee-dev", created_by="bee-dev")
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    ids = [row["id"] for group in body["groups"].values() for row in group]
+
+    assert ids.count(both) == 1
+    row = next(r for group in body["groups"].values() for r in group if r["id"] == both)
+    assert row["origin"] == "own"
+    assert body["counts"]["delegated"] == 0

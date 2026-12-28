@@ -58,15 +58,12 @@ const row = (over: Partial<OngoingRow> & { id: string }): OngoingRow => ({
   ...over
 })
 
-const payload = (
-  groups: Partial<OngoingPayload['groups']>,
-  over: Partial<OngoingPayload> = {}
-): OngoingPayload => ({
+const payload = (groups: Partial<OngoingPayload['groups']>, over: Partial<OngoingPayload> = {}): OngoingPayload => ({
   now: NOW,
   assignee: 'bee-dev',
   boards: [{ slug: 'default', name: 'Default' }],
   groups: { blocked: [], queue: [], running: [], ...groups },
-  counts: { blocked: 0, queue: 0, running: 0, waiting: 0 },
+  counts: { blocked: 0, delegated: 0, queue: 0, running: 0, waiting: 0 },
   ...over
 })
 
@@ -127,8 +124,26 @@ describe('buildBotOngoing', () => {
       })
     )
 
-    expect(model.counts).toEqual({ blocked: 3, queue: 1, running: 1, waiting: 2 })
+    expect(model.counts).toEqual({ blocked: 3, delegated: 0, queue: 1, running: 1, waiting: 2 })
     expect(model.total).toBe(5)
+  })
+
+  it('counts delegated rows from origin across every group', () => {
+    const model = buildBotOngoing(
+      payload({
+        running: [row({ id: 'own', status: 'running', origin: 'own' })],
+        blocked: [
+          row({ id: 'deleg', status: 'blocked', block_kind: 'needs_input', origin: 'delegated', owner: 'jarvis' })
+        ],
+        queue: [
+          row({ id: 'legacy', status: 'ready' }),
+          row({ id: 'q', status: 'todo', origin: 'delegated', owner: null })
+        ]
+      })
+    )
+
+    expect(model.counts.delegated).toBe(2)
+    expect(model.total).toBe(4)
   })
 
   it('is empty for a missing payload', () => {
@@ -247,5 +262,30 @@ describe('the Em andamento row age', () => {
 
     expect(banner.textContent).toContain(en.ongoing.waiting(1))
     expect(banner.querySelector('svg, .codicon')).toBeNull()
+  })
+
+  it('labels a delegated card with its owner and rolls the header count', async () => {
+    renderPane(
+      payload({
+        queue: [
+          row({ id: 'd1', title: 'Delegated work', status: 'todo', origin: 'delegated', owner: 'jarvis' }),
+          row({ id: 'own1', title: 'Own work', status: 'ready', origin: 'own', owner: 'bee-dev' })
+        ]
+      })
+    )
+
+    expect(await screen.findByText(en.ongoing.delegatedTo('jarvis'))).toBeTruthy()
+    expect(screen.queryByText(en.ongoing.delegatedTo('bee-dev'))).toBeNull()
+    expect(screen.getByTestId('ongoing-summary').textContent).toBe(en.ongoing.summary(0, 0, 2, 1))
+  })
+
+  it('labels a delegated card with no owner', async () => {
+    renderPane(
+      payload({
+        queue: [row({ id: 'd2', title: 'Nobody owns it', status: 'ready', origin: 'delegated', owner: null })]
+      })
+    )
+
+    expect(await screen.findByText(en.ongoing.delegatedTo(null))).toBeTruthy()
   })
 })
