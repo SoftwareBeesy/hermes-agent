@@ -23,6 +23,7 @@ import {
   ongoingKey,
   type OngoingPayload,
   type OngoingRow,
+  type OngoingSubjectCounts,
   useKanbanScope
 } from './api'
 import type { KanbanTask } from './types'
@@ -75,13 +76,11 @@ const STATUS_RANK: Record<string, number> = {
   archived: 8
 }
 
-/** Blocked sub-order: a human decision first, a generic stall next, a
- *  dependency (waiting on other work, not on you) last. */
-const blockedRank = (task: KanbanTask): number =>
-  task.block_kind === 'needs_input' || task.block_kind === 'capability' ? 0 : task.block_kind === 'dependency' ? 2 : 1
+/** Blocked sub-order: what waits on a person first, then what waits on other
+ *  work (the server's `while_waiting`, never re-derived from `block_kind`). */
+const waitsForOperator = (task: OngoingRow): boolean => task.while_waiting === 'operator'
 
-const rankOf = (task: KanbanTask): number =>
-  (STATUS_RANK[task.status] ?? 6) * 10 + (task.status === 'blocked' ? blockedRank(task) : 0)
+const rankOf = (task: KanbanTask): number => (STATUS_RANK[task.status] ?? 6) * 10
 
 /** Blocked on a person (input, capability, an untyped stall) rather than on
  *  another card's completion. Dependency waits are not "esperando você". */
@@ -110,38 +109,219 @@ export function ongoingTone(task: KanbanTask): OngoingTone {
 export interface OngoingModel {
   blocked: OngoingRow[]
   boards: OngoingBoard[]
-  counts: { blocked: number; delegated: number; queue: number; running: number; waiting: number }
+  counts: {
+    blocked: number
+    delegated: number
+    done: number
+    no_conversation: number
+    queue: number
+    running: number
+    waiting: number
+    waiting_operator: number
+    waiting_work: number
+  }
+  done: OngoingRow[]
   now: number
+  /** Cards with no card↔conversation link, rendered in their own "Sem conversa"
+   *  block when the read is scoped to a focused session (empty otherwise). */
+  noConversation: OngoingRow[]
   queue: OngoingRow[]
   running: OngoingRow[]
+  subjects: OngoingSubjectBucket[]
   total: number
+}
+
+/** One subject's rows, already grouped by state and in the pane's order. */
+export interface OngoingSubjectBucket {
+  blocked: OngoingRow[]
+  counts: OngoingSubjectCounts
+  done: OngoingRow[]
+  queue: OngoingRow[]
+  running: OngoingRow[]
+  subject: null | string
+}
+
+const SUBJECT_MAX_CHARS = 40
+
+/** The first `[assunto]` title prefix, stripped to 40 chars; null when absent.
+ *  Mirrors the backend so an older payload (rows without `subject`) still
+ *  groups instead of collapsing everything into "Sem assunto". */
+export function subjectOfTitle(title: string): null | string {
+  if (!title.startsWith('[')) {
+    return null
+  }
+
+  const end = title.indexOf(']', 1)
+
+  if (end < 0) {
+    return null
+  }
+
+  const subject = title.slice(1, end).trim().slice(0, SUBJECT_MAX_CHARS)
+
+  return subject || null
+}
+
+const rowSubject = (row: OngoingRow): null | string =>
+  row.subject === undefined ? subjectOfTitle(row.title) : row.subject
+
+const liveTotal = (counts: OngoingSubjectCounts): number => counts.running + counts.blocked + counts.queue
+
+/** Live total desc (done is history), then name asc, and "Sem assunto" last. */
+const subjectOrder = (
+  a: { counts: OngoingSubjectCounts; subject: null | string },
+  b: { counts: OngoingSubjectCounts; subject: null | string }
+): number => {
+  if (a.subject === b.subject) {
+    return 0
+  }
+
+  if (a.subject === null) {
+    return 1
+  }
+
+  if (b.subject === null) {
+    return -1
+  }
+
+  return liveTotal(b.counts) - liveTotal(a.counts) || a.subject.localeCompare(b.subject)
+}
+
+/** One bucket per subject, sharing the already-ordered rows. */
+function groupBySubject(
+  groups: { blocked: OngoingRow[]; done: OngoingRow[]; queue: OngoingRow[]; running: OngoingRow[] },
+  declared: (null | string)[] | null
+): OngoingSubjectBucket[] {
+  const buckets = new Map<null | string, OngoingSubjectBucket>()
+
+  const push = (row: OngoingRow, state: 'blocked' | 'done' | 'queue' | 'running') => {
+    const subject = rowSubject(row)
+    let bucket = buckets.get(subject)
+
+    if (!bucket) {
+      bucket = {
+        blocked: [],
+        counts: { blocked: 0, done: 0, queue: 0, running: 0 },
+        done: [],
+        queue: [],
+        running: [],
+        subject
+      }
+      buckets.set(subject, bucket)
+    }
+
+    bucket[state].push(row)
+    bucket.counts[state] += 1
+  }
+
+  for (const row of groups.running) {
+    push(row, 'running')
+  }
+
+  for (const row of groups.blocked) {
+    push(row, 'blocked')
+  }
+
+  for (const row of groups.queue) {
+    push(row, 'queue')
+  }
+
+  for (const row of groups.done) {
+    push(row, 'done')
+  }
+
+  const ordered: OngoingSubjectBucket[] = []
+
+  if (declared) {
+    for (const subject of declared) {
+      const bucket = buckets.get(subject)
+
+      if (bucket && !ordered.includes(bucket)) {
+        ordered.push(bucket)
+      }
+    }
+  }
+
+  // A row whose subject the server did not list still renders, never dropped.
+  const rest = [...buckets.values()].filter(bucket => !ordered.includes(bucket)).sort(subjectOrder)
+
+  return [...ordered, ...rest]
 }
 
 const byAge = (a: KanbanTask, b: KanbanTask) => (a.created_at ?? 0) - (b.created_at ?? 0) || a.id.localeCompare(b.id)
 
+/** Blocked order mirrors the server: operator waits first, then work waits,
+ *  each oldest block first (`blocked_at`, falling back to `created_at`). */
+const byBlocked = (a: OngoingRow, b: OngoingRow) =>
+  Number(waitsForOperator(b)) - Number(waitsForOperator(a)) ||
+  (a.blocked_at ?? a.created_at ?? 0) - (b.blocked_at ?? b.created_at ?? 0) ||
+  a.id.localeCompare(b.id)
+
+/** Newest completion first (mirrors the backend's `completed_at DESC`). */
+const byCompletedDesc = (a: OngoingRow, b: OngoingRow) =>
+  (b.completed_at ?? 0) - (a.completed_at ?? 0) || b.id.localeCompare(a.id)
+
 /** Build the pane's view model from one bot's `/ongoing` payload. Pure —
  *  unit-tested. Running before review, blocked by kind oldest-first, queue in
- *  the backend's dispatch order (priority DESC, created_at ASC). */
-export function buildBotOngoing(payload: OngoingPayload | null | undefined): OngoingModel {
-  const running = [...(payload?.groups.running ?? [])].sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b))
-  const blocked = [...(payload?.groups.blocked ?? [])].sort((a, b) => blockedRank(a) - blockedRank(b) || byAge(a, b))
-  const queue = [...(payload?.groups.queue ?? [])]
+ *  the backend's dispatch order (priority DESC, created_at ASC), done newest
+ *  completion first. With `focusedSessionId`, only that conversation's rows
+ *  enter the subject groups; cards with no link go to `noConversation` (never
+ *  another conversation's cards). */
+export function buildBotOngoing(
+  payload: OngoingPayload | null | undefined,
+  focusedSessionId?: null | string
+): OngoingModel {
+  const conversationId = (focusedSessionId ?? '').trim() || null
+  const inConversation = (row: OngoingRow): boolean => !conversationId || row.session_id === conversationId
+  const isLegacy = (row: OngoingRow): boolean => Boolean(conversationId) && !row.session_id
+
+  const rawRunning = payload?.groups.running ?? []
+  const rawBlocked = payload?.groups.blocked ?? []
+  const rawQueue = payload?.groups.queue ?? []
+  const rawDone = payload?.groups.done ?? []
+
+  const running = rawRunning.filter(inConversation).sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b))
+  const blocked = rawBlocked.filter(inConversation).sort(byBlocked)
+  const queue = rawQueue.filter(inConversation)
+  const done = rawDone.filter(inConversation).sort(byCompletedDesc)
+
+  const noConversation = conversationId
+    ? [
+        ...rawRunning.filter(isLegacy).sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b)),
+        ...rawBlocked.filter(isLegacy).sort(byBlocked),
+        ...rawQueue.filter(isLegacy),
+        ...rawDone.filter(isLegacy).sort(byCompletedDesc)
+      ]
+    : []
+
   const delegated = [...running, ...blocked, ...queue].filter(row => row.origin === 'delegated').length
+  const waitingOperator = blocked.filter(waitsForOperator).length
+  const waitingWork = blocked.length - waitingOperator
 
   return {
     blocked,
     boards: payload?.boards ?? [],
     counts: {
-      blocked: blocked.length,
+      blocked: waitingOperator + waitingWork,
       delegated,
+      done: done.length,
+      no_conversation: noConversation.length,
       queue: queue.length,
       running: running.length,
-      waiting: blocked.filter(needsYou).length
+      waiting: blocked.filter(needsYou).length,
+      waiting_operator: waitingOperator,
+      waiting_work: waitingWork
     },
+    done,
+    noConversation,
     now: payload?.now ?? Math.floor(Date.now() / 1000),
     queue,
     running,
-    total: running.length + blocked.length + queue.length
+    subjects: groupBySubject(
+      { blocked, done, queue, running },
+      payload?.subjects ? payload.subjects.map(item => item.subject) : null
+    ),
+    total: running.length + blocked.length + queue.length + done.length + noConversation.length
   }
 }
 
@@ -161,10 +341,15 @@ export function blockedAgeLabel(blockedAtSec: number | null | undefined, nowSec:
   const hours = Math.floor(minutes / 60)
 
   if (hours < 24) {
-    return `${hours} h ${minutes % 60}`
+    const rem = minutes % 60
+
+    return rem ? `${hours} h ${rem}` : `${hours} h`
   }
 
-  return `${Math.floor(hours / 24)} d ${hours % 24} h`
+  const days = Math.floor(hours / 24)
+  const remHours = hours % 24
+
+  return remHours ? `${days} d ${remHours} h` : `${days} d`
 }
 
 function StatusTag({ task }: { task: KanbanTask }) {
@@ -191,6 +376,9 @@ function BotRow({ now, row }: { now: number; row: OngoingRow }) {
   // Every line carries an age: a blocked card counts from when it blocked,
   // every other live card from when it was created.
   const age = blockedAgeLabel(row.status === 'blocked' ? row.blocked_at : row.created_at, now)
+  // A stopped line always says why it is stopped: the written reason, or the
+  // honest "not recorded" — never a raw task id (D-065).
+  const reason = row.status === 'blocked' ? (row.block_reason ?? k.ongoing.noBlockReason) : null
 
   const open = () => {
     $pendingOpenTask.set({ board: row.board, id: row.id })
@@ -201,43 +389,51 @@ function BotRow({ now, row }: { now: number; row: OngoingRow }) {
     <li>
       <button
         className={cn(
-          'flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[0.6875rem] leading-tight',
+          'flex w-full flex-col rounded px-1 py-0.5 text-left text-[0.6875rem] leading-tight',
           'transition-colors hover:bg-(--chrome-action-hover)'
         )}
         onClick={open}
         type="button"
       >
-        <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: TONE_COLOR[tone] }} />
-        <span className="min-w-0 flex-1 truncate">{row.title || row.id}</span>
-        {row.origin === 'delegated' && (
+        <span className="flex w-full items-center gap-1.5">
+          <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: TONE_COLOR[tone] }} />
+          <span className="min-w-0 flex-1 truncate">{row.title}</span>
+          {row.origin === 'delegated' && (
+            <span className="shrink-0 rounded-full bg-(--ui-bg-quaternary) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)">
+              {k.ongoing.delegatedTo(row.owner ?? null)}
+            </span>
+          )}
           <span className="shrink-0 rounded-full bg-(--ui-bg-quaternary) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)">
-            {k.ongoing.delegatedTo(row.owner ?? null)}
+            {row.board_name || row.board}
           </span>
-        )}
-        <span className="shrink-0 rounded-full bg-(--ui-bg-quaternary) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)">
-          {row.board_name || row.board}
+          {age && (
+            <span className="shrink-0 text-[0.5625rem] tabular-nums text-(--ui-text-tertiary)">
+              {k.ongoing.age(age)}
+            </span>
+          )}
+          <StatusTag task={row} />
         </span>
-        {age && (
-          <span className="shrink-0 text-[0.5625rem] tabular-nums text-(--ui-text-tertiary)">{k.ongoing.age(age)}</span>
+        {reason && (
+          <span className="mt-0.5 min-w-0 text-[0.625rem] leading-tight text-(--ui-text-tertiary)">{reason}</span>
         )}
-        <StatusTag task={row} />
       </button>
     </li>
   )
 }
 
-type OngoingGroup = 'blocked' | 'queue' | 'running'
+const GROUP_COLOR = {
+  done: TONE_COLOR.done,
+  queue: TONE_COLOR.queue,
+  running: TONE_COLOR.running
+}
 
-function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; rows: OngoingRow[] }) {
-  const k = useKanban()
+/** Longest subject line the pane keeps one row deep; the rest is "mais N". */
+const SUBJECT_ROW_LIMIT = 50
 
+function ListSection({ color, now, rows, title }: { color: string; now: number; rows: OngoingRow[]; title: string }) {
   if (!rows.length) {
     return null
   }
-
-  const title =
-    group === 'running' ? k.ongoing.groupRunning : group === 'blocked' ? k.ongoing.groupBlocked : k.ongoing.groupQueue
-  const color = group === 'running' ? TONE_COLOR.running : group === 'blocked' ? TONE_COLOR.needs : TONE_COLOR.queue
 
   return (
     <section className="mb-2">
@@ -246,6 +442,91 @@ function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; 
         {title}
         <span className="tabular-nums">{rows.length}</span>
       </div>
+      <ul className="flex flex-col gap-1 rounded-md border border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) p-2">
+        {rows.map(row => (
+          <BotRow key={`${row.board}:${row.id}`} now={now} row={row} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+interface SectionSpec {
+  color: string
+  rows: OngoingRow[]
+  title: string
+}
+
+const clipSubject = (subject: string): string =>
+  subject.length > SUBJECT_MAX_CHARS ? `${subject.slice(0, SUBJECT_MAX_CHARS).trimEnd()}…` : subject
+
+/** One subject: a header with its counts, then a subsection per non-empty
+ *  state (a person wait vs. a work wait stays split), capped at 50 rows. */
+function SubjectBlock({ now, subject }: { now: number; subject: OngoingSubjectBucket }) {
+  const k = useKanban()
+  const operator = subject.blocked.filter(waitsForOperator)
+  const work = subject.blocked.filter(row => !waitsForOperator(row))
+
+  const specs: SectionSpec[] = (
+    [
+      { color: TONE_COLOR.running, rows: subject.running, title: k.ongoing.groupRunning },
+      { color: TONE_COLOR.needs, rows: operator, title: k.ongoing.groupWaitingYou },
+      { color: TONE_COLOR.dependency, rows: work, title: k.ongoing.groupWaitingWork },
+      { color: GROUP_COLOR.queue, rows: subject.queue, title: k.ongoing.groupQueue },
+      { color: GROUP_COLOR.done, rows: subject.done, title: k.ongoing.groupDone }
+    ] satisfies SectionSpec[]
+  ).filter(spec => spec.rows.length > 0)
+
+  const total = specs.reduce((sum, spec) => sum + spec.rows.length, 0)
+  let remaining = SUBJECT_ROW_LIMIT
+
+  const capped = specs
+    .map(spec => {
+      const rows = spec.rows.slice(0, Math.max(0, remaining))
+      remaining -= rows.length
+
+      return { ...spec, rows }
+    })
+    .filter(spec => spec.rows.length > 0)
+
+  const hidden = total - Math.min(total, SUBJECT_ROW_LIMIT)
+  const label = subject.subject === null ? k.ongoing.noSubject : clipSubject(subject.subject)
+
+  return (
+    <section className="mb-3" data-subject={subject.subject ?? ''} data-testid="ongoing-subject">
+      <div className="mb-1 flex items-baseline gap-1.5 text-[0.6875rem] font-semibold text-foreground">
+        <span className="min-w-0 truncate">{label}</span>
+        <span className="shrink-0 text-[0.625rem] font-normal tabular-nums text-(--ui-text-tertiary)">
+          {k.ongoing.subjectCounts(
+            subject.counts.running,
+            subject.counts.blocked,
+            subject.counts.queue,
+            subject.counts.done
+          )}
+        </span>
+      </div>
+      {capped.map(spec => (
+        <ListSection color={spec.color} key={spec.title} now={now} rows={spec.rows} title={spec.title} />
+      ))}
+      {hidden > 0 && <p className="text-[0.625rem] text-(--ui-text-tertiary)">{k.ongoing.more(hidden)}</p>}
+    </section>
+  )
+}
+
+/** Cards created before the card↔conversation link, rendered apart from the
+ *  focused conversation so they neither hide nor impersonate its work. */
+function NoConversationBlock({ now, rows }: { now: number; rows: OngoingRow[] }) {
+  const k = useKanban()
+
+  return (
+    <section className="mb-3" data-testid="ongoing-no-conversation">
+      <div className="mb-1 flex items-baseline gap-1.5 text-[0.6875rem] font-semibold text-foreground">
+        <span className="min-w-0 truncate">{k.ongoing.noConversation}</span>
+        <span className="shrink-0 text-[0.625rem] font-normal tabular-nums text-(--ui-text-tertiary)">
+          {rows.length}
+        </span>
+      </div>
+      <p className="mb-1 text-[0.625rem] leading-tight text-(--ui-text-tertiary)">{k.ongoing.noConversationHint}</p>
       <ul className="flex flex-col gap-1 rounded-md border border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) p-2">
         {rows.map(row => (
           <BotRow key={`${row.board}:${row.id}`} now={now} row={row} />
@@ -270,17 +551,20 @@ export function OngoingPane() {
   const k = useKanban()
   const scope = useKanbanScope()
   const profile = useValue(host.state.focusedSessionProfile)
+  const focusedSessionId = useValue(host.state.focusedSessionId)
+  const sessionId = (focusedSessionId ?? '').trim() || null
 
-  // One bot's readout over every board; the profile is the whole query key, so a
-  // focus change is a clean cache miss (never another bot's rows).
+  // One bot's readout over every board; the profile plus the focused conversation
+  // are the whole query key, so a focus change is a clean cache miss (never
+  // another bot's or another conversation's rows).
   const { data, error, refetch } = useQuery({
-    queryFn: () => fetchOngoing(profile),
-    queryKey: ongoingKey(scope, profile),
+    queryFn: () => fetchOngoing(profile, sessionId),
+    queryKey: ongoingKey(scope, profile, sessionId),
     enabled: Boolean(profile),
     refetchInterval: 60_000
   })
 
-  const model = useMemo(() => buildBotOngoing(data), [data])
+  const model = useMemo(() => buildBotOngoing(data, sessionId), [data, sessionId])
   const now = model.now
   const empty = !data || model.total === 0
   // Only a first read (no data yet) turns into the error state; a failed
@@ -299,7 +583,14 @@ export function OngoingPane() {
         </div>
         {profile && model.total > 0 && (
           <div className="mt-0.5 text-[0.625rem] tabular-nums text-(--ui-text-tertiary)" data-testid="ongoing-summary">
-            {k.ongoing.summary(model.counts.running, model.counts.blocked, model.counts.queue, model.counts.delegated)}
+            {k.ongoing.summary(
+              model.counts.running,
+              model.counts.blocked,
+              model.counts.queue,
+              model.counts.done,
+              model.counts.delegated,
+              model.counts.no_conversation
+            )}
           </div>
         )}
       </header>
@@ -336,9 +627,10 @@ export function OngoingPane() {
         <p className="text-[0.6875rem] text-(--ui-text-tertiary)">{k.ongoing.empty}</p>
       ) : (
         <div className="min-h-0 flex-1">
-          <GroupSection group="running" now={now} rows={model.running} />
-          <GroupSection group="blocked" now={now} rows={model.blocked} />
-          <GroupSection group="queue" now={now} rows={model.queue} />
+          {model.subjects.map(subject => (
+            <SubjectBlock key={subject.subject ?? '__no_subject__'} now={now} subject={subject} />
+          ))}
+          {model.noConversation.length > 0 && <NoConversationBlock now={now} rows={model.noConversation} />}
         </div>
       )}
     </div>

@@ -5,8 +5,8 @@
  * through `ctx.rest` (namespace-scoped to `/api/plugins/kanban`). No new
  * backend, no core edits.
  *
- * Ships OFF by default (`defaultEnabled: false`): it inventories in
- * Capabilities ▸ Plugins and registers nothing until the user flips the switch.
+ * Ships ON by default (`defaultEnabled: true`): Bot Mode's "Em andamento" pane
+ * rides this plugin, so a fresh profile gets it without flipping a switch.
  */
 
 import './kanban.css'
@@ -83,7 +83,7 @@ const plugin: HermesPlugin = {
   id: 'kanban',
   name: 'Kanban',
   description: 'Multi-bot task board — board page, sidebar entry, and a live in-flight count in the status bar.',
-  defaultEnabled: false,
+  defaultEnabled: true, // The "Em andamento" pane ships on; a stored `kanban=false` choice still wins.
   register(ctx) {
     ctx.i18n.register(KANBAN_LOCALES)
     ctx.onDispose(bindApi(ctx.rest, ctx.storage, ctx.socket, { os: ctx.os, t: ctx.i18n.t }))
@@ -194,11 +194,18 @@ const plugin: HermesPlugin = {
       })
 
       // Entering Bot Mode is the user asking for this chrome: drop a
-      // remembered Close so the pane returns the way it first arrived. On
-      // ENTRY only — re-registering inside one Bots session must not revive a
-      // ✕ the user just clicked.
-      if (restoreDismissed && typeof host.undismissPane === 'function') {
-        host.undismissPane(ONGOING_ID)
+      // remembered Close so the pane returns the way it first arrived, and
+      // front its tab beside "Scheduled jobs" (reveal also un-minimizes the
+      // zone). On ENTRY only — re-registering inside one Bots session must not
+      // revive a ✕ the user just clicked or steal focus back.
+      if (restoreDismissed) {
+        if (typeof host.undismissPane === 'function') {
+          host.undismissPane(ONGOING_ID)
+        }
+
+        if (typeof host.revealPane === 'function') {
+          host.revealPane(ONGOING_ID)
+        }
       }
 
       return dispose
