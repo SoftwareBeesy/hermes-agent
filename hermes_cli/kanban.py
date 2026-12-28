@@ -23,6 +23,7 @@ from hermes_cli import kanban_db_workspace as kbw
 from hermes_cli import kanban_db_notify as kbn
 from hermes_cli import kanban_swarm as ks
 from hermes_cli.kanban_assignee import validate_assignee
+from hermes_cli.card_texto import conferir_texto_do_card, linha_de_aviso
 from hermes_cli import kanban_workflow
 from hermes_cli.kanban_output import (
     _ATTACHMENT_FIELDS, _RUNS_RUN_FIELDS, _SHOW_RUN_FIELDS, _bulk_apply, _err,
@@ -388,10 +389,18 @@ def _cmd_create(args: argparse.Namespace) -> int:
         except ValueError as exc:
             return _err(f"kanban: {exc}", 2)
         task = kb.get_task(conn, task_id)
+        # CARDTXT1 (D-065): advisory only — the card is created regardless; the
+        # warning rides along on stderr (text) or as `aviso_texto` (--json).
+        aviso = conferir_texto_do_card(args.title, body)
     if getattr(args, "json", False):
-        _print_json(_task_to_dict(task))
+        payload = _task_to_dict(task)
+        if aviso:
+            payload["aviso_texto"] = aviso
+        _print_json(payload)
     else:
         print(f"Created {task_id}  ({task.status}, assignee={task.assignee or '-'})")
+        if aviso:
+            print(f"\n{linha_de_aviso(aviso)}", file=sys.stderr)
         # Warn only for ready+assigned tasks that would sit without a dispatcher (triage/todo idle
         # by design, unassigned can't dispatch); skipped under --json so stdout stays parseable.
         if task.status == "ready" and task.assignee:
