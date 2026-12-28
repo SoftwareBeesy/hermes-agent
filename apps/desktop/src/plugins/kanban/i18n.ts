@@ -240,10 +240,22 @@ type KanbanMessages = {
     loadFailed?: string
     retry?: string
     groupRunning: string
-    groupBlocked: string
+    /** Two "stopped" subsections: waits on a person vs. waits on other work. */
+    groupWaitingYou: string
+    groupWaitingWork: string
+    /** Shown on a stopped line whose latest block event carried no reason. */
+    noBlockReason: string
     groupQueue: string
-    /** Header rollup: running · blocked · queue · delegated. */
-    summary: (running: number, blocked: number, queue: number, delegated: number) => string
+    groupDone: string
+    /** Header rollup: running · blocked · queue · done · delegated · no conversation. */
+    summary: (
+      running: number,
+      blocked: number,
+      queue: number,
+      done: number,
+      delegated: number,
+      noConversation?: number
+    ) => string
     /** Owner tag on a card another bot picked up ("with <owner>" / "no owner"). */
     delegatedTo: (owner: string | null) => string
     waiting: (n: number) => string
@@ -251,6 +263,16 @@ type KanbanMessages = {
     stuck: string
     dependency: string
     age: (age: string) => string
+    /** Bucket for rows whose title has no `[assunto]` prefix (or an empty one). */
+    noSubject: string
+    /** Separate block for cards with no card↔conversation link. */
+    noConversation: string
+    /** Why those cards sit apart: they predate the card↔conversation link. */
+    noConversationHint: string
+    /** Per-subject header rollup: running · blocked · queue · done (zeros skipped). */
+    subjectCounts: (running: number, blocked: number, queue: number, done: number) => string
+    /** Trailing line when a subject is capped: "more N". */
+    more: (n: number) => string
   }
 }
 
@@ -493,17 +515,34 @@ export const en: KanbanMessages = {
     loadFailed: 'Could not load this bot’s progress.',
     retry: 'Try again',
     groupRunning: 'Running',
-    groupBlocked: 'Blocked',
+    groupWaitingYou: 'Waiting on you',
+    groupWaitingWork: 'Waiting on other work',
+    noBlockReason: 'no reason recorded',
     groupQueue: 'Queued',
-    summary: (running, blocked, queue, delegated) =>
-      `Running ${running} · Blocked ${blocked} · Queued ${queue}` +
-      (delegated > 0 ? ` · ${delegated} with ${delegated === 1 ? 'another' : 'others'}` : ''),
+    groupDone: 'Done',
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
+      `Running ${running} · Blocked ${blocked} · Queued ${queue} · Done ${done}` +
+      (delegated > 0 ? ` · ${delegated} with ${delegated === 1 ? 'another' : 'others'}` : '') +
+      (noConversation > 0 ? ` · ${noConversation} with no conversation` : ''),
     delegatedTo: owner => (owner ? `with ${owner}` : 'no owner'),
     waiting: n => `${n} ${n === 1 ? 'activity waiting on you' : 'activities waiting on you'}`,
     needs: 'waiting on you',
     stuck: 'stuck',
     dependency: 'dependency',
-    age: age => `for ${age}`
+    age: age => `for ${age}`,
+    noSubject: 'No subject',
+    noConversation: 'No conversation',
+    noConversationHint: 'Cards created before cards were linked to a conversation.',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} running` : '',
+        blocked > 0 ? `${blocked} blocked` : '',
+        queue > 0 ? `${queue} queued` : '',
+        done > 0 ? `${done} done` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `+${n} more`
   }
 }
 
@@ -742,16 +781,34 @@ const ja: KanbanMessages = {
     pickBot: 'ボットのチャットを開くと、その作業が表示されます。',
     empty: 'このボットに進行中の作業はありません。',
     groupRunning: '実行中',
-    groupBlocked: 'ブロック中',
+    groupWaitingYou: 'あなた待ち',
+    groupWaitingWork: '他の作業待ち',
+    noBlockReason: '理由は未記録',
     groupQueue: '待機中',
-    summary: (running, blocked, queue, delegated) =>
-      `実行中 ${running} · ブロック ${blocked} · 待機 ${queue}` + (delegated > 0 ? ` · 他 ${delegated} 件と` : ''),
+    groupDone: '完了',
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
+      `実行中 ${running} · ブロック ${blocked} · 待機 ${queue} · 完了 ${done}` +
+      (delegated > 0 ? ` · 他 ${delegated} 件と` : '') +
+      (noConversation > 0 ? ` · 会話なし ${noConversation}` : ''),
     delegatedTo: owner => (owner ? `${owner} と` : '担当なし'),
     waiting: n => `${n} 件の作業があなたを待っています`,
     needs: 'あなた待ち',
     stuck: '停滞',
     dependency: '依存待ち',
-    age: age => `${age} 前`
+    age: age => `${age} 前`,
+    noSubject: '件名なし',
+    noConversation: '会話なし',
+    noConversationHint: 'カードと会話が紐づく前に作られたカードです。',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} 実行中` : '',
+        blocked > 0 ? `${blocked} ブロック` : '',
+        queue > 0 ? `${queue} 待機` : '',
+        done > 0 ? `${done} 完了` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `ほか ${n} 件`
   }
 }
 
@@ -987,16 +1044,34 @@ const zh: KanbanMessages = {
     pickBot: '聚焦一个机器人聊天以查看它在做什么。',
     empty: '此机器人没有进行中的作业。',
     groupRunning: '运行中',
-    groupBlocked: '受阻',
+    groupWaitingYou: '等待你',
+    groupWaitingWork: '等待其他作业',
+    noBlockReason: '未记录原因',
     groupQueue: '排队中',
-    summary: (running, blocked, queue, delegated) =>
-      `运行中 ${running} · 受阻 ${blocked} · 排队 ${queue}` + (delegated > 0 ? ` · 另有 ${delegated} 项` : ''),
+    groupDone: '已完成',
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
+      `运行中 ${running} · 受阻 ${blocked} · 排队 ${queue} · 完成 ${done}` +
+      (delegated > 0 ? ` · 另有 ${delegated} 项` : '') +
+      (noConversation > 0 ? ` · 无对话 ${noConversation}` : ''),
     delegatedTo: owner => (owner ? `由 ${owner}` : '无负责人'),
     waiting: n => `${n} 项作业正在等待你`,
     needs: '等待你',
     stuck: '受阻',
     dependency: '依赖等待',
-    age: age => `${age} 前`
+    age: age => `${age} 前`,
+    noSubject: '无主题',
+    noConversation: '无对话',
+    noConversationHint: '这些卡片创建于卡片与对话关联之前。',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} 运行中` : '',
+        blocked > 0 ? `${blocked} 受阻` : '',
+        queue > 0 ? `${queue} 排队` : '',
+        done > 0 ? `${done} 完成` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `还有 ${n} 条`
   }
 }
 
@@ -1232,29 +1307,81 @@ const zhHant: KanbanMessages = {
     pickBot: '聚焦一個機器人聊天以查看它在做什麼。',
     empty: '此機器人沒有進行中的作業。',
     groupRunning: '執行中',
-    groupBlocked: '受阻',
+    groupWaitingYou: '等待你',
+    groupWaitingWork: '等待其他作業',
+    noBlockReason: '未記錄原因',
     groupQueue: '排隊中',
-    summary: (running, blocked, queue, delegated) =>
-      `執行中 ${running} · 受阻 ${blocked} · 排隊 ${queue}` + (delegated > 0 ? ` · 另有 ${delegated} 項` : ''),
+    groupDone: '已完成',
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
+      `執行中 ${running} · 受阻 ${blocked} · 排隊 ${queue} · 完成 ${done}` +
+      (delegated > 0 ? ` · 另有 ${delegated} 項` : '') +
+      (noConversation > 0 ? ` · 無對話 ${noConversation}` : ''),
     delegatedTo: owner => (owner ? `由 ${owner}` : '無負責人'),
     waiting: n => `${n} 項作業正在等待你`,
     needs: '等待你',
     stuck: '受阻',
     dependency: '依賴等待',
-    age: age => `${age} 前`
+    age: age => `${age} 前`,
+    noSubject: '無主題',
+    noConversation: '無對話',
+    noConversationHint: '這些卡片建立於卡片與對話關聯之前。',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} 執行中` : '',
+        blocked > 0 ? `${blocked} 受阻` : '',
+        queue > 0 ? `${queue} 排隊` : '',
+        done > 0 ? `${done} 完成` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `還有 ${n} 條`
   }
 }
 
-// pt-BR rides the en bundle except for the strings this brief ships: an old
-// bee.bot backend answers `-32601`/404 to `GET /ongoing`, and "nothing in
-// progress" would be a lie — the bot may well be busy, we cannot see it.
-const pt: KanbanMessages = {
+// pt-BR rides the en bundle except for every string the "Em andamento" pane
+// renders: it ships Portuguese end to end, and an old bee.bot backend answering
+// `-32601`/404 to `GET /ongoing` must say so in Portuguese — "nothing in
+// progress" would be a lie, the bot may well be busy and we cannot see it.
+export const pt: KanbanMessages = {
   ...en,
   ongoing: {
     ...en.ongoing,
+    title: 'Em andamento',
+    subtitle: (profile, time) => `bot ${profile} · dados do kanban ao vivo, medidos às ${time}`,
+    pickBot: 'Foque a conversa de um bot para ver o que ele está fazendo.',
+    empty: 'Este bot não tem nada em andamento.',
     unavailable: 'Este bot não tem dados de andamento — o backend do bee.bot está desatualizado.',
     loadFailed: 'Não foi possível carregar o andamento deste bot.',
-    retry: 'Tentar de novo'
+    retry: 'Tentar de novo',
+    groupRunning: 'Em execução',
+    groupWaitingYou: 'Espera você',
+    groupWaitingWork: 'Espera outro trabalho',
+    noBlockReason: 'motivo não registrado',
+    groupQueue: 'Na fila',
+    groupDone: 'Concluídos',
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
+      `Em execução ${running} · Parados ${blocked} · Na fila ${queue} · Prontos ${done}` +
+      (delegated > 0 ? ` · ${delegated} com outro` : '') +
+      (noConversation > 0 ? ` · ${noConversation} sem conversa` : ''),
+    delegatedTo: owner => (owner ? `com ${owner}` : 'sem responsável'),
+    waiting: n => `${n} ${n === 1 ? 'atividade esperando você' : 'atividades esperando você'}`,
+    needs: 'espera você',
+    stuck: 'parado',
+    dependency: 'dependência',
+    age: age => `há ${age}`,
+    noSubject: 'Sem assunto',
+    noConversation: 'Sem conversa',
+    noConversationHint: 'Cards criados antes de o card passar a guardar a conversa.',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} em execução` : '',
+        blocked > 0 ? `${blocked} parados` : '',
+        queue > 0 ? `${queue} na fila` : '',
+        done > 0 ? `${done} prontos` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `mais ${n}`
   }
 }
 

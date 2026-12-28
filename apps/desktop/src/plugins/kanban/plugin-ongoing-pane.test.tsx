@@ -8,7 +8,8 @@
  *  - it rides the Scheduled jobs tab strip (`dock: { pane:
  *    'hermes-bots:routines', pos: 'center', enforce: true }`), never a fresh
  *    right-edge column;
- *  - entering Bot Mode drops a remembered Close once, on entry only;
+ *  - entering Bot Mode drops a remembered Close AND fronts the tab once, on
+ *    entry only;
  *  - a desktop without `paneVisibility` keeps the pane always on, docked to the
  *    workspace's right edge (narrow, documented fallback);
  *  - disabling the plugin stops the visibility listener.
@@ -33,12 +34,18 @@ const mocks = vi.hoisted(() => ({
     listen: (listener: () => void) => () => void
     set: (value: string) => void
   },
+  focusedSession: null as null | {
+    get: () => null | string
+    listen: (listener: () => void) => () => void
+    set: (value: null | string) => void
+  },
   navigate: vi.fn(),
   paneVisibility: vi.fn<(id: string) => unknown>(),
   pendingOpenTask: null as null | {
     get: () => null | { board: string; id: string }
     set: (value: null | { board: string; id: string }) => void
   },
+  revealPane: vi.fn(),
   undismissPane: vi.fn()
 }))
 
@@ -46,8 +53,10 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const original = await importOriginal<typeof HermesSdk>()
   const { atom } = await import('nanostores')
   const focusedProfile = atom('')
+  const focusedSession = atom<null | string>(null)
 
   mocks.focusedProfile = focusedProfile
+  mocks.focusedSession = focusedSession
 
   return {
     ...original,
@@ -58,7 +67,12 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
         return mocks.paneVisibility as typeof original.host.paneVisibility
       },
       navigate: mocks.navigate,
-      state: { ...original.host.state, focusedSessionProfile: focusedProfile },
+      state: {
+        ...original.host.state,
+        focusedSessionId: focusedSession,
+        focusedSessionProfile: focusedProfile
+      },
+      revealPane: mocks.revealPane,
       undismissPane: mocks.undismissPane
     }
   }
@@ -78,8 +92,8 @@ vi.mock('./api', () => {
     boardKey: () => ['kanban', 'board'],
     fetchBoard: vi.fn(),
     fetchOngoing: mocks.fetchOngoing,
-    ongoingKey: (scope: string, profile: string, board?: string) =>
-      ['kanban', 'ongoing', scope, profile, board ?? 'all'] as const,
+    ongoingKey: (scope: string, profile: string, sessionId?: null | string, board?: string) =>
+      ['kanban', 'ongoing', scope, profile, sessionId || 'all', board ?? 'all'] as const,
     useKanbanScope: () => 'local'
   }
 })
@@ -169,6 +183,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.paneVisibility = vi.fn<(id: string) => unknown>()
   mocks.focusedProfile!.set('')
+  mocks.focusedSession!.set(null)
   mocks.pendingOpenTask!.set(null)
 })
 
@@ -199,7 +214,7 @@ describe('the Em andamento pane', () => {
     harness.dispose()
   })
 
-  it('drops a remembered Close on entering Bot Mode, once per entry', async () => {
+  it('drops a remembered Close and fronts the tab on entering Bot Mode, once per entry', async () => {
     const store = paneStores()
     const harness = recordingContext()
 
@@ -209,12 +224,15 @@ describe('the Em andamento pane', () => {
 
     expect(mocks.undismissPane).toHaveBeenCalledTimes(1)
     expect(mocks.undismissPane).toHaveBeenCalledWith('kanban:ongoing')
+    expect(mocks.revealPane).toHaveBeenCalledTimes(1)
+    expect(mocks.revealPane).toHaveBeenCalledWith('kanban:ongoing')
 
     store('hermes-bots:pane').set(false)
     store('hermes-bots:pane').set(true)
     await settle()
 
     expect(mocks.undismissPane).toHaveBeenCalledTimes(2)
+    expect(mocks.revealPane).toHaveBeenCalledTimes(2)
 
     harness.dispose()
   })
@@ -265,6 +283,7 @@ describe('the Em andamento pane', () => {
 
     expect(pane.data!.dock).toEqual({ pane: 'workspace', pos: 'center', enforce: true })
     expect(mocks.undismissPane).toHaveBeenCalledWith('kanban:ongoing')
+    expect(mocks.revealPane).toHaveBeenCalledWith('kanban:ongoing')
 
     harness.dispose()
   })
@@ -298,8 +317,8 @@ const payload = (assignee: string, groups: Partial<OngoingPayload['groups']>): O
   now: NOW,
   assignee,
   boards: [{ slug: 'default', name: 'Default' }],
-  groups: { blocked: [], queue: [], running: [], ...groups },
-  counts: { blocked: 0, delegated: 0, queue: 0, running: 0, waiting: 0 }
+  groups: { blocked: [], done: [], queue: [], running: [], ...groups },
+  counts: { blocked: 0, delegated: 0, done: 0, queue: 0, running: 0, waiting: 0, waiting_operator: 0, waiting_work: 0 }
 })
 
 function renderPane() {
@@ -328,13 +347,13 @@ describe('the Em andamento pane data', () => {
     renderPane()
 
     expect(await screen.findByText('Alpha work')).toBeTruthy()
-    expect(mocks.fetchOngoing).toHaveBeenCalledWith('bee-dev')
+    expect(mocks.fetchOngoing).toHaveBeenCalledWith('bee-dev', null)
 
     act(() => mocks.focusedProfile!.set('jarvis'))
 
     expect(await screen.findByText('Beta work')).toBeTruthy()
     expect(screen.queryByText('Alpha work')).toBeNull()
-    expect(mocks.fetchOngoing).toHaveBeenCalledWith('jarvis')
+    expect(mocks.fetchOngoing).toHaveBeenCalledWith('jarvis', null)
   })
 
   it('asks for a bot when no chat is focused', () => {

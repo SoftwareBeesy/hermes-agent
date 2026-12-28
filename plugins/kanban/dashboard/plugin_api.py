@@ -179,6 +179,10 @@ _CARD_SUMMARY_PREVIEW_CHARS = 200
 def _task_dict(task: kanban_db.Task, *, latest_summary: Optional[str] = None,
                current_run_started_at: Optional[int] = None) -> dict[str, Any]:
     d = asdict(task)
+    # The card↔conversation link reads as an absent link (null), never as an
+    # empty id the pane would have to special-case.
+    if not d.get("session_id"):
+        d["session_id"] = None
     # Derived age metrics so the UI can colour stale cards without client deltas.
     try:
         d["age"] = kanban_db.task_age(task)
@@ -387,21 +391,76 @@ async def get_board_endpoint(
 
 # --- GET /ongoing -----------------------------------------------------------
 
-# The statuses that still count as in-flight for a bot. ``done``/``archived`` are
-# history and never enter the pane.
+# The statuses that still count as in-flight for a bot. ``archived`` is history
+# and never enters the pane; ``done`` enters only inside the recent window below,
+# so the person can see what just landed.
 _ONGOING_RUNNING = ("running", "review")
 _ONGOING_BLOCKED = ("blocked",)
 _ONGOING_QUEUE = ("ready", "todo", "triage", "scheduled")
 _ONGOING_LIVE = frozenset(_ONGOING_RUNNING + _ONGOING_BLOCKED + _ONGOING_QUEUE)
 _ONGOING_RUNNING_RANK = {"running": 0, "review": 1}
+# Cards completed in the last 24 h stay on the pane as "Pronto"; older completions
+# are history. Named so the window is one fact, not a scattered magic number.
+_ONGOING_DONE_WINDOW_SECONDS = 86_400
+# The subject is the FIRST ``[assunto]`` title prefix, kept short so the pane
+# header stays one line whether the title is a sentence or a paragraph.
+_SUBJECT_MAX_CHARS = 40
 
 
-def _blocked_rank(block_kind: Optional[str]) -> int:
-    """A human decision first, a generic stall next, a dependency (other work,
-    not you) last — the same order the old front view used."""
-    if block_kind in ("needs_input", "capability"):
-        return 0
-    return 2 if block_kind == "dependency" else 1
+def _subject_of_title(title: str) -> Optional[str]:
+    """The first ``[assunto]`` title prefix, stripped; ``None`` when absent.
+
+    Only a leading bracketed group counts: ``[kit] x`` → ``kit``, while
+    ``sem prefixo``, ``[] x``, ``[ ] x`` and an unclosed ``[kit x`` all → ``None``.
+    """
+    if not title.startswith("["):
+        return None
+    end = title.find("]", 1)
+    if end < 0:
+        return None
+    subject = title[1:end].strip()
+    return subject[:_SUBJECT_MAX_CHARS] or None
+
+
+def _subjects_summary(groups: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Per-subject counts in pane order: live total desc, then name; ``None`` last.
+
+    Same grouping the screen renders (``running + blocked + queue``), minus
+    recent ``done`` which is history and never decides who leads.
+    """
+    buckets: dict[Optional[str], dict[str, int]] = {}
+    for group in ("running", "blocked", "queue", "done"):
+        for row in groups[group]:
+            counts = buckets.setdefault(
+                row.get("subject"), {"running": 0, "blocked": 0, "queue": 0, "done": 0})
+            counts[group] += 1
+    items = [{"subject": subject, "counts": counts} for subject, counts in buckets.items()]
+    items.sort(key=lambda item: (
+        item["subject"] is None,
+        -(item["counts"]["running"] + item["counts"]["blocked"] + item["counts"]["queue"]),
+        item["subject"] or "",
+    ))
+    return items
+
+
+def _block_reason(payload: Any) -> Optional[str]:
+    try:
+        data = json.loads(payload) if isinstance(payload, str) else payload
+        reason = data.get("reason") if isinstance(data, dict) else None
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(reason, str) or not reason.strip():
+        return None
+    reason = " ".join(reason.split())
+    boundary = reason.rfind(" ", 0, 160)
+    return reason if len(reason) <= 160 else reason[: boundary if boundary > 0 else 160]
+
+
+def _latest_block_events(conn: sqlite3.Connection, task_ids: list[str]) -> dict[str, dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT task_id, created_at, payload FROM task_events WHERE kind = 'blocked' "
+        f"AND task_id IN ({_placeholders(task_ids)}) ORDER BY created_at DESC, id DESC", tuple(task_ids)).fetchall()
+    return {r["task_id"]: {"at": r["created_at"], "reason": _block_reason(r["payload"])} for r in reversed(rows)}
 
 
 def _ongoing_bucket(status: str) -> str:
@@ -413,8 +472,7 @@ def _ongoing_bucket(status: str) -> str:
 
 
 def _ongoing_live_tasks(conn: sqlite3.Connection, assignee: str) -> list[kanban_db.Task]:
-    """Live tasks the bot owns OR delegated: ``assignee`` or ``created_by`` is
-    the profile. One row per task even when both match; dispatch order kept."""
+    """Live tasks the bot owns OR delegated; one row per task, dispatch order kept."""
     wanted = kanban_db._canonical_assignee(assignee) or assignee
     rows = conn.execute(
         "SELECT * FROM tasks WHERE (assignee = ? OR created_by = ?) AND status != 'archived' "
@@ -424,16 +482,36 @@ def _ongoing_live_tasks(conn: sqlite3.Connection, assignee: str) -> list[kanban_
     return [kanban_db.Task.from_row(r) for r in rows if r["status"] in _ONGOING_LIVE]
 
 
-def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
-    """Group one bot's live tasks across every board (or one, when ``board`` is
-    given). Each board gets its own short-lived connection; nothing is written."""
+def _ongoing_done_tasks(conn: sqlite3.Connection, assignee: str, done_since: int) -> list[kanban_db.Task]:
+    """Cards the bot finished since ``done_since``, newest completion first."""
+    wanted = kanban_db._canonical_assignee(assignee) or assignee
+    rows = conn.execute(
+        "SELECT * FROM tasks WHERE (assignee = ? OR created_by = ?) AND status = 'done' "
+        "AND completed_at IS NOT NULL AND completed_at >= ? "
+        "ORDER BY completed_at DESC, id DESC",
+        (wanted, wanted, done_since),
+    ).fetchall()
+    return [kanban_db.Task.from_row(r) for r in rows]
+
+
+def _collect_ongoing(assignee: str, board: Optional[str],
+                     session_id: Optional[str] = None) -> dict[str, Any]:
+    """Group one bot's live tasks across every board (or one), plus 24 h of done; read-only.
+
+    With ``session_id`` (the focused conversation) the payload reports
+    ``scope="conversation"`` and splits the returned rows into
+    ``counts.in_conversation`` / ``counts.no_conversation``; every row is still
+    returned so the pane can render legacy cards separately. Without it the
+    readout is the profile-wide one (``scope="profile"``).
+    """
     if board:
         metas = [kanban_db.read_board_metadata(_resolve_board(board))]
     else:
         metas = kanban_db.list_boards(include_archived=False)
-
+    now = int(time.time())
+    done_since = now - _ONGOING_DONE_WINDOW_SECONDS
     boards: list[dict[str, str]] = []
-    groups: dict[str, list[dict[str, Any]]] = {"running": [], "blocked": [], "queue": []}
+    groups: dict[str, list[dict[str, Any]]] = {"running": [], "blocked": [], "queue": [], "done": []}
     wanted = kanban_db._canonical_assignee(assignee) or assignee
 
     for meta in metas:
@@ -442,60 +520,82 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
         boards.append({"slug": slug, "name": name})
         with closing(_conn(board=slug)) as conn:
             live = _ongoing_live_tasks(conn, assignee)
-            if not live:
+            done = _ongoing_done_tasks(conn, assignee, done_since)
+            if not live and not done:
                 continue
             run_starts = kanban_db.current_run_started_ats(conn, [task.id for task in live])
             blocked_ids = [task.id for task in live if task.status == "blocked"]
-            blocked_at: dict[str, int] = {}
-            if blocked_ids:
-                blocked_at = {
-                    row["task_id"]: row["ts"]
-                    for row in conn.execute(
-                        "SELECT task_id, MAX(created_at) AS ts FROM task_events "
-                        f"WHERE kind = 'blocked' AND task_id IN ({_placeholders(blocked_ids)}) "
-                        "GROUP BY task_id",
-                        tuple(blocked_ids),
-                    ).fetchall()
-                }
+            block_events = _latest_block_events(conn, blocked_ids) if blocked_ids else {}
             for task in live:
                 row = _task_dict(task, current_run_started_at=run_starts.get(task.id))
                 row["board"] = slug
                 row["board_name"] = name
                 row["owner"] = task.assignee
                 row["origin"] = "own" if task.assignee == wanted else "delegated"
+                row["subject"] = _subject_of_title(task.title)
                 if task.status == "blocked":
-                    row["blocked_at"] = blocked_at.get(task.id)
+                    event = block_events.get(task.id) or {}
+                    row["blocked_at"] = row["block_reason_at"] = event.get("at")
+                    row["block_reason"] = event.get("reason")
+                    row["while_waiting"] = (
+                        "operator" if task.block_kind in ("needs_input", "capability")
+                        else "work" if task.block_kind == "dependency" else "unknown")
                 groups[_ongoing_bucket(task.status)].append(row)
-
-    # Urgency order across boards. Running before review; blocked by kind with the
-    # oldest first; the queue keeps list_tasks' dispatch order (priority DESC,
-    # created_at ASC) per board.
-    groups["running"].sort(
-        key=lambda d: (_ONGOING_RUNNING_RANK.get(d["status"], 9), d.get("created_at") or 0, d["id"]))
-    groups["blocked"].sort(
-        key=lambda d: (_blocked_rank(d.get("block_kind")), d.get("created_at") or 0, d["id"]))
+            for task in done:
+                row = _task_dict(task)
+                row["board"] = slug
+                row["board_name"] = name
+                row["owner"] = task.assignee
+                row["origin"] = "own" if task.assignee == wanted else "delegated"
+                row["subject"] = _subject_of_title(task.title)
+                groups["done"].append(row)
+    # Urgency order: running, then operator waits, other work, queue, newest done.
+    groups["running"].sort(key=lambda d: (_ONGOING_RUNNING_RANK.get(d["status"], 9), d.get("created_at") or 0, d["id"]))
+    groups["blocked"].sort(key=lambda d: (d["while_waiting"] != "operator", d.get("blocked_at") or d.get("created_at") or 0, d["id"]))
+    groups["done"].sort(key=lambda d: (d.get("completed_at") or 0, d["id"]), reverse=True)
 
     counts = {
         "running": len(groups["running"]),
         "blocked": len(groups["blocked"]),
         "queue": len(groups["queue"]),
+        "done": len(groups["done"]),
         "waiting": sum(1 for d in groups["blocked"] if d.get("block_kind") != "dependency"),
-        "delegated": sum(1 for group in groups.values() for d in group if d.get("origin") == "delegated"),
+        "waiting_operator": sum(1 for d in groups["blocked"] if d.get("while_waiting") == "operator"),
+        "waiting_work": sum(1 for d in groups["blocked"] if d.get("while_waiting") != "operator"),
+        # Live rows the bot created for others; recent-done is history.
+        "delegated": sum(
+            1 for key in ("running", "blocked", "queue") for d in groups[key] if d.get("origin") == "delegated"),
     }
-    return {"now": int(time.time()), "assignee": assignee, "boards": boards, "groups": groups, "counts": counts}
+    scope = "conversation" if session_id else "profile"
+    if session_id:
+        counts["in_conversation"] = sum(
+            1 for group in groups.values() for d in group if d.get("session_id") == session_id)
+        counts["no_conversation"] = sum(
+            1 for group in groups.values() for d in group if not d.get("session_id"))
+    return {"now": now, "assignee": assignee, "scope": scope, "boards": boards, "groups": groups,
+            "subjects": _subjects_summary(groups), "counts": counts}
 
 
 @router.get("/ongoing")
 def get_ongoing(
     assignee: Optional[str] = Query(None, description="Hermes profile whose activities to list"),
+    session_id: Optional[str] = Query(None, description="Focused conversation; scopes the pane and splits legacy cards"),
     board: Optional[str] = _BOARD_Q,
 ):
-    """One bot's in-flight activities across every board; ``board`` narrows it."""
+    """One bot's in-flight activities; ``blocked`` rows say what they wait on and why.
+
+    Each row carries ``subject`` (its title's first ``[assunto]`` prefix, or null);
+    ``subjects`` lists those counts in pane order. Operator waits lead, then
+    work/unknown (oldest block first); the two ``counts.waiting_*`` sum to
+    ``len(groups.blocked)``. Passing ``session_id`` keeps every row but adds
+    ``counts.in_conversation`` / ``counts.no_conversation`` for the focused
+    conversation and the cards that predate the card↔conversation link."""
     assignee = (assignee or "").strip()
     if not assignee:
         raise HTTPException(status_code=400, detail="assignee is required")
+    session_id = (session_id or "").strip() or None
     with _errors_to_500("ongoing failed"):
-        return _collect_ongoing(assignee, board)
+        return _collect_ongoing(assignee, board, session_id)
 
 
 # --- GET /tasks/:id ---------------------------------------------------------
