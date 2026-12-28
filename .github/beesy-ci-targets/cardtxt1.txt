@@ -1,0 +1,4 @@
+# CARDTXT1 — aviso de NOME/ENTREGA na criação do card (só aviso).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_card_texto.py
+tests/tools/test_kanban_create_aviso_texto.py

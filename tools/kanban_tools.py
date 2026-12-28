@@ -1225,6 +1225,21 @@ def _persisted_session_id(session_id: Optional[str]) -> Optional[str]:
         return session_id if state.sessions.get(session_id) else None
 
 
+def _aviso_texto_do_card(title: str, body: Any) -> Optional[dict[str, Any]]:
+    """CARDTXT1 (D-065): NOME/ENTREGA text check for a freshly created card.
+
+    Advisory only and fail-open twice over: the detector itself never raises,
+    and this helper swallows anything else (a broken import included) so the
+    create path never depends on it — the result just omits ``aviso_texto``.
+    """
+    try:
+        from hermes_cli.card_texto import conferir_texto_do_card
+
+        return conferir_texto_do_card(title, body)
+    except Exception:
+        return None
+
+
 @_kanban_handler("kanban_create")
 def _handle_create(args: dict, **kw) -> str:
     """Create a (child) task; orchestrator workers use this to fan out."""
@@ -1289,8 +1304,10 @@ def _handle_create(args: dict, **kw) -> str:
         landed = _fields(kb.get_task(conn, new_tid), _CREATED_FIELDS)
         wait = [e for e in kb.list_events(conn, new_tid) if e.kind == "dependency_wait"]
         gate = {"gated": True, "gated_by": wait[-1].payload["parent"]} if wait else {"gated": False}
+        aviso_texto = _aviso_texto_do_card(str(title).strip(), args.get("body"))
         return _ok(task_id=new_tid, **landed, **gate,
-                   subscribed=_maybe_auto_subscribe(conn, new_tid))
+                   subscribed=_maybe_auto_subscribe(conn, new_tid),
+                   **({"aviso_texto": aviso_texto} if aviso_texto else {}))
 
 
 def _live_tui_session_key(session_key: str, profile: Optional[str]) -> str:
