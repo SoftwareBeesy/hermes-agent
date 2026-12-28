@@ -1338,26 +1338,40 @@ const zhHant: KanbanMessages = {
   }
 }
 
-// pt-BR rides the en bundle except for the strings this brief ships: an old
-// bee.bot backend answers `-32601`/404 to `GET /ongoing`, and "nothing in
-// progress" would be a lie — the bot may well be busy, we cannot see it.
-const pt: KanbanMessages = {
+// pt-BR rides the en bundle except for every string the "Em andamento" pane
+// renders: it ships Portuguese end to end, and an old bee.bot backend answering
+// `-32601`/404 to `GET /ongoing` must say so in Portuguese — "nothing in
+// progress" would be a lie, the bot may well be busy and we cannot see it.
+export const pt: KanbanMessages = {
   ...en,
   ongoing: {
     ...en.ongoing,
+    title: 'Em andamento',
+    subtitle: (profile, time) => `bot ${profile} · dados do kanban ao vivo, medidos às ${time}`,
+    pickBot: 'Foque a conversa de um bot para ver o que ele está fazendo.',
+    empty: 'Este bot não tem nada em andamento.',
     unavailable: 'Este bot não tem dados de andamento — o backend do bee.bot está desatualizado.',
     loadFailed: 'Não foi possível carregar o andamento deste bot.',
     retry: 'Tentar de novo',
+    groupRunning: 'Em execução',
     groupWaitingYou: 'Espera você',
     groupWaitingWork: 'Espera outro trabalho',
     noBlockReason: 'motivo não registrado',
-    noSubject: 'Sem assunto',
-    noConversation: 'Sem conversa',
-    noConversationHint: 'Cards criados antes de o card ser vinculado a uma conversa.',
+    groupQueue: 'Na fila',
+    groupDone: 'Concluídos',
     summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
       `Em execução ${running} · Parados ${blocked} · Na fila ${queue} · Prontos ${done}` +
       (delegated > 0 ? ` · ${delegated} com outro` : '') +
       (noConversation > 0 ? ` · ${noConversation} sem conversa` : ''),
+    delegatedTo: owner => (owner ? `com ${owner}` : 'sem responsável'),
+    waiting: n => `${n} ${n === 1 ? 'atividade esperando você' : 'atividades esperando você'}`,
+    needs: 'espera você',
+    stuck: 'parado',
+    dependency: 'dependência',
+    age: age => `há ${age}`,
+    noSubject: 'Sem assunto',
+    noConversation: 'Sem conversa',
+    noConversationHint: 'Cards criados antes de o card passar a guardar a conversa.',
     subjectCounts: (running, blocked, queue, done) =>
       [
         running > 0 ? `${running} em execução` : '',
