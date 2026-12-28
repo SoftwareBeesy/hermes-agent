@@ -64,9 +64,11 @@ def _make(
     conn, title: str, *, status: str = "running", assignee: str = "bee-dev",
     block_kind: str | None = None, priority: int = 0, created_at: int | None = None,
     created_by: str | None = None, completed_at: int | None = None,
+    session_id: str | None = None,
 ) -> str:
     tid = kb.create_task(
         conn, title=title, assignee=assignee, priority=priority, created_by=created_by,
+        session_id=session_id,
     )
     conn.execute(
         "UPDATE tasks SET status = ?, block_kind = ?, priority = ?, completed_at = ? WHERE id = ?",
@@ -390,3 +392,74 @@ def test_ongoing_subjects_summary_orders_live_total_name_then_null(client, conn)
     # Every row is accounted for in exactly one subject bucket.
     assert sum(sum(c.values()) for c in counts.values()) == sum(
         len(group) for group in body["groups"].values())
+
+
+# --- conversation scope -------------------------------------------------------
+
+def test_ongoing_session_scope_splits_the_focused_conversation(client, conn):
+    now = int(time.time())
+    running = _make(conn, "In conversation", status="running", session_id="S")
+    done = _make(conn, "Done in conversation", status="done", session_id="S", completed_at=now)
+    legacy = _make(conn, "Predates the link", status="running")
+    other = _make(conn, "Another conversation", status="running", session_id="T")
+    conn.commit()
+
+    # Surrounding whitespace from a query string is not a conversation id.
+    body = client.get(
+        "/api/plugins/kanban/ongoing", params={"assignee": "bee-dev", "session_id": "  S  "},
+    ).json()
+
+    assert body["scope"] == "conversation"
+    rows = {row["id"]: row for group in body["groups"].values() for row in group}
+    # Every row is still returned; the pane filters, the route never hides one.
+    assert set(rows) == {running, done, legacy, other}
+    assert rows[running]["session_id"] == "S"
+    assert rows[done]["session_id"] == "S"
+    assert rows[other]["session_id"] == "T"
+    assert rows[legacy]["session_id"] is None
+    assert body["counts"]["in_conversation"] == 2
+    assert body["counts"]["no_conversation"] == 1
+
+
+def test_ongoing_without_session_is_the_profile_readout(client, conn):
+    _make(conn, "In conversation", status="running", session_id="S")
+    _make(conn, "Predates the link", status="running")
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+
+    assert body["scope"] == "profile"
+    assert "in_conversation" not in body["counts"]
+    assert "no_conversation" not in body["counts"]
+    assert len(body["groups"]["running"]) == 2
+
+
+def test_ongoing_an_empty_session_id_reads_as_no_conversation(client, conn):
+    legacy = _make(conn, "Stored as empty, not null", status="running", session_id="")
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    row = next(row for group in body["groups"].values() for row in group if row["id"] == legacy)
+
+    assert row["session_id"] is None
+
+
+def test_ongoing_delegated_done_card_appears_in_the_creator_and_session_slice(client, conn):
+    now = int(time.time())
+    tid = _make(
+        conn, "Delegated and finished", status="done", assignee="jarvis",
+        created_by="bee-dev", session_id="S", completed_at=now - 60,
+    )
+    conn.commit()
+
+    body = client.get(
+        "/api/plugins/kanban/ongoing", params={"assignee": "bee-dev", "session_id": "S"},
+    ).json()
+    done = body["groups"]["done"]
+    row = next(r for r in done if r["id"] == tid)
+
+    assert row["session_id"] == "S"
+    assert row["origin"] == "delegated"
+    assert row["owner"] == "jarvis"
+    assert body["counts"]["in_conversation"] == 1
+    assert body["counts"]["no_conversation"] == 0

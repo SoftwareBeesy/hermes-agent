@@ -247,8 +247,15 @@ type KanbanMessages = {
     noBlockReason: string
     groupQueue: string
     groupDone: string
-    /** Header rollup: running · blocked · queue · done · delegated. */
-    summary: (running: number, blocked: number, queue: number, done: number, delegated: number) => string
+    /** Header rollup: running · blocked · queue · done · delegated · no conversation. */
+    summary: (
+      running: number,
+      blocked: number,
+      queue: number,
+      done: number,
+      delegated: number,
+      noConversation?: number
+    ) => string
     /** Owner tag on a card another bot picked up ("with <owner>" / "no owner"). */
     delegatedTo: (owner: string | null) => string
     waiting: (n: number) => string
@@ -258,6 +265,10 @@ type KanbanMessages = {
     age: (age: string) => string
     /** Bucket for rows whose title has no `[assunto]` prefix (or an empty one). */
     noSubject: string
+    /** Separate block for cards with no card↔conversation link. */
+    noConversation: string
+    /** Why those cards sit apart: they predate the card↔conversation link. */
+    noConversationHint: string
     /** Per-subject header rollup: running · blocked · queue · done (zeros skipped). */
     subjectCounts: (running: number, blocked: number, queue: number, done: number) => string
     /** Trailing line when a subject is capped: "more N". */
@@ -509,9 +520,10 @@ export const en: KanbanMessages = {
     noBlockReason: 'no reason recorded',
     groupQueue: 'Queued',
     groupDone: 'Done',
-    summary: (running, blocked, queue, done, delegated) =>
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
       `Running ${running} · Blocked ${blocked} · Queued ${queue} · Done ${done}` +
-      (delegated > 0 ? ` · ${delegated} with ${delegated === 1 ? 'another' : 'others'}` : ''),
+      (delegated > 0 ? ` · ${delegated} with ${delegated === 1 ? 'another' : 'others'}` : '') +
+      (noConversation > 0 ? ` · ${noConversation} with no conversation` : ''),
     delegatedTo: owner => (owner ? `with ${owner}` : 'no owner'),
     waiting: n => `${n} ${n === 1 ? 'activity waiting on you' : 'activities waiting on you'}`,
     needs: 'waiting on you',
@@ -519,6 +531,8 @@ export const en: KanbanMessages = {
     dependency: 'dependency',
     age: age => `for ${age}`,
     noSubject: 'No subject',
+    noConversation: 'No conversation',
+    noConversationHint: 'Cards created before cards were linked to a conversation.',
     subjectCounts: (running, blocked, queue, done) =>
       [
         running > 0 ? `${running} running` : '',
@@ -772,9 +786,10 @@ const ja: KanbanMessages = {
     noBlockReason: '理由は未記録',
     groupQueue: '待機中',
     groupDone: '完了',
-    summary: (running, blocked, queue, done, delegated) =>
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
       `実行中 ${running} · ブロック ${blocked} · 待機 ${queue} · 完了 ${done}` +
-      (delegated > 0 ? ` · 他 ${delegated} 件と` : ''),
+      (delegated > 0 ? ` · 他 ${delegated} 件と` : '') +
+      (noConversation > 0 ? ` · 会話なし ${noConversation}` : ''),
     delegatedTo: owner => (owner ? `${owner} と` : '担当なし'),
     waiting: n => `${n} 件の作業があなたを待っています`,
     needs: 'あなた待ち',
@@ -782,6 +797,8 @@ const ja: KanbanMessages = {
     dependency: '依存待ち',
     age: age => `${age} 前`,
     noSubject: '件名なし',
+    noConversation: '会話なし',
+    noConversationHint: 'カードと会話が紐づく前に作られたカードです。',
     subjectCounts: (running, blocked, queue, done) =>
       [
         running > 0 ? `${running} 実行中` : '',
@@ -1032,9 +1049,10 @@ const zh: KanbanMessages = {
     noBlockReason: '未记录原因',
     groupQueue: '排队中',
     groupDone: '已完成',
-    summary: (running, blocked, queue, done, delegated) =>
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
       `运行中 ${running} · 受阻 ${blocked} · 排队 ${queue} · 完成 ${done}` +
-      (delegated > 0 ? ` · 另有 ${delegated} 项` : ''),
+      (delegated > 0 ? ` · 另有 ${delegated} 项` : '') +
+      (noConversation > 0 ? ` · 无对话 ${noConversation}` : ''),
     delegatedTo: owner => (owner ? `由 ${owner}` : '无负责人'),
     waiting: n => `${n} 项作业正在等待你`,
     needs: '等待你',
@@ -1042,6 +1060,8 @@ const zh: KanbanMessages = {
     dependency: '依赖等待',
     age: age => `${age} 前`,
     noSubject: '无主题',
+    noConversation: '无对话',
+    noConversationHint: '这些卡片创建于卡片与对话关联之前。',
     subjectCounts: (running, blocked, queue, done) =>
       [
         running > 0 ? `${running} 运行中` : '',
@@ -1292,9 +1312,10 @@ const zhHant: KanbanMessages = {
     noBlockReason: '未記錄原因',
     groupQueue: '排隊中',
     groupDone: '已完成',
-    summary: (running, blocked, queue, done, delegated) =>
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
       `執行中 ${running} · 受阻 ${blocked} · 排隊 ${queue} · 完成 ${done}` +
-      (delegated > 0 ? ` · 另有 ${delegated} 項` : ''),
+      (delegated > 0 ? ` · 另有 ${delegated} 項` : '') +
+      (noConversation > 0 ? ` · 無對話 ${noConversation}` : ''),
     delegatedTo: owner => (owner ? `由 ${owner}` : '無負責人'),
     waiting: n => `${n} 項作業正在等待你`,
     needs: '等待你',
@@ -1302,6 +1323,8 @@ const zhHant: KanbanMessages = {
     dependency: '依賴等待',
     age: age => `${age} 前`,
     noSubject: '無主題',
+    noConversation: '無對話',
+    noConversationHint: '這些卡片建立於卡片與對話關聯之前。',
     subjectCounts: (running, blocked, queue, done) =>
       [
         running > 0 ? `${running} 執行中` : '',
@@ -1329,6 +1352,12 @@ const pt: KanbanMessages = {
     groupWaitingWork: 'Espera outro trabalho',
     noBlockReason: 'motivo não registrado',
     noSubject: 'Sem assunto',
+    noConversation: 'Sem conversa',
+    noConversationHint: 'Cards criados antes de o card ser vinculado a uma conversa.',
+    summary: (running, blocked, queue, done, delegated, noConversation = 0) =>
+      `Em execução ${running} · Parados ${blocked} · Na fila ${queue} · Prontos ${done}` +
+      (delegated > 0 ? ` · ${delegated} com outro` : '') +
+      (noConversation > 0 ? ` · ${noConversation} sem conversa` : ''),
     subjectCounts: (running, blocked, queue, done) =>
       [
         running > 0 ? `${running} em execução` : '',

@@ -1,6 +1,6 @@
 import type * as HermesSdk from '@hermes/plugin-sdk'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { OngoingPayload, OngoingRow } from './api'
@@ -16,6 +16,11 @@ const mocks = vi.hoisted(() => ({
     get: () => string
     listen: (listener: () => void) => () => void
     set: (value: string) => void
+  },
+  focusedSession: null as null | {
+    get: () => null | string
+    listen: (listener: () => void) => () => void
+    set: (value: null | string) => void
   }
 }))
 
@@ -23,12 +28,17 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const original = await importOriginal<typeof HermesSdk>()
   const { atom } = await import('nanostores')
   const focusedProfile = atom('')
+  const focusedSession = atom<null | string>(null)
 
   mocks.focusedProfile = focusedProfile
+  mocks.focusedSession = focusedSession
 
   return {
     ...original,
-    host: { ...original.host, state: { ...original.host.state, focusedSessionProfile: focusedProfile } }
+    host: {
+      ...original.host,
+      state: { ...original.host.state, focusedSessionId: focusedSession, focusedSessionProfile: focusedProfile }
+    }
   }
 })
 
@@ -40,7 +50,13 @@ vi.mock('./api', async () => {
   return {
     $pendingOpenTask: atom(null),
     fetchOngoing: mocks.fetchOngoing,
-    ongoingKey: (scope: string, profile: string) => ['kanban', 'ongoing', scope, profile],
+    ongoingKey: (scope: string, profile: string, sessionId?: null | string) => [
+      'kanban',
+      'ongoing',
+      scope,
+      profile,
+      sessionId || 'all'
+    ],
     useKanbanScope: () => 'local'
   }
 })
@@ -134,6 +150,7 @@ describe('buildBotOngoing', () => {
       blocked: 3,
       delegated: 0,
       done: 0,
+      no_conversation: 0,
       queue: 1,
       running: 1,
       waiting: 2,
@@ -197,6 +214,41 @@ describe('buildBotOngoing', () => {
     expect(model.blocked).toEqual([])
     expect(model.queue).toEqual([])
   })
+
+  it('scopes the subject groups to the focused conversation and splits legacy cards', () => {
+    const model = buildBotOngoing(
+      payload({
+        running: [
+          row({ id: 'mine', title: 'Mine', status: 'running', session_id: 'S' }),
+          row({ id: 'theirs', title: 'Theirs', status: 'running', session_id: 'T' }),
+          row({ id: 'legacy', title: 'Legacy', status: 'running' })
+        ]
+      }),
+      'S'
+    )
+
+    expect(model.running.map(item => item.id)).toEqual(['mine'])
+    expect(model.noConversation.map(item => item.id)).toEqual(['legacy'])
+    expect(model.counts.no_conversation).toBe(1)
+    expect(model.total).toBe(2)
+  })
+
+  it('keeps every row and no legacy block when no conversation is focused', () => {
+    const model = buildBotOngoing(
+      payload({
+        running: [
+          row({ id: 'mine', status: 'running', session_id: 'S' }),
+          row({ id: 'theirs', status: 'running', session_id: 'T' }),
+          row({ id: 'legacy', status: 'running' })
+        ]
+      })
+    )
+
+    expect(model.running.map(item => item.id).sort()).toEqual(['legacy', 'mine', 'theirs'])
+    expect(model.noConversation).toEqual([])
+    expect(model.counts.no_conversation).toBe(0)
+    expect(model.total).toBe(3)
+  })
 })
 
 describe('needsYou / ongoingTone', () => {
@@ -234,15 +286,17 @@ describe('the Em andamento row age', () => {
   beforeEach(() => {
     mocks.fetchOngoing.mockReset()
     mocks.focusedProfile?.set('')
+    mocks.focusedSession?.set(null)
   })
 
   afterEach(() => {
     cleanup()
   })
 
-  function renderPane(data: OngoingPayload) {
+  function renderPane(data: OngoingPayload, sessionId: null | string = null) {
     mocks.fetchOngoing.mockResolvedValue(data)
     mocks.focusedProfile!.set('bee-dev')
+    mocks.focusedSession!.set(sessionId)
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
     return render(
@@ -472,6 +526,68 @@ describe('the Em andamento row age', () => {
   })
 })
 
+describe('the Em andamento conversation scope', () => {
+  beforeEach(() => {
+    mocks.fetchOngoing.mockReset()
+    mocks.focusedProfile?.set('')
+    mocks.focusedSession?.set(null)
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('shows only the focused conversation, moves legacy cards apart, and re-reads on focus move', async () => {
+    const bySession: Record<string, OngoingPayload> = {
+      S: payload({
+        running: [
+          row({ id: 'mine', title: 'Mine', status: 'running', session_id: 'S' }),
+          row({ id: 'theirs', title: 'Theirs', status: 'running', session_id: 'T' }),
+          row({ id: 'legacy', title: 'Legacy', status: 'running' })
+        ]
+      }),
+      T: payload({
+        running: [
+          row({ id: 'theirs', title: 'Theirs', status: 'running', session_id: 'T' }),
+          row({ id: 'other', title: 'Other', status: 'running', session_id: 'Z' })
+        ]
+      })
+    }
+
+    mocks.fetchOngoing.mockImplementation(async (_assignee: string, sessionId?: null | string) => {
+      return bySession[sessionId ?? '']
+    })
+    mocks.focusedProfile!.set('bee-dev')
+    mocks.focusedSession!.set('S')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <OngoingPane />
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByText('Mine')).toBeTruthy()
+    expect(mocks.fetchOngoing).toHaveBeenLastCalledWith('bee-dev', 'S')
+    expect(screen.queryByText('Theirs')).toBeNull()
+    expect(screen.queryByText('Other')).toBeNull()
+    expect(screen.getByTestId('ongoing-no-conversation').textContent).toContain('Legacy')
+    expect(screen.getByTestId('ongoing-summary').textContent).toBe(en.ongoing.summary(1, 0, 0, 0, 0, 1))
+
+    act(() => {
+      mocks.focusedSession!.set('T')
+    })
+
+    expect(await screen.findByText('Theirs')).toBeTruthy()
+    expect(mocks.fetchOngoing).toHaveBeenLastCalledWith('bee-dev', 'T')
+    expect(screen.queryByText('Mine')).toBeNull()
+    expect(screen.queryByText('Legacy')).toBeNull()
+    expect(screen.queryByText('Other')).toBeNull()
+    expect(screen.queryByTestId('ongoing-no-conversation')).toBeNull()
+    expect(screen.getByTestId('ongoing-summary').textContent).toBe(en.ongoing.summary(1, 0, 0, 0, 0, 0))
+  })
+})
+
 describe('subjectOfTitle', () => {
   it('takes the first bracketed prefix only, stripped and capped', () => {
     expect(subjectOfTitle('[kit] deploy the panel')).toBe('kit')
@@ -552,15 +668,17 @@ describe('the Em andamento subject pane', () => {
   beforeEach(() => {
     mocks.fetchOngoing.mockReset()
     mocks.focusedProfile?.set('')
+    mocks.focusedSession?.set(null)
   })
 
   afterEach(() => {
     cleanup()
   })
 
-  function renderPane(data: OngoingPayload) {
+  function renderPane(data: OngoingPayload, sessionId: null | string = null) {
     mocks.fetchOngoing.mockResolvedValue(data)
     mocks.focusedProfile!.set('bee-dev')
+    mocks.focusedSession!.set(sessionId)
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
     return render(

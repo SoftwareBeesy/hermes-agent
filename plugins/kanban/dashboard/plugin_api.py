@@ -179,6 +179,10 @@ _CARD_SUMMARY_PREVIEW_CHARS = 200
 def _task_dict(task: kanban_db.Task, *, latest_summary: Optional[str] = None,
                current_run_started_at: Optional[int] = None) -> dict[str, Any]:
     d = asdict(task)
+    # The card↔conversation link reads as an absent link (null), never as an
+    # empty id the pane would have to special-case.
+    if not d.get("session_id"):
+        d["session_id"] = None
     # Derived age metrics so the UI can colour stale cards without client deltas.
     try:
         d["age"] = kanban_db.task_age(task)
@@ -490,8 +494,16 @@ def _ongoing_done_tasks(conn: sqlite3.Connection, assignee: str, done_since: int
     return [kanban_db.Task.from_row(r) for r in rows]
 
 
-def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
-    """Group one bot's live tasks across every board (or one), plus 24 h of done; read-only."""
+def _collect_ongoing(assignee: str, board: Optional[str],
+                     session_id: Optional[str] = None) -> dict[str, Any]:
+    """Group one bot's live tasks across every board (or one), plus 24 h of done; read-only.
+
+    With ``session_id`` (the focused conversation) the payload reports
+    ``scope="conversation"`` and splits the returned rows into
+    ``counts.in_conversation`` / ``counts.no_conversation``; every row is still
+    returned so the pane can render legacy cards separately. Without it the
+    readout is the profile-wide one (``scope="profile"``).
+    """
     if board:
         metas = [kanban_db.read_board_metadata(_resolve_board(board))]
     else:
@@ -554,13 +566,20 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
         "delegated": sum(
             1 for key in ("running", "blocked", "queue") for d in groups[key] if d.get("origin") == "delegated"),
     }
-    return {"now": now, "assignee": assignee, "boards": boards, "groups": groups,
+    scope = "conversation" if session_id else "profile"
+    if session_id:
+        counts["in_conversation"] = sum(
+            1 for group in groups.values() for d in group if d.get("session_id") == session_id)
+        counts["no_conversation"] = sum(
+            1 for group in groups.values() for d in group if not d.get("session_id"))
+    return {"now": now, "assignee": assignee, "scope": scope, "boards": boards, "groups": groups,
             "subjects": _subjects_summary(groups), "counts": counts}
 
 
 @router.get("/ongoing")
 def get_ongoing(
     assignee: Optional[str] = Query(None, description="Hermes profile whose activities to list"),
+    session_id: Optional[str] = Query(None, description="Focused conversation; scopes the pane and splits legacy cards"),
     board: Optional[str] = _BOARD_Q,
 ):
     """One bot's in-flight activities; ``blocked`` rows say what they wait on and why.
@@ -568,12 +587,15 @@ def get_ongoing(
     Each row carries ``subject`` (its title's first ``[assunto]`` prefix, or null);
     ``subjects`` lists those counts in pane order. Operator waits lead, then
     work/unknown (oldest block first); the two ``counts.waiting_*`` sum to
-    ``len(groups.blocked)``."""
+    ``len(groups.blocked)``. Passing ``session_id`` keeps every row but adds
+    ``counts.in_conversation`` / ``counts.no_conversation`` for the focused
+    conversation and the cards that predate the card↔conversation link."""
     assignee = (assignee or "").strip()
     if not assignee:
         raise HTTPException(status_code=400, detail="assignee is required")
+    session_id = (session_id or "").strip() or None
     with _errors_to_500("ongoing failed"):
-        return _collect_ongoing(assignee, board)
+        return _collect_ongoing(assignee, board, session_id)
 
 
 # --- GET /tasks/:id ---------------------------------------------------------

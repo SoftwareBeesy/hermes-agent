@@ -33,6 +33,11 @@ const mocks = vi.hoisted(() => ({
     listen: (listener: () => void) => () => void
     set: (value: string) => void
   },
+  focusedSession: null as null | {
+    get: () => null | string
+    listen: (listener: () => void) => () => void
+    set: (value: null | string) => void
+  },
   navigate: vi.fn(),
   paneVisibility: vi.fn<(id: string) => unknown>(),
   pendingOpenTask: null as null | {
@@ -46,8 +51,10 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
   const original = await importOriginal<typeof HermesSdk>()
   const { atom } = await import('nanostores')
   const focusedProfile = atom('')
+  const focusedSession = atom<null | string>(null)
 
   mocks.focusedProfile = focusedProfile
+  mocks.focusedSession = focusedSession
 
   return {
     ...original,
@@ -58,7 +65,11 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
         return mocks.paneVisibility as typeof original.host.paneVisibility
       },
       navigate: mocks.navigate,
-      state: { ...original.host.state, focusedSessionProfile: focusedProfile },
+      state: {
+        ...original.host.state,
+        focusedSessionId: focusedSession,
+        focusedSessionProfile: focusedProfile
+      },
       undismissPane: mocks.undismissPane
     }
   }
@@ -78,8 +89,8 @@ vi.mock('./api', () => {
     boardKey: () => ['kanban', 'board'],
     fetchBoard: vi.fn(),
     fetchOngoing: mocks.fetchOngoing,
-    ongoingKey: (scope: string, profile: string, board?: string) =>
-      ['kanban', 'ongoing', scope, profile, board ?? 'all'] as const,
+    ongoingKey: (scope: string, profile: string, sessionId?: null | string, board?: string) =>
+      ['kanban', 'ongoing', scope, profile, sessionId || 'all', board ?? 'all'] as const,
     useKanbanScope: () => 'local'
   }
 })
@@ -169,6 +180,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.paneVisibility = vi.fn<(id: string) => unknown>()
   mocks.focusedProfile!.set('')
+  mocks.focusedSession!.set(null)
   mocks.pendingOpenTask!.set(null)
 })
 
@@ -328,13 +340,13 @@ describe('the Em andamento pane data', () => {
     renderPane()
 
     expect(await screen.findByText('Alpha work')).toBeTruthy()
-    expect(mocks.fetchOngoing).toHaveBeenCalledWith('bee-dev')
+    expect(mocks.fetchOngoing).toHaveBeenCalledWith('bee-dev', null)
 
     act(() => mocks.focusedProfile!.set('jarvis'))
 
     expect(await screen.findByText('Beta work')).toBeTruthy()
     expect(screen.queryByText('Alpha work')).toBeNull()
-    expect(mocks.fetchOngoing).toHaveBeenCalledWith('jarvis')
+    expect(mocks.fetchOngoing).toHaveBeenCalledWith('jarvis', null)
   })
 
   it('asks for a bot when no chat is focused', () => {
