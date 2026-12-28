@@ -99,5 +99,23 @@
   "achados": [],
   "corpo_inteiro_len": 1467,
   "corte": 1300
+ },
+ {
+  "card": "cardtxt3-bom-titulo-markdown",
+  "title": "Relatorio do quadro em CSV assinado",
+  "body": "## O que fica pronto: o relatorio do quadro sai em CSV assinado",
+  "achados": [],
+  "corpo_inteiro_len": 63,
+  "corte": 63
+ },
+ {
+  "card": "cardtxt3-ruim-entrega-solta",
+  "title": "Envio do lote de retorno para o banco",
+  "body": "Entrega em 3 dias depois da aprovacao do desenho.",
+  "achados": [
+   "sem_entrega"
+  ],
+  "corpo_inteiro_len": 49,
+  "corte": 49
  }
 ]

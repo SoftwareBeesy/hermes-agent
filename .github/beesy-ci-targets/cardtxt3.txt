@@ -1,0 +1,5 @@
+# CARDTXT3 — régua de ENTREGA completa: título markdown conta, `Entrega.` conta,
+# `entrega` solta não; guarda no _cmd_create contra detector quebrado.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_card_texto.py
+tests/tools/test_kanban_create_aviso_texto.py
