@@ -8,7 +8,8 @@
  *  - it rides the Scheduled jobs tab strip (`dock: { pane:
  *    'hermes-bots:routines', pos: 'center', enforce: true }`), never a fresh
  *    right-edge column;
- *  - entering Bot Mode drops a remembered Close once, on entry only;
+ *  - entering Bot Mode drops a remembered Close AND fronts the tab once, on
+ *    entry only;
  *  - a desktop without `paneVisibility` keeps the pane always on, docked to the
  *    workspace's right edge (narrow, documented fallback);
  *  - disabling the plugin stops the visibility listener.
@@ -44,6 +45,7 @@ const mocks = vi.hoisted(() => ({
     get: () => null | { board: string; id: string }
     set: (value: null | { board: string; id: string }) => void
   },
+  revealPane: vi.fn(),
   undismissPane: vi.fn()
 }))
 
@@ -70,6 +72,7 @@ vi.mock('@hermes/plugin-sdk', async importOriginal => {
         focusedSessionId: focusedSession,
         focusedSessionProfile: focusedProfile
       },
+      revealPane: mocks.revealPane,
       undismissPane: mocks.undismissPane
     }
   }
@@ -211,7 +214,7 @@ describe('the Em andamento pane', () => {
     harness.dispose()
   })
 
-  it('drops a remembered Close on entering Bot Mode, once per entry', async () => {
+  it('drops a remembered Close and fronts the tab on entering Bot Mode, once per entry', async () => {
     const store = paneStores()
     const harness = recordingContext()
 
@@ -221,12 +224,15 @@ describe('the Em andamento pane', () => {
 
     expect(mocks.undismissPane).toHaveBeenCalledTimes(1)
     expect(mocks.undismissPane).toHaveBeenCalledWith('kanban:ongoing')
+    expect(mocks.revealPane).toHaveBeenCalledTimes(1)
+    expect(mocks.revealPane).toHaveBeenCalledWith('kanban:ongoing')
 
     store('hermes-bots:pane').set(false)
     store('hermes-bots:pane').set(true)
     await settle()
 
     expect(mocks.undismissPane).toHaveBeenCalledTimes(2)
+    expect(mocks.revealPane).toHaveBeenCalledTimes(2)
 
     harness.dispose()
   })
@@ -277,6 +283,7 @@ describe('the Em andamento pane', () => {
 
     expect(pane.data!.dock).toEqual({ pane: 'workspace', pos: 'center', enforce: true })
     expect(mocks.undismissPane).toHaveBeenCalledWith('kanban:ongoing')
+    expect(mocks.revealPane).toHaveBeenCalledWith('kanban:ongoing')
 
     harness.dispose()
   })
