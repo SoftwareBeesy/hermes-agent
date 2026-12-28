@@ -1,0 +1,5 @@
+# ADOPTRETRY1 — worker espera o dono no `worker.adopt` em vez de morrer no primeiro tropeço.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/agent/test_worker_adopt_startup_wait.py
+tests/hermes_cli/test_gateway_runtime_multiplexer_slow.py
+tests/agent/test_worker_rpc_connection_reuse.py

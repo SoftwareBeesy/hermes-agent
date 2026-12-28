@@ -409,7 +409,10 @@ def execute(frame, channel):
     from hermes_scope import LOCAL_OWNER, LOCAL_TENANT, Fence, Scope, push_state
     push_state(scope=Scope(LOCAL_TENANT, frame['home'], LOCAL_OWNER).for_turn(
         scope['session_id'], scope['execution_id'], Fence(scope['epoch'], scope['generation'])))
-    rpc = WorkerRPC(frame['home'])
+    # The controls reader starts before adoption so a Stop (or the owner's EOF) ends a startup wait
+    # immediately; approval registration still happens after the worker's policy is restored.
+    controls = WorkerControls(channel, frame['route'])
+    rpc = WorkerRPC(frame['home'], should_stop=controls.stopped.is_set)
     adopted = rpc('worker.adopt', **{k: v for k, v in scope.items() if k != 'epoch'})
     if adopted['owner_epoch'] != scope['epoch']:
         raise RuntimeError('stale_epoch')
@@ -432,7 +435,6 @@ def execute(frame, channel):
     os.environ['HERMES_GATEWAY_SESSION'] = '1'
     from gateway.session_worker_construct import checkpoint_agent_kwargs, construct_kwargs, routing_agent_kwargs
     construct = {'ephemeral_system_prompt': policy.skills_prompt, **construct_kwargs(frame)}
-    controls = WorkerControls(channel, frame['route'])
     register_gateway_notify(frame['route'], controls.approval)
     agent = None
     turn_done = threading.Event()  # ends forward_activity
