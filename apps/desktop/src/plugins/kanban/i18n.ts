@@ -240,7 +240,11 @@ type KanbanMessages = {
     loadFailed?: string
     retry?: string
     groupRunning: string
-    groupBlocked: string
+    /** Two "stopped" subsections: waits on a person vs. waits on other work. */
+    groupWaitingYou: string
+    groupWaitingWork: string
+    /** Shown on a stopped line whose latest block event carried no reason. */
+    noBlockReason: string
     groupQueue: string
     groupDone: string
     /** Header rollup: running · blocked · queue · done · delegated. */
@@ -494,7 +498,9 @@ export const en: KanbanMessages = {
     loadFailed: 'Could not load this bot’s progress.',
     retry: 'Try again',
     groupRunning: 'Running',
-    groupBlocked: 'Blocked',
+    groupWaitingYou: 'Waiting on you',
+    groupWaitingWork: 'Waiting on other work',
+    noBlockReason: 'no reason recorded',
     groupQueue: 'Queued',
     groupDone: 'Done',
     summary: (running, blocked, queue, done, delegated) =>
@@ -744,7 +750,9 @@ const ja: KanbanMessages = {
     pickBot: 'ボットのチャットを開くと、その作業が表示されます。',
     empty: 'このボットに進行中の作業はありません。',
     groupRunning: '実行中',
-    groupBlocked: 'ブロック中',
+    groupWaitingYou: 'あなた待ち',
+    groupWaitingWork: '他の作業待ち',
+    noBlockReason: '理由は未記録',
     groupQueue: '待機中',
     groupDone: '完了',
     summary: (running, blocked, queue, done, delegated) =>
@@ -991,7 +999,9 @@ const zh: KanbanMessages = {
     pickBot: '聚焦一个机器人聊天以查看它在做什么。',
     empty: '此机器人没有进行中的作业。',
     groupRunning: '运行中',
-    groupBlocked: '受阻',
+    groupWaitingYou: '等待你',
+    groupWaitingWork: '等待其他作业',
+    noBlockReason: '未记录原因',
     groupQueue: '排队中',
     groupDone: '已完成',
     summary: (running, blocked, queue, done, delegated) =>
@@ -1238,7 +1248,9 @@ const zhHant: KanbanMessages = {
     pickBot: '聚焦一個機器人聊天以查看它在做什麼。',
     empty: '此機器人沒有進行中的作業。',
     groupRunning: '執行中',
-    groupBlocked: '受阻',
+    groupWaitingYou: '等待你',
+    groupWaitingWork: '等待其他作業',
+    noBlockReason: '未記錄原因',
     groupQueue: '排隊中',
     groupDone: '已完成',
     summary: (running, blocked, queue, done, delegated) =>
@@ -1262,7 +1274,10 @@ const pt: KanbanMessages = {
     ...en.ongoing,
     unavailable: 'Este bot não tem dados de andamento — o backend do bee.bot está desatualizado.',
     loadFailed: 'Não foi possível carregar o andamento deste bot.',
-    retry: 'Tentar de novo'
+    retry: 'Tentar de novo',
+    groupWaitingYou: 'Espera você',
+    groupWaitingWork: 'Espera outro trabalho',
+    noBlockReason: 'motivo não registrado'
   }
 }
 

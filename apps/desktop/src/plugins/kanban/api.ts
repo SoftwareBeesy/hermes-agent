@@ -65,6 +65,15 @@ export interface OngoingRow extends KanbanTask {
   origin?: 'delegated' | 'own'
   /** Assignee of the row (the delegated bot), null when nobody owns it. */
   owner?: null | string
+  /** Written reason on the card's latest `blocked` event, or null when none was
+   *  recorded (the pane says so rather than inventing one). */
+  block_reason?: null | string
+  /** Unix seconds of that same `blocked` event — the age of the block. */
+  block_reason_at?: null | number
+  /** Server-side classification of what the block waits on: `operator` (a
+   *  person's input/capability), `work` (a dependency/other work), or
+   *  `unknown` (untyped stall, shown with work). */
+  while_waiting?: 'operator' | 'work' | 'unknown'
 }
 
 /** `GET /ongoing` payload: one bot's work grouped by urgency, plus the cards it
@@ -72,7 +81,16 @@ export interface OngoingRow extends KanbanTask {
 export interface OngoingPayload {
   assignee: string
   boards: OngoingBoard[]
-  counts: { blocked: number; done: number; delegated: number; queue: number; running: number; waiting: number }
+  counts: {
+    blocked: number
+    done: number
+    delegated: number
+    queue: number
+    running: number
+    waiting: number
+    waiting_operator: number
+    waiting_work: number
+  }
   groups: { blocked: OngoingRow[]; done: OngoingRow[]; queue: OngoingRow[]; running: OngoingRow[] }
   now: number
 }

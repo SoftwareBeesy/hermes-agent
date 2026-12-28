@@ -400,12 +400,24 @@ _ONGOING_RUNNING_RANK = {"running": 0, "review": 1}
 _ONGOING_DONE_WINDOW_SECONDS = 86_400
 
 
-def _blocked_rank(block_kind: Optional[str]) -> int:
-    """A human decision first, a generic stall next, a dependency (other work,
-    not you) last — the same order the old front view used."""
-    if block_kind in ("needs_input", "capability"):
-        return 0
-    return 2 if block_kind == "dependency" else 1
+def _block_reason(payload: Any) -> Optional[str]:
+    try:
+        data = json.loads(payload) if isinstance(payload, str) else payload
+        reason = data.get("reason") if isinstance(data, dict) else None
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(reason, str) or not reason.strip():
+        return None
+    reason = " ".join(reason.split())
+    boundary = reason.rfind(" ", 0, 160)
+    return reason if len(reason) <= 160 else reason[: boundary if boundary > 0 else 160]
+
+
+def _latest_block_events(conn: sqlite3.Connection, task_ids: list[str]) -> dict[str, dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT task_id, created_at, payload FROM task_events WHERE kind = 'blocked' "
+        f"AND task_id IN ({_placeholders(task_ids)}) ORDER BY created_at DESC, id DESC", tuple(task_ids)).fetchall()
+    return {r["task_id"]: {"at": r["created_at"], "reason": _block_reason(r["payload"])} for r in reversed(rows)}
 
 
 def _ongoing_bucket(status: str) -> str:
@@ -417,8 +429,7 @@ def _ongoing_bucket(status: str) -> str:
 
 
 def _ongoing_live_tasks(conn: sqlite3.Connection, assignee: str) -> list[kanban_db.Task]:
-    """Live tasks the bot owns OR delegated: ``assignee`` or ``created_by`` is
-    the profile. One row per task even when both match; dispatch order kept."""
+    """Live tasks the bot owns OR delegated; one row per task, dispatch order kept."""
     wanted = kanban_db._canonical_assignee(assignee) or assignee
     rows = conn.execute(
         "SELECT * FROM tasks WHERE (assignee = ? OR created_by = ?) AND status != 'archived' "
@@ -429,9 +440,7 @@ def _ongoing_live_tasks(conn: sqlite3.Connection, assignee: str) -> list[kanban_
 
 
 def _ongoing_done_tasks(conn: sqlite3.Connection, assignee: str, done_since: int) -> list[kanban_db.Task]:
-    """Cards the bot finished since ``done_since``: ``assignee`` or ``created_by``
-    is the profile, ``status = 'done'``, ``completed_at`` at/after the cutoff.
-    Newest completion first. ``archived`` can never match ``status = 'done'``."""
+    """Cards the bot finished since ``done_since``, newest completion first."""
     wanted = kanban_db._canonical_assignee(assignee) or assignee
     rows = conn.execute(
         "SELECT * FROM tasks WHERE (assignee = ? OR created_by = ?) AND status = 'done' "
@@ -443,14 +452,11 @@ def _ongoing_done_tasks(conn: sqlite3.Connection, assignee: str, done_since: int
 
 
 def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
-    """Group one bot's live tasks across every board (or one, when ``board`` is
-    given), plus the cards it completed in the last 24 h. Each board gets its own
-    short-lived connection; nothing is written."""
+    """Group one bot's live tasks across every board (or one), plus 24 h of done; read-only."""
     if board:
         metas = [kanban_db.read_board_metadata(_resolve_board(board))]
     else:
         metas = kanban_db.list_boards(include_archived=False)
-
     now = int(time.time())
     done_since = now - _ONGOING_DONE_WINDOW_SECONDS
     boards: list[dict[str, str]] = []
@@ -468,17 +474,7 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
                 continue
             run_starts = kanban_db.current_run_started_ats(conn, [task.id for task in live])
             blocked_ids = [task.id for task in live if task.status == "blocked"]
-            blocked_at: dict[str, int] = {}
-            if blocked_ids:
-                blocked_at = {
-                    row["task_id"]: row["ts"]
-                    for row in conn.execute(
-                        "SELECT task_id, MAX(created_at) AS ts FROM task_events "
-                        f"WHERE kind = 'blocked' AND task_id IN ({_placeholders(blocked_ids)}) "
-                        "GROUP BY task_id",
-                        tuple(blocked_ids),
-                    ).fetchall()
-                }
+            block_events = _latest_block_events(conn, blocked_ids) if blocked_ids else {}
             for task in live:
                 row = _task_dict(task, current_run_started_at=run_starts.get(task.id))
                 row["board"] = slug
@@ -486,7 +482,12 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
                 row["owner"] = task.assignee
                 row["origin"] = "own" if task.assignee == wanted else "delegated"
                 if task.status == "blocked":
-                    row["blocked_at"] = blocked_at.get(task.id)
+                    event = block_events.get(task.id) or {}
+                    row["blocked_at"] = row["block_reason_at"] = event.get("at")
+                    row["block_reason"] = event.get("reason")
+                    row["while_waiting"] = (
+                        "operator" if task.block_kind in ("needs_input", "capability")
+                        else "work" if task.block_kind == "dependency" else "unknown")
                 groups[_ongoing_bucket(task.status)].append(row)
             for task in done:
                 row = _task_dict(task)
@@ -495,14 +496,9 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
                 row["owner"] = task.assignee
                 row["origin"] = "own" if task.assignee == wanted else "delegated"
                 groups["done"].append(row)
-
-    # Urgency order across boards. Running before review; blocked by kind with the
-    # oldest first; the queue keeps list_tasks' dispatch order (priority DESC,
-    # created_at ASC) per board. Done is recency, newest completion first.
-    groups["running"].sort(
-        key=lambda d: (_ONGOING_RUNNING_RANK.get(d["status"], 9), d.get("created_at") or 0, d["id"]))
-    groups["blocked"].sort(
-        key=lambda d: (_blocked_rank(d.get("block_kind")), d.get("created_at") or 0, d["id"]))
+    # Urgency order: running, then operator waits, other work, queue, newest done.
+    groups["running"].sort(key=lambda d: (_ONGOING_RUNNING_RANK.get(d["status"], 9), d.get("created_at") or 0, d["id"]))
+    groups["blocked"].sort(key=lambda d: (d["while_waiting"] != "operator", d.get("blocked_at") or d.get("created_at") or 0, d["id"]))
     groups["done"].sort(key=lambda d: (d.get("completed_at") or 0, d["id"]), reverse=True)
 
     counts = {
@@ -511,8 +507,9 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
         "queue": len(groups["queue"]),
         "done": len(groups["done"]),
         "waiting": sum(1 for d in groups["blocked"] if d.get("block_kind") != "dependency"),
-        # Delegated stays the count of live rows the bot created for others — the
-        # recent-done group is history and does not change what that number means.
+        "waiting_operator": sum(1 for d in groups["blocked"] if d.get("while_waiting") == "operator"),
+        "waiting_work": sum(1 for d in groups["blocked"] if d.get("while_waiting") != "operator"),
+        # Live rows the bot created for others; recent-done is history.
         "delegated": sum(
             1 for key in ("running", "blocked", "queue") for d in groups[key] if d.get("origin") == "delegated"),
     }
@@ -524,7 +521,10 @@ def get_ongoing(
     assignee: Optional[str] = Query(None, description="Hermes profile whose activities to list"),
     board: Optional[str] = _BOARD_Q,
 ):
-    """One bot's in-flight activities across every board; ``board`` narrows it."""
+    """One bot's in-flight activities; ``blocked`` rows say what they wait on and why.
+
+    Operator waits lead, then work/unknown (oldest block first); the two
+    ``counts.waiting_*`` sum to ``len(groups.blocked)``."""
     assignee = (assignee or "").strip()
     if not assignee:
         raise HTTPException(status_code=400, detail="assignee is required")

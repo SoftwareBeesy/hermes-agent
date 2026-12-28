@@ -63,7 +63,7 @@ const payload = (groups: Partial<OngoingPayload['groups']>, over: Partial<Ongoin
   assignee: 'bee-dev',
   boards: [{ slug: 'default', name: 'Default' }],
   groups: { blocked: [], done: [], queue: [], running: [], ...groups },
-  counts: { blocked: 0, delegated: 0, done: 0, queue: 0, running: 0, waiting: 0 },
+  counts: { blocked: 0, delegated: 0, done: 0, queue: 0, running: 0, waiting: 0, waiting_operator: 0, waiting_work: 0 },
   ...over
 })
 
@@ -82,19 +82,25 @@ describe('buildBotOngoing', () => {
     expect(model.running.map(t => t.id)).toEqual(['run-old', 'run-new', 'rev'])
   })
 
-  it('orders blocked: human decision, then a generic stall, dependency last — oldest first', () => {
+  it('orders blocked: operator waits first, then other work — oldest block first', () => {
     const model = buildBotOngoing(
       payload({
         blocked: [
-          row({ id: 'dep', status: 'blocked', block_kind: 'dependency', created_at: 10 }),
-          row({ id: 'stall', status: 'blocked', block_kind: null, created_at: 50 }),
-          row({ id: 'needs', status: 'blocked', block_kind: 'needs_input', created_at: 200 }),
-          row({ id: 'cap', status: 'blocked', block_kind: 'capability', created_at: 100 })
+          row({ id: 'dep', status: 'blocked', block_kind: 'dependency', while_waiting: 'work', created_at: 10 }),
+          row({ id: 'stall', status: 'blocked', block_kind: null, while_waiting: 'unknown', created_at: 50 }),
+          row({
+            id: 'needs',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            while_waiting: 'operator',
+            created_at: 200
+          }),
+          row({ id: 'cap', status: 'blocked', block_kind: 'capability', while_waiting: 'operator', created_at: 100 })
         ]
       })
     )
 
-    expect(model.blocked.map(t => t.id)).toEqual(['cap', 'needs', 'stall', 'dep'])
+    expect(model.blocked.map(t => t.id)).toEqual(['cap', 'needs', 'dep', 'stall'])
   })
 
   it('keeps the queue in the backend dispatch order (priority DESC, created_at ASC)', () => {
@@ -111,20 +117,30 @@ describe('buildBotOngoing', () => {
     expect(model.queue.map(t => t.id)).toEqual(['p9', 'p5', 'p1'])
   })
 
-  it('counts waiting only for human blocks and totals every live row', () => {
+  it('counts operator and work waits from the server classification', () => {
     const model = buildBotOngoing(
       payload({
         running: [row({ id: 'r', status: 'running' })],
         blocked: [
-          row({ id: 'needs', status: 'blocked', block_kind: 'needs_input' }),
-          row({ id: 'stall', status: 'blocked', block_kind: null }),
-          row({ id: 'dep', status: 'blocked', block_kind: 'dependency' })
+          row({ id: 'needs', status: 'blocked', block_kind: 'needs_input', while_waiting: 'operator' }),
+          row({ id: 'stall', status: 'blocked', block_kind: null, while_waiting: 'unknown' }),
+          row({ id: 'dep', status: 'blocked', block_kind: 'dependency', while_waiting: 'work' })
         ],
         queue: [row({ id: 'q', status: 'todo' })]
       })
     )
 
-    expect(model.counts).toEqual({ blocked: 3, delegated: 0, done: 0, queue: 1, running: 1, waiting: 2 })
+    expect(model.counts).toEqual({
+      blocked: 3,
+      delegated: 0,
+      done: 0,
+      queue: 1,
+      running: 1,
+      waiting: 2,
+      waiting_operator: 1,
+      waiting_work: 2
+    })
+    expect(model.counts.waiting_operator + model.counts.waiting_work).toBe(model.blocked.length)
     expect(model.total).toBe(5)
   })
 
@@ -208,6 +224,7 @@ describe('blockedAgeLabel', () => {
     expect(blockedAgeLabel(NOW - 14 * 60, NOW)).toBe('14 min')
     expect(blockedAgeLabel(NOW - (7 * 3600 + 14 * 60), NOW)).toBe('7 h 14')
     expect(blockedAgeLabel(NOW - (2 * 86400 + 3 * 3600), NOW)).toBe('2 d 3 h')
+    expect(blockedAgeLabel(NOW - 3 * 3600, NOW)).toBe('3 h')
     expect(blockedAgeLabel(null, NOW)).toBe('')
     expect(blockedAgeLabel(undefined, NOW)).toBe('')
   })
@@ -315,21 +332,142 @@ describe('the Em andamento row age', () => {
     expect(await screen.findByText(en.ongoing.delegatedTo(null))).toBeTruthy()
   })
 
-  it('renders all four group sections and rolls all four counts into the header', async () => {
+  it('renders running, the two stopped subsections, queue and done with all counts', async () => {
     renderPane(
       payload({
         running: [row({ id: 'r', title: 'Running work', status: 'running' })],
-        blocked: [row({ id: 'b', title: 'Blocked work', status: 'blocked', block_kind: 'transient' })],
+        blocked: [
+          row({
+            id: 'b',
+            title: 'Blocked work',
+            status: 'blocked',
+            block_kind: 'transient',
+            while_waiting: 'unknown',
+            blocked_at: NOW - 60
+          })
+        ],
         queue: [row({ id: 'q', title: 'Queued work', status: 'todo' })],
         done: [row({ id: 'd', title: 'Ready work', status: 'done', completed_at: NOW - 60 })]
       })
     )
 
     expect(await screen.findByText(en.ongoing.groupRunning)).toBeTruthy()
-    expect(screen.getByText(en.ongoing.groupBlocked)).toBeTruthy()
+    expect(screen.getByText(en.ongoing.groupWaitingWork)).toBeTruthy()
+    expect(screen.queryByText(en.ongoing.groupWaitingYou)).toBeNull()
     expect(screen.getByText(en.ongoing.groupQueue)).toBeTruthy()
     expect(screen.getByText(en.ongoing.groupDone)).toBeTruthy()
     expect(screen.getByText('Ready work')).toBeTruthy()
     expect(screen.getByTestId('ongoing-summary').textContent).toBe(en.ongoing.summary(1, 1, 1, 1, 0))
+  })
+
+  it('splits stopped cards into waits on you vs waits on other work', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({
+            id: 'op',
+            title: 'Needs your OK',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            while_waiting: 'operator',
+            blocked_at: NOW - 3 * 3600
+          }),
+          row({
+            id: 'wk',
+            title: 'Waiting on a parent',
+            status: 'blocked',
+            block_kind: 'dependency',
+            while_waiting: 'work',
+            blocked_at: NOW - 3600
+          })
+        ]
+      })
+    )
+
+    expect(await screen.findByText('Needs your OK')).toBeTruthy()
+    expect(screen.getByText(en.ongoing.groupWaitingYou)).toBeTruthy()
+    expect(screen.getByText(en.ongoing.groupWaitingWork)).toBeTruthy()
+    // Each subsection carries its own count, and the header's "Blocked" is their sum.
+    expect(screen.getByText('Waiting on a parent')).toBeTruthy()
+    expect(screen.getByTestId('ongoing-summary').textContent).toBe(en.ongoing.summary(0, 2, 0, 0, 0))
+  })
+
+  it('shows the written block reason when the event carried one', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({
+            id: 'b1',
+            title: 'Deploy',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            while_waiting: 'operator',
+            block_reason: 'preciso do OK do Carlos para o deploy',
+            block_reason_at: NOW - 3600
+          })
+        ]
+      })
+    )
+
+    expect(await screen.findByText('preciso do OK do Carlos para o deploy')).toBeTruthy()
+  })
+
+  it('says the reason was not recorded instead of inventing one', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({
+            id: 'b1',
+            title: 'Deploy',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            while_waiting: 'operator',
+            block_reason: null,
+            block_reason_at: NOW - 3600
+          })
+        ]
+      })
+    )
+
+    expect(await screen.findByText(en.ongoing.noBlockReason)).toBeTruthy()
+  })
+
+  it('keeps the block age on every stopped line (3 h here)', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({
+            id: 'b1',
+            title: 'Deploy',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            while_waiting: 'operator',
+            blocked_at: NOW - 3 * 3600
+          })
+        ]
+      })
+    )
+
+    expect(await screen.findByText(en.ongoing.age('3 h'))).toBeTruthy()
+  })
+
+  it('never prints the raw task id on a line (D-065)', async () => {
+    renderPane(
+      payload({
+        blocked: [
+          row({
+            id: 't_deadbeef',
+            title: 'Deploy',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            while_waiting: 'operator',
+            blocked_at: NOW - 60
+          })
+        ]
+      })
+    )
+
+    expect(await screen.findByText('Deploy')).toBeTruthy()
+    expect(screen.queryByText('t_deadbeef')).toBeNull()
   })
 })

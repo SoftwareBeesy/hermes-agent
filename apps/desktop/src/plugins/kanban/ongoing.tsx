@@ -75,13 +75,11 @@ const STATUS_RANK: Record<string, number> = {
   archived: 8
 }
 
-/** Blocked sub-order: a human decision first, a generic stall next, a
- *  dependency (waiting on other work, not on you) last. */
-const blockedRank = (task: KanbanTask): number =>
-  task.block_kind === 'needs_input' || task.block_kind === 'capability' ? 0 : task.block_kind === 'dependency' ? 2 : 1
+/** Blocked sub-order: what waits on a person first, then what waits on other
+ *  work (the server's `while_waiting`, never re-derived from `block_kind`). */
+const waitsForOperator = (task: OngoingRow): boolean => task.while_waiting === 'operator'
 
-const rankOf = (task: KanbanTask): number =>
-  (STATUS_RANK[task.status] ?? 6) * 10 + (task.status === 'blocked' ? blockedRank(task) : 0)
+const rankOf = (task: KanbanTask): number => (STATUS_RANK[task.status] ?? 6) * 10
 
 /** Blocked on a person (input, capability, an untyped stall) rather than on
  *  another card's completion. Dependency waits are not "esperando você". */
@@ -110,7 +108,16 @@ export function ongoingTone(task: KanbanTask): OngoingTone {
 export interface OngoingModel {
   blocked: OngoingRow[]
   boards: OngoingBoard[]
-  counts: { blocked: number; delegated: number; done: number; queue: number; running: number; waiting: number }
+  counts: {
+    blocked: number
+    delegated: number
+    done: number
+    queue: number
+    running: number
+    waiting: number
+    waiting_operator: number
+    waiting_work: number
+  }
   done: OngoingRow[]
   now: number
   queue: OngoingRow[]
@@ -119,6 +126,13 @@ export interface OngoingModel {
 }
 
 const byAge = (a: KanbanTask, b: KanbanTask) => (a.created_at ?? 0) - (b.created_at ?? 0) || a.id.localeCompare(b.id)
+
+/** Blocked order mirrors the server: operator waits first, then work waits,
+ *  each oldest block first (`blocked_at`, falling back to `created_at`). */
+const byBlocked = (a: OngoingRow, b: OngoingRow) =>
+  Number(waitsForOperator(b)) - Number(waitsForOperator(a)) ||
+  (a.blocked_at ?? a.created_at ?? 0) - (b.blocked_at ?? b.created_at ?? 0) ||
+  a.id.localeCompare(b.id)
 
 /** Newest completion first (mirrors the backend's `completed_at DESC`). */
 const byCompletedDesc = (a: OngoingRow, b: OngoingRow) =>
@@ -130,21 +144,25 @@ const byCompletedDesc = (a: OngoingRow, b: OngoingRow) =>
  *  completion first. */
 export function buildBotOngoing(payload: OngoingPayload | null | undefined): OngoingModel {
   const running = [...(payload?.groups.running ?? [])].sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b))
-  const blocked = [...(payload?.groups.blocked ?? [])].sort((a, b) => blockedRank(a) - blockedRank(b) || byAge(a, b))
+  const blocked = [...(payload?.groups.blocked ?? [])].sort(byBlocked)
   const queue = [...(payload?.groups.queue ?? [])]
   const done = [...(payload?.groups.done ?? [])].sort(byCompletedDesc)
   const delegated = [...running, ...blocked, ...queue].filter(row => row.origin === 'delegated').length
+  const waitingOperator = blocked.filter(waitsForOperator).length
+  const waitingWork = blocked.length - waitingOperator
 
   return {
     blocked,
     boards: payload?.boards ?? [],
     counts: {
-      blocked: blocked.length,
+      blocked: waitingOperator + waitingWork,
       delegated,
       done: done.length,
       queue: queue.length,
       running: running.length,
-      waiting: blocked.filter(needsYou).length
+      waiting: blocked.filter(needsYou).length,
+      waiting_operator: waitingOperator,
+      waiting_work: waitingWork
     },
     done,
     now: payload?.now ?? Math.floor(Date.now() / 1000),
@@ -170,10 +188,15 @@ export function blockedAgeLabel(blockedAtSec: number | null | undefined, nowSec:
   const hours = Math.floor(minutes / 60)
 
   if (hours < 24) {
-    return `${hours} h ${minutes % 60}`
+    const rem = minutes % 60
+
+    return rem ? `${hours} h ${rem}` : `${hours} h`
   }
 
-  return `${Math.floor(hours / 24)} d ${hours % 24} h`
+  const days = Math.floor(hours / 24)
+  const remHours = hours % 24
+
+  return remHours ? `${days} d ${remHours} h` : `${days} d`
 }
 
 function StatusTag({ task }: { task: KanbanTask }) {
@@ -200,6 +223,9 @@ function BotRow({ now, row }: { now: number; row: OngoingRow }) {
   // Every line carries an age: a blocked card counts from when it blocked,
   // every other live card from when it was created.
   const age = blockedAgeLabel(row.status === 'blocked' ? row.blocked_at : row.created_at, now)
+  // A stopped line always says why it is stopped: the written reason, or the
+  // honest "not recorded" — never a raw task id (D-065).
+  const reason = row.status === 'blocked' ? (row.block_reason ?? k.ongoing.noBlockReason) : null
 
   const open = () => {
     $pendingOpenTask.set({ board: row.board, id: row.id })
@@ -210,56 +236,56 @@ function BotRow({ now, row }: { now: number; row: OngoingRow }) {
     <li>
       <button
         className={cn(
-          'flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[0.6875rem] leading-tight',
+          'flex w-full flex-col rounded px-1 py-0.5 text-left text-[0.6875rem] leading-tight',
           'transition-colors hover:bg-(--chrome-action-hover)'
         )}
         onClick={open}
         type="button"
       >
-        <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: TONE_COLOR[tone] }} />
-        <span className="min-w-0 flex-1 truncate">{row.title || row.id}</span>
-        {row.origin === 'delegated' && (
+        <span className="flex w-full items-center gap-1.5">
+          <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: TONE_COLOR[tone] }} />
+          <span className="min-w-0 flex-1 truncate">{row.title}</span>
+          {row.origin === 'delegated' && (
+            <span className="shrink-0 rounded-full bg-(--ui-bg-quaternary) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)">
+              {k.ongoing.delegatedTo(row.owner ?? null)}
+            </span>
+          )}
           <span className="shrink-0 rounded-full bg-(--ui-bg-quaternary) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)">
-            {k.ongoing.delegatedTo(row.owner ?? null)}
+            {row.board_name || row.board}
           </span>
-        )}
-        <span className="shrink-0 rounded-full bg-(--ui-bg-quaternary) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)">
-          {row.board_name || row.board}
+          {age && (
+            <span className="shrink-0 text-[0.5625rem] tabular-nums text-(--ui-text-tertiary)">
+              {k.ongoing.age(age)}
+            </span>
+          )}
+          <StatusTag task={row} />
         </span>
-        {age && (
-          <span className="shrink-0 text-[0.5625rem] tabular-nums text-(--ui-text-tertiary)">{k.ongoing.age(age)}</span>
+        {reason && (
+          <span className="mt-0.5 min-w-0 text-[0.625rem] leading-tight text-(--ui-text-tertiary)">{reason}</span>
         )}
-        <StatusTag task={row} />
       </button>
     </li>
   )
 }
 
-type OngoingGroup = 'blocked' | 'done' | 'queue' | 'running'
+type OngoingGroup = 'done' | 'queue' | 'running'
 
 const GROUP_TITLE = {
-  blocked: (k: ReturnType<typeof useKanban>) => k.ongoing.groupBlocked,
   done: (k: ReturnType<typeof useKanban>) => k.ongoing.groupDone,
   queue: (k: ReturnType<typeof useKanban>) => k.ongoing.groupQueue,
   running: (k: ReturnType<typeof useKanban>) => k.ongoing.groupRunning
 }
 
 const GROUP_COLOR = {
-  blocked: TONE_COLOR.needs,
   done: TONE_COLOR.done,
   queue: TONE_COLOR.queue,
   running: TONE_COLOR.running
 }
 
-function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; rows: OngoingRow[] }) {
-  const k = useKanban()
-
+function ListSection({ color, now, rows, title }: { color: string; now: number; rows: OngoingRow[]; title: string }) {
   if (!rows.length) {
     return null
   }
-
-  const title = GROUP_TITLE[group](k)
-  const color = GROUP_COLOR[group]
 
   return (
     <section className="mb-2">
@@ -274,6 +300,31 @@ function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; 
         ))}
       </ul>
     </section>
+  )
+}
+
+function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; rows: OngoingRow[] }) {
+  const k = useKanban()
+
+  if (!rows.length) {
+    return null
+  }
+
+  return <ListSection color={GROUP_COLOR[group]} now={now} rows={rows} title={GROUP_TITLE[group](k)} />
+}
+
+/** "Stopped" splits in two lists: what waits on a person, and what waits on
+ *  other work — both keep the block's age and written reason on every line. */
+function BlockedSections({ now, rows }: { now: number; rows: OngoingRow[] }) {
+  const k = useKanban()
+  const operator = rows.filter(waitsForOperator)
+  const work = rows.filter(row => !waitsForOperator(row))
+
+  return (
+    <>
+      <ListSection color={TONE_COLOR.needs} now={now} rows={operator} title={k.ongoing.groupWaitingYou} />
+      <ListSection color={TONE_COLOR.dependency} now={now} rows={work} title={k.ongoing.groupWaitingWork} />
+    </>
   )
 }
 
@@ -365,7 +416,7 @@ export function OngoingPane() {
       ) : (
         <div className="min-h-0 flex-1">
           <GroupSection group="running" now={now} rows={model.running} />
-          <GroupSection group="blocked" now={now} rows={model.blocked} />
+          <BlockedSections now={now} rows={model.blocked} />
           <GroupSection group="queue" now={now} rows={model.queue} />
           <GroupSection group="done" now={now} rows={model.done} />
         </div>
