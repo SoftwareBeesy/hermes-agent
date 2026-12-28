@@ -113,6 +113,7 @@ export interface OngoingModel {
     blocked: number
     delegated: number
     done: number
+    no_conversation: number
     queue: number
     running: number
     waiting: number
@@ -121,6 +122,9 @@ export interface OngoingModel {
   }
   done: OngoingRow[]
   now: number
+  /** Cards with no card↔conversation link, rendered in their own "Sem conversa"
+   *  block when the read is scoped to a focused session (empty otherwise). */
+  noConversation: OngoingRow[]
   queue: OngoingRow[]
   running: OngoingRow[]
   subjects: OngoingSubjectBucket[]
@@ -260,12 +264,36 @@ const byCompletedDesc = (a: OngoingRow, b: OngoingRow) =>
 /** Build the pane's view model from one bot's `/ongoing` payload. Pure —
  *  unit-tested. Running before review, blocked by kind oldest-first, queue in
  *  the backend's dispatch order (priority DESC, created_at ASC), done newest
- *  completion first. */
-export function buildBotOngoing(payload: OngoingPayload | null | undefined): OngoingModel {
-  const running = [...(payload?.groups.running ?? [])].sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b))
-  const blocked = [...(payload?.groups.blocked ?? [])].sort(byBlocked)
-  const queue = [...(payload?.groups.queue ?? [])]
-  const done = [...(payload?.groups.done ?? [])].sort(byCompletedDesc)
+ *  completion first. With `focusedSessionId`, only that conversation's rows
+ *  enter the subject groups; cards with no link go to `noConversation` (never
+ *  another conversation's cards). */
+export function buildBotOngoing(
+  payload: OngoingPayload | null | undefined,
+  focusedSessionId?: null | string
+): OngoingModel {
+  const conversationId = (focusedSessionId ?? '').trim() || null
+  const inConversation = (row: OngoingRow): boolean => !conversationId || row.session_id === conversationId
+  const isLegacy = (row: OngoingRow): boolean => Boolean(conversationId) && !row.session_id
+
+  const rawRunning = payload?.groups.running ?? []
+  const rawBlocked = payload?.groups.blocked ?? []
+  const rawQueue = payload?.groups.queue ?? []
+  const rawDone = payload?.groups.done ?? []
+
+  const running = rawRunning.filter(inConversation).sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b))
+  const blocked = rawBlocked.filter(inConversation).sort(byBlocked)
+  const queue = rawQueue.filter(inConversation)
+  const done = rawDone.filter(inConversation).sort(byCompletedDesc)
+
+  const noConversation = conversationId
+    ? [
+        ...rawRunning.filter(isLegacy).sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b)),
+        ...rawBlocked.filter(isLegacy).sort(byBlocked),
+        ...rawQueue.filter(isLegacy),
+        ...rawDone.filter(isLegacy).sort(byCompletedDesc)
+      ]
+    : []
+
   const delegated = [...running, ...blocked, ...queue].filter(row => row.origin === 'delegated').length
   const waitingOperator = blocked.filter(waitsForOperator).length
   const waitingWork = blocked.length - waitingOperator
@@ -277,6 +305,7 @@ export function buildBotOngoing(payload: OngoingPayload | null | undefined): Ong
       blocked: waitingOperator + waitingWork,
       delegated,
       done: done.length,
+      no_conversation: noConversation.length,
       queue: queue.length,
       running: running.length,
       waiting: blocked.filter(needsYou).length,
@@ -284,6 +313,7 @@ export function buildBotOngoing(payload: OngoingPayload | null | undefined): Ong
       waiting_work: waitingWork
     },
     done,
+    noConversation,
     now: payload?.now ?? Math.floor(Date.now() / 1000),
     queue,
     running,
@@ -291,7 +321,7 @@ export function buildBotOngoing(payload: OngoingPayload | null | undefined): Ong
       { blocked, done, queue, running },
       payload?.subjects ? payload.subjects.map(item => item.subject) : null
     ),
-    total: running.length + blocked.length + queue.length + done.length
+    total: running.length + blocked.length + queue.length + done.length + noConversation.length
   }
 }
 
@@ -483,6 +513,29 @@ function SubjectBlock({ now, subject }: { now: number; subject: OngoingSubjectBu
   )
 }
 
+/** Cards created before the card↔conversation link, rendered apart from the
+ *  focused conversation so they neither hide nor impersonate its work. */
+function NoConversationBlock({ now, rows }: { now: number; rows: OngoingRow[] }) {
+  const k = useKanban()
+
+  return (
+    <section className="mb-3" data-testid="ongoing-no-conversation">
+      <div className="mb-1 flex items-baseline gap-1.5 text-[0.6875rem] font-semibold text-foreground">
+        <span className="min-w-0 truncate">{k.ongoing.noConversation}</span>
+        <span className="shrink-0 text-[0.625rem] font-normal tabular-nums text-(--ui-text-tertiary)">
+          {rows.length}
+        </span>
+      </div>
+      <p className="mb-1 text-[0.625rem] leading-tight text-(--ui-text-tertiary)">{k.ongoing.noConversationHint}</p>
+      <ul className="flex flex-col gap-1 rounded-md border border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) p-2">
+        {rows.map(row => (
+          <BotRow key={`${row.board}:${row.id}`} now={now} row={row} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 function clock(sec: number): string {
   return new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
@@ -498,17 +551,20 @@ export function OngoingPane() {
   const k = useKanban()
   const scope = useKanbanScope()
   const profile = useValue(host.state.focusedSessionProfile)
+  const focusedSessionId = useValue(host.state.focusedSessionId)
+  const sessionId = (focusedSessionId ?? '').trim() || null
 
-  // One bot's readout over every board; the profile is the whole query key, so a
-  // focus change is a clean cache miss (never another bot's rows).
+  // One bot's readout over every board; the profile plus the focused conversation
+  // are the whole query key, so a focus change is a clean cache miss (never
+  // another bot's or another conversation's rows).
   const { data, error, refetch } = useQuery({
-    queryFn: () => fetchOngoing(profile),
-    queryKey: ongoingKey(scope, profile),
+    queryFn: () => fetchOngoing(profile, sessionId),
+    queryKey: ongoingKey(scope, profile, sessionId),
     enabled: Boolean(profile),
     refetchInterval: 60_000
   })
 
-  const model = useMemo(() => buildBotOngoing(data), [data])
+  const model = useMemo(() => buildBotOngoing(data, sessionId), [data, sessionId])
   const now = model.now
   const empty = !data || model.total === 0
   // Only a first read (no data yet) turns into the error state; a failed
@@ -532,7 +588,8 @@ export function OngoingPane() {
               model.counts.blocked,
               model.counts.queue,
               model.counts.done,
-              model.counts.delegated
+              model.counts.delegated,
+              model.counts.no_conversation
             )}
           </div>
         )}
@@ -573,6 +630,7 @@ export function OngoingPane() {
           {model.subjects.map(subject => (
             <SubjectBlock key={subject.subject ?? '__no_subject__'} now={now} subject={subject} />
           ))}
+          {model.noConversation.length > 0 && <NoConversationBlock now={now} rows={model.noConversation} />}
         </div>
       )}
     </div>

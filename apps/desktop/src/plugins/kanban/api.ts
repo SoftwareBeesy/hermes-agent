@@ -78,6 +78,10 @@ export interface OngoingRow extends KanbanTask {
    *  and trimmed to 40 chars, or null. Absent on backends before PAINELCONV4 —
    *  the pane then derives it from the title. */
   subject?: null | string
+  /** Originating HERMES_SESSION_ID (the conversation that created the card), or
+   *  null for cards created from the CLI/dashboard before card↔conversation
+   *  linking. Absent on older backends. */
+  session_id?: null | string
 }
 
 /** Per-subject counts — `done` is history and never decides the order. */
@@ -108,9 +112,16 @@ export interface OngoingPayload {
     waiting: number
     waiting_operator: number
     waiting_work: number
+    /** Present only when `session_id` scoped the read: rows of that conversation. */
+    in_conversation?: number
+    /** Present only when `session_id` scoped the read: rows with no conversation link. */
+    no_conversation?: number
   }
   groups: { blocked: OngoingRow[]; done: OngoingRow[]; queue: OngoingRow[]; running: OngoingRow[] }
   now: number
+  /** `conversation` when the read was scoped to a focused session, else `profile`.
+   *  Absent on older backends. */
+  scope?: 'conversation' | 'profile'
   /** Subject buckets in live-total order (name asc on a tie, null last). Absent
    *  on older backends — the pane derives and orders them from the rows. */
   subjects?: OngoingSubject[]
@@ -493,10 +504,12 @@ export const boardKey = (scope: string, slug: string, archived: boolean) =>
 export const taskKey = (scope: string, slug: string, id: string) => ['kanban', 'task', scope, slug, id] as const
 export const logKey = (scope: string, slug: string, id: string) => ['kanban', 'log', scope, slug, id] as const
 export const boardsKey = (scope: string) => ['kanban', 'boards', scope] as const
-/** One bot's ongoing readout. `board` omitted = every board (`'all'` keeps the
- *  segment distinct so a board-filtered read can never share the all-boards cache). */
-export const ongoingKey = (scope: string, profile: string, board?: string) =>
-  ['kanban', 'ongoing', scope, profile, board ?? 'all'] as const
+/** One bot's ongoing readout. `sessionId` (the focused conversation) scopes the
+ *  payload and splits legacy cards; `board` omitted = every board (`'all'` keeps
+ *  the segment distinct so a board-filtered read can never share the all-boards
+ *  cache, and `'all'` for the session keeps the unscoped read distinct too). */
+export const ongoingKey = (scope: string, profile: string, sessionId?: null | string, board?: string) =>
+  ['kanban', 'ongoing', scope, profile, sessionId || 'all', board ?? 'all'] as const
 export const profilesKey = (scope: string) => ['kanban', 'profiles', scope] as const
 export const projectsKey = (scope: string) => ['kanban', 'projects', scope] as const
 export const orchestrationKey = (scope: string) => ['kanban', 'orchestration', scope] as const
@@ -507,9 +520,15 @@ export const fetchBoard = (archived: boolean) =>
   call<KanbanBoard>(withBoard('/board', archived ? { include_archived: 'true' } : {}))
 
 /** One bot's in-flight activities, summed over every board unless ``board`` is
- *  given. Not routed through ``withBoard``: the pane's whole point is all boards. */
-export const fetchOngoing = (assignee: string, board?: string) => {
+ *  given. Not routed through ``withBoard``: the pane's whole point is all boards.
+ *  ``sessionId`` scopes the read to the focused conversation; omitted, the read
+ *  stays profile-wide (older backends ignore neither the param nor the split). */
+export const fetchOngoing = (assignee: string, sessionId?: null | string, board?: string) => {
   const params = new URLSearchParams({ assignee })
+
+  if (sessionId) {
+    params.set('session_id', sessionId)
+  }
 
   if (board) {
     params.set('board', board)
