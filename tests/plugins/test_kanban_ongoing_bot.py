@@ -2,14 +2,16 @@
 
 The "Em andamento" pane follows the FOCUSED bot (a Hermes profile), not a single
 board: the route scans every active board, keeps only the live statuses
-(running/review/blocked/ready/todo/triage/scheduled), and groups them by
-urgency so the pane can render without re-deriving the order from the columns.
+(running/review/blocked/ready/todo/triage/scheduled) plus the cards it finished in
+the last 24 h, and groups them by urgency so the pane can render without
+re-deriving the order from the columns.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -61,14 +63,14 @@ def client(kanban_home):
 def _make(
     conn, title: str, *, status: str = "running", assignee: str = "bee-dev",
     block_kind: str | None = None, priority: int = 0, created_at: int | None = None,
-    created_by: str | None = None,
+    created_by: str | None = None, completed_at: int | None = None,
 ) -> str:
     tid = kb.create_task(
         conn, title=title, assignee=assignee, priority=priority, created_by=created_by,
     )
     conn.execute(
-        "UPDATE tasks SET status = ?, block_kind = ?, priority = ? WHERE id = ?",
-        (status, block_kind, priority, tid),
+        "UPDATE tasks SET status = ?, block_kind = ?, priority = ?, completed_at = ? WHERE id = ?",
+        (status, block_kind, priority, completed_at, tid),
     )
     if created_at is not None:
         conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (created_at, tid))
@@ -155,7 +157,8 @@ def test_ongoing_sums_every_board_and_excludes_history(client, seeded):
     assert ids["other_bot"] not in every_live
     assert beta["b_done"] not in every_live
 
-    assert body["counts"] == {"running": 4, "blocked": 3, "queue": 4, "waiting": 2, "delegated": 0}
+    assert body["groups"]["done"] == []
+    assert body["counts"] == {"running": 4, "blocked": 3, "queue": 4, "done": 0, "waiting": 2, "delegated": 0}
 
 
 def test_ongoing_board_filter_leans_on_one_board(client, seeded):
@@ -172,8 +175,8 @@ def test_ongoing_board_filter_leans_on_one_board(client, seeded):
 def test_ongoing_empty_bot_still_lists_scanned_boards(client, seeded):
     body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "nobody"}).json()
 
-    assert body["groups"] == {"running": [], "blocked": [], "queue": []}
-    assert body["counts"] == {"running": 0, "blocked": 0, "queue": 0, "waiting": 0, "delegated": 0}
+    assert body["groups"] == {"running": [], "blocked": [], "queue": [], "done": []}
+    assert body["counts"] == {"running": 0, "blocked": 0, "queue": 0, "done": 0, "waiting": 0, "delegated": 0}
     assert [b["slug"] for b in body["boards"]] == ["default", "beta"]
 
 
@@ -210,3 +213,41 @@ def test_ongoing_dedups_a_card_both_owned_and_created_by_the_bot(client, conn):
     row = next(r for group in body["groups"].values() for r in group if r["id"] == both)
     assert row["origin"] == "own"
     assert body["counts"]["delegated"] == 0
+
+
+def test_ongoing_done_is_the_last_24h_owned_by_the_bot_newest_first(client, conn):
+    now = int(time.time())
+    hour = 60 * 60
+    fresh = _make(conn, "Finished 23h ago", status="done", completed_at=now - 23 * hour)
+    stale = _make(conn, "Finished 25h ago", status="done", completed_at=now - 25 * hour)
+    archived = _make(conn, "Archived recently", status="archived", completed_at=now - hour)
+    foreign = _make(
+        conn, "Other bot finished", status="done", assignee="jarvis", created_by="jarvis",
+        completed_at=now - hour,
+    )
+    delegated = _make(
+        conn, "Delegated and finished", status="done", assignee="jarvis", created_by="bee-dev",
+        completed_at=now - 2 * hour,
+    )
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    done = body["groups"]["done"]
+
+    # 23 h inside the window, 25 h outside it; archived and another bot's card never
+    # enter. Done is recency-ordered (newest completion first) across boards.
+    assert [row["id"] for row in done] == [delegated, fresh]
+    assert body["counts"]["done"] == 2
+    assert body["groups"]["running"] == []
+
+    rows = {row["id"]: row for row in done}
+    assert rows[fresh]["origin"] == "own"
+    assert rows[fresh]["owner"] == "bee-dev"
+    assert rows[fresh]["completed_at"] == now - 23 * hour
+    assert rows[delegated]["origin"] == "delegated"
+    assert rows[delegated]["owner"] == "jarvis"
+    assert stale not in rows and archived not in rows and foreign not in rows
+
+    # Recent-done history does not move the live "with others" count.
+    assert body["counts"]["delegated"] == 0
+

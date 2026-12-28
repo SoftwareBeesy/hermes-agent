@@ -298,8 +298,8 @@ const payload = (assignee: string, groups: Partial<OngoingPayload['groups']>): O
   now: NOW,
   assignee,
   boards: [{ slug: 'default', name: 'Default' }],
-  groups: { blocked: [], queue: [], running: [], ...groups },
-  counts: { blocked: 0, delegated: 0, queue: 0, running: 0, waiting: 0 }
+  groups: { blocked: [], done: [], queue: [], running: [], ...groups },
+  counts: { blocked: 0, delegated: 0, done: 0, queue: 0, running: 0, waiting: 0 }
 })
 
 function renderPane() {

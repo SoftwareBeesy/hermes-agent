@@ -387,13 +387,17 @@ async def get_board_endpoint(
 
 # --- GET /ongoing -----------------------------------------------------------
 
-# The statuses that still count as in-flight for a bot. ``done``/``archived`` are
-# history and never enter the pane.
+# The statuses that still count as in-flight for a bot. ``archived`` is history
+# and never enters the pane; ``done`` enters only inside the recent window below,
+# so the person can see what just landed.
 _ONGOING_RUNNING = ("running", "review")
 _ONGOING_BLOCKED = ("blocked",)
 _ONGOING_QUEUE = ("ready", "todo", "triage", "scheduled")
 _ONGOING_LIVE = frozenset(_ONGOING_RUNNING + _ONGOING_BLOCKED + _ONGOING_QUEUE)
 _ONGOING_RUNNING_RANK = {"running": 0, "review": 1}
+# Cards completed in the last 24 h stay on the pane as "Pronto"; older completions
+# are history. Named so the window is one fact, not a scattered magic number.
+_ONGOING_DONE_WINDOW_SECONDS = 86_400
 
 
 def _blocked_rank(block_kind: Optional[str]) -> int:
@@ -424,16 +428,33 @@ def _ongoing_live_tasks(conn: sqlite3.Connection, assignee: str) -> list[kanban_
     return [kanban_db.Task.from_row(r) for r in rows if r["status"] in _ONGOING_LIVE]
 
 
+def _ongoing_done_tasks(conn: sqlite3.Connection, assignee: str, done_since: int) -> list[kanban_db.Task]:
+    """Cards the bot finished since ``done_since``: ``assignee`` or ``created_by``
+    is the profile, ``status = 'done'``, ``completed_at`` at/after the cutoff.
+    Newest completion first. ``archived`` can never match ``status = 'done'``."""
+    wanted = kanban_db._canonical_assignee(assignee) or assignee
+    rows = conn.execute(
+        "SELECT * FROM tasks WHERE (assignee = ? OR created_by = ?) AND status = 'done' "
+        "AND completed_at IS NOT NULL AND completed_at >= ? "
+        "ORDER BY completed_at DESC, id DESC",
+        (wanted, wanted, done_since),
+    ).fetchall()
+    return [kanban_db.Task.from_row(r) for r in rows]
+
+
 def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
     """Group one bot's live tasks across every board (or one, when ``board`` is
-    given). Each board gets its own short-lived connection; nothing is written."""
+    given), plus the cards it completed in the last 24 h. Each board gets its own
+    short-lived connection; nothing is written."""
     if board:
         metas = [kanban_db.read_board_metadata(_resolve_board(board))]
     else:
         metas = kanban_db.list_boards(include_archived=False)
 
+    now = int(time.time())
+    done_since = now - _ONGOING_DONE_WINDOW_SECONDS
     boards: list[dict[str, str]] = []
-    groups: dict[str, list[dict[str, Any]]] = {"running": [], "blocked": [], "queue": []}
+    groups: dict[str, list[dict[str, Any]]] = {"running": [], "blocked": [], "queue": [], "done": []}
     wanted = kanban_db._canonical_assignee(assignee) or assignee
 
     for meta in metas:
@@ -442,7 +463,8 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
         boards.append({"slug": slug, "name": name})
         with closing(_conn(board=slug)) as conn:
             live = _ongoing_live_tasks(conn, assignee)
-            if not live:
+            done = _ongoing_done_tasks(conn, assignee, done_since)
+            if not live and not done:
                 continue
             run_starts = kanban_db.current_run_started_ats(conn, [task.id for task in live])
             blocked_ids = [task.id for task in live if task.status == "blocked"]
@@ -466,23 +488,35 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
                 if task.status == "blocked":
                     row["blocked_at"] = blocked_at.get(task.id)
                 groups[_ongoing_bucket(task.status)].append(row)
+            for task in done:
+                row = _task_dict(task)
+                row["board"] = slug
+                row["board_name"] = name
+                row["owner"] = task.assignee
+                row["origin"] = "own" if task.assignee == wanted else "delegated"
+                groups["done"].append(row)
 
     # Urgency order across boards. Running before review; blocked by kind with the
     # oldest first; the queue keeps list_tasks' dispatch order (priority DESC,
-    # created_at ASC) per board.
+    # created_at ASC) per board. Done is recency, newest completion first.
     groups["running"].sort(
         key=lambda d: (_ONGOING_RUNNING_RANK.get(d["status"], 9), d.get("created_at") or 0, d["id"]))
     groups["blocked"].sort(
         key=lambda d: (_blocked_rank(d.get("block_kind")), d.get("created_at") or 0, d["id"]))
+    groups["done"].sort(key=lambda d: (d.get("completed_at") or 0, d["id"]), reverse=True)
 
     counts = {
         "running": len(groups["running"]),
         "blocked": len(groups["blocked"]),
         "queue": len(groups["queue"]),
+        "done": len(groups["done"]),
         "waiting": sum(1 for d in groups["blocked"] if d.get("block_kind") != "dependency"),
-        "delegated": sum(1 for group in groups.values() for d in group if d.get("origin") == "delegated"),
+        # Delegated stays the count of live rows the bot created for others — the
+        # recent-done group is history and does not change what that number means.
+        "delegated": sum(
+            1 for key in ("running", "blocked", "queue") for d in groups[key] if d.get("origin") == "delegated"),
     }
-    return {"now": int(time.time()), "assignee": assignee, "boards": boards, "groups": groups, "counts": counts}
+    return {"now": now, "assignee": assignee, "boards": boards, "groups": groups, "counts": counts}
 
 
 @router.get("/ongoing")

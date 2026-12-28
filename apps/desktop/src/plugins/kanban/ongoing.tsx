@@ -110,7 +110,8 @@ export function ongoingTone(task: KanbanTask): OngoingTone {
 export interface OngoingModel {
   blocked: OngoingRow[]
   boards: OngoingBoard[]
-  counts: { blocked: number; delegated: number; queue: number; running: number; waiting: number }
+  counts: { blocked: number; delegated: number; done: number; queue: number; running: number; waiting: number }
+  done: OngoingRow[]
   now: number
   queue: OngoingRow[]
   running: OngoingRow[]
@@ -119,13 +120,19 @@ export interface OngoingModel {
 
 const byAge = (a: KanbanTask, b: KanbanTask) => (a.created_at ?? 0) - (b.created_at ?? 0) || a.id.localeCompare(b.id)
 
+/** Newest completion first (mirrors the backend's `completed_at DESC`). */
+const byCompletedDesc = (a: OngoingRow, b: OngoingRow) =>
+  (b.completed_at ?? 0) - (a.completed_at ?? 0) || b.id.localeCompare(a.id)
+
 /** Build the pane's view model from one bot's `/ongoing` payload. Pure —
  *  unit-tested. Running before review, blocked by kind oldest-first, queue in
- *  the backend's dispatch order (priority DESC, created_at ASC). */
+ *  the backend's dispatch order (priority DESC, created_at ASC), done newest
+ *  completion first. */
 export function buildBotOngoing(payload: OngoingPayload | null | undefined): OngoingModel {
   const running = [...(payload?.groups.running ?? [])].sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b))
   const blocked = [...(payload?.groups.blocked ?? [])].sort((a, b) => blockedRank(a) - blockedRank(b) || byAge(a, b))
   const queue = [...(payload?.groups.queue ?? [])]
+  const done = [...(payload?.groups.done ?? [])].sort(byCompletedDesc)
   const delegated = [...running, ...blocked, ...queue].filter(row => row.origin === 'delegated').length
 
   return {
@@ -134,14 +141,16 @@ export function buildBotOngoing(payload: OngoingPayload | null | undefined): Ong
     counts: {
       blocked: blocked.length,
       delegated,
+      done: done.length,
       queue: queue.length,
       running: running.length,
       waiting: blocked.filter(needsYou).length
     },
+    done,
     now: payload?.now ?? Math.floor(Date.now() / 1000),
     queue,
     running,
-    total: running.length + blocked.length + queue.length
+    total: running.length + blocked.length + queue.length + done.length
   }
 }
 
@@ -226,7 +235,21 @@ function BotRow({ now, row }: { now: number; row: OngoingRow }) {
   )
 }
 
-type OngoingGroup = 'blocked' | 'queue' | 'running'
+type OngoingGroup = 'blocked' | 'done' | 'queue' | 'running'
+
+const GROUP_TITLE = {
+  blocked: (k: ReturnType<typeof useKanban>) => k.ongoing.groupBlocked,
+  done: (k: ReturnType<typeof useKanban>) => k.ongoing.groupDone,
+  queue: (k: ReturnType<typeof useKanban>) => k.ongoing.groupQueue,
+  running: (k: ReturnType<typeof useKanban>) => k.ongoing.groupRunning
+}
+
+const GROUP_COLOR = {
+  blocked: TONE_COLOR.needs,
+  done: TONE_COLOR.done,
+  queue: TONE_COLOR.queue,
+  running: TONE_COLOR.running
+}
 
 function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; rows: OngoingRow[] }) {
   const k = useKanban()
@@ -235,9 +258,8 @@ function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; 
     return null
   }
 
-  const title =
-    group === 'running' ? k.ongoing.groupRunning : group === 'blocked' ? k.ongoing.groupBlocked : k.ongoing.groupQueue
-  const color = group === 'running' ? TONE_COLOR.running : group === 'blocked' ? TONE_COLOR.needs : TONE_COLOR.queue
+  const title = GROUP_TITLE[group](k)
+  const color = GROUP_COLOR[group]
 
   return (
     <section className="mb-2">
@@ -299,7 +321,13 @@ export function OngoingPane() {
         </div>
         {profile && model.total > 0 && (
           <div className="mt-0.5 text-[0.625rem] tabular-nums text-(--ui-text-tertiary)" data-testid="ongoing-summary">
-            {k.ongoing.summary(model.counts.running, model.counts.blocked, model.counts.queue, model.counts.delegated)}
+            {k.ongoing.summary(
+              model.counts.running,
+              model.counts.blocked,
+              model.counts.queue,
+              model.counts.done,
+              model.counts.delegated
+            )}
           </div>
         )}
       </header>
@@ -339,6 +367,7 @@ export function OngoingPane() {
           <GroupSection group="running" now={now} rows={model.running} />
           <GroupSection group="blocked" now={now} rows={model.blocked} />
           <GroupSection group="queue" now={now} rows={model.queue} />
+          <GroupSection group="done" now={now} rows={model.done} />
         </div>
       )}
     </div>

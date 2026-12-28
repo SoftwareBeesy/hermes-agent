@@ -62,8 +62,8 @@ const payload = (groups: Partial<OngoingPayload['groups']>, over: Partial<Ongoin
   now: NOW,
   assignee: 'bee-dev',
   boards: [{ slug: 'default', name: 'Default' }],
-  groups: { blocked: [], queue: [], running: [], ...groups },
-  counts: { blocked: 0, delegated: 0, queue: 0, running: 0, waiting: 0 },
+  groups: { blocked: [], done: [], queue: [], running: [], ...groups },
+  counts: { blocked: 0, delegated: 0, done: 0, queue: 0, running: 0, waiting: 0 },
   ...over
 })
 
@@ -124,8 +124,34 @@ describe('buildBotOngoing', () => {
       })
     )
 
-    expect(model.counts).toEqual({ blocked: 3, delegated: 0, queue: 1, running: 1, waiting: 2 })
+    expect(model.counts).toEqual({ blocked: 3, delegated: 0, done: 0, queue: 1, running: 1, waiting: 2 })
     expect(model.total).toBe(5)
+  })
+
+  it('orders done newest completion first and folds it into the total', () => {
+    const model = buildBotOngoing(
+      payload({
+        done: [
+          row({ id: 'd-old', status: 'done', completed_at: NOW - 20 * 3600 }),
+          row({ id: 'd-new', status: 'done', completed_at: NOW - 3600 })
+        ]
+      })
+    )
+
+    expect(model.done.map(t => t.id)).toEqual(['d-new', 'd-old'])
+    expect(model.counts.done).toBe(2)
+    expect(model.total).toBe(2)
+  })
+
+  it('keeps the live "with others" count out of recent done history', () => {
+    const model = buildBotOngoing(
+      payload({
+        queue: [row({ id: 'q', status: 'todo', origin: 'delegated', owner: 'jarvis' })],
+        done: [row({ id: 'd', status: 'done', origin: 'delegated', owner: 'jarvis', completed_at: NOW - 60 })]
+      })
+    )
+
+    expect(model.counts.delegated).toBe(1)
   })
 
   it('counts delegated rows from origin across every group', () => {
@@ -276,7 +302,7 @@ describe('the Em andamento row age', () => {
 
     expect(await screen.findByText(en.ongoing.delegatedTo('jarvis'))).toBeTruthy()
     expect(screen.queryByText(en.ongoing.delegatedTo('bee-dev'))).toBeNull()
-    expect(screen.getByTestId('ongoing-summary').textContent).toBe(en.ongoing.summary(0, 0, 2, 1))
+    expect(screen.getByTestId('ongoing-summary').textContent).toBe(en.ongoing.summary(0, 0, 2, 0, 1))
   })
 
   it('labels a delegated card with no owner', async () => {
@@ -287,5 +313,23 @@ describe('the Em andamento row age', () => {
     )
 
     expect(await screen.findByText(en.ongoing.delegatedTo(null))).toBeTruthy()
+  })
+
+  it('renders all four group sections and rolls all four counts into the header', async () => {
+    renderPane(
+      payload({
+        running: [row({ id: 'r', title: 'Running work', status: 'running' })],
+        blocked: [row({ id: 'b', title: 'Blocked work', status: 'blocked', block_kind: 'transient' })],
+        queue: [row({ id: 'q', title: 'Queued work', status: 'todo' })],
+        done: [row({ id: 'd', title: 'Ready work', status: 'done', completed_at: NOW - 60 })]
+      })
+    )
+
+    expect(await screen.findByText(en.ongoing.groupRunning)).toBeTruthy()
+    expect(screen.getByText(en.ongoing.groupBlocked)).toBeTruthy()
+    expect(screen.getByText(en.ongoing.groupQueue)).toBeTruthy()
+    expect(screen.getByText(en.ongoing.groupDone)).toBeTruthy()
+    expect(screen.getByText('Ready work')).toBeTruthy()
+    expect(screen.getByTestId('ongoing-summary').textContent).toBe(en.ongoing.summary(1, 1, 1, 1, 0))
   })
 })

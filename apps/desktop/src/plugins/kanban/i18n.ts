@@ -242,8 +242,9 @@ type KanbanMessages = {
     groupRunning: string
     groupBlocked: string
     groupQueue: string
-    /** Header rollup: running · blocked · queue · delegated. */
-    summary: (running: number, blocked: number, queue: number, delegated: number) => string
+    groupDone: string
+    /** Header rollup: running · blocked · queue · done · delegated. */
+    summary: (running: number, blocked: number, queue: number, done: number, delegated: number) => string
     /** Owner tag on a card another bot picked up ("with <owner>" / "no owner"). */
     delegatedTo: (owner: string | null) => string
     waiting: (n: number) => string
@@ -495,8 +496,9 @@ export const en: KanbanMessages = {
     groupRunning: 'Running',
     groupBlocked: 'Blocked',
     groupQueue: 'Queued',
-    summary: (running, blocked, queue, delegated) =>
-      `Running ${running} · Blocked ${blocked} · Queued ${queue}` +
+    groupDone: 'Done',
+    summary: (running, blocked, queue, done, delegated) =>
+      `Running ${running} · Blocked ${blocked} · Queued ${queue} · Done ${done}` +
       (delegated > 0 ? ` · ${delegated} with ${delegated === 1 ? 'another' : 'others'}` : ''),
     delegatedTo: owner => (owner ? `with ${owner}` : 'no owner'),
     waiting: n => `${n} ${n === 1 ? 'activity waiting on you' : 'activities waiting on you'}`,
@@ -744,8 +746,10 @@ const ja: KanbanMessages = {
     groupRunning: '実行中',
     groupBlocked: 'ブロック中',
     groupQueue: '待機中',
-    summary: (running, blocked, queue, delegated) =>
-      `実行中 ${running} · ブロック ${blocked} · 待機 ${queue}` + (delegated > 0 ? ` · 他 ${delegated} 件と` : ''),
+    groupDone: '完了',
+    summary: (running, blocked, queue, done, delegated) =>
+      `実行中 ${running} · ブロック ${blocked} · 待機 ${queue} · 完了 ${done}` +
+      (delegated > 0 ? ` · 他 ${delegated} 件と` : ''),
     delegatedTo: owner => (owner ? `${owner} と` : '担当なし'),
     waiting: n => `${n} 件の作業があなたを待っています`,
     needs: 'あなた待ち',
@@ -989,8 +993,10 @@ const zh: KanbanMessages = {
     groupRunning: '运行中',
     groupBlocked: '受阻',
     groupQueue: '排队中',
-    summary: (running, blocked, queue, delegated) =>
-      `运行中 ${running} · 受阻 ${blocked} · 排队 ${queue}` + (delegated > 0 ? ` · 另有 ${delegated} 项` : ''),
+    groupDone: '已完成',
+    summary: (running, blocked, queue, done, delegated) =>
+      `运行中 ${running} · 受阻 ${blocked} · 排队 ${queue} · 完成 ${done}` +
+      (delegated > 0 ? ` · 另有 ${delegated} 项` : ''),
     delegatedTo: owner => (owner ? `由 ${owner}` : '无负责人'),
     waiting: n => `${n} 项作业正在等待你`,
     needs: '等待你',
@@ -1234,8 +1240,10 @@ const zhHant: KanbanMessages = {
     groupRunning: '執行中',
     groupBlocked: '受阻',
     groupQueue: '排隊中',
-    summary: (running, blocked, queue, delegated) =>
-      `執行中 ${running} · 受阻 ${blocked} · 排隊 ${queue}` + (delegated > 0 ? ` · 另有 ${delegated} 項` : ''),
+    groupDone: '已完成',
+    summary: (running, blocked, queue, done, delegated) =>
+      `執行中 ${running} · 受阻 ${blocked} · 排隊 ${queue} · 完成 ${done}` +
+      (delegated > 0 ? ` · 另有 ${delegated} 項` : ''),
     delegatedTo: owner => (owner ? `由 ${owner}` : '無負責人'),
     waiting: n => `${n} 項作業正在等待你`,
     needs: '等待你',
