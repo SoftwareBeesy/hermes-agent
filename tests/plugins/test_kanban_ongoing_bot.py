@@ -327,3 +327,66 @@ def test_ongoing_while_waiting_is_classified_on_the_server(client, conn):
     assert counts["waiting_operator"] == 2
     assert counts["waiting_work"] == 3
     assert counts["waiting_operator"] + counts["waiting_work"] == len(rows)
+
+
+# --- subject grouping ---------------------------------------------------------
+
+def test_ongoing_subject_is_the_first_bracketed_title_prefix(client, conn):
+    kit = _make(conn, "[kit] deploy the panel", status="running")
+    spaced = _make(conn, "[  runbook  ] roll it back", status="todo")
+    empty = _make(conn, "[] no subject", status="ready")
+    blank = _make(conn, "[   ] blanks", status="ready")
+    unclosed = _make(conn, "[kit no closing bracket", status="ready")
+    no_prefix = _make(conn, "plain title", status="ready")
+    second = _make(conn, "[one] then [two]", status="ready")
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    rows = {row["id"]: row for group in body["groups"].values() for row in group}
+
+    assert rows[kit]["subject"] == "kit"
+    assert rows[spaced]["subject"] == "runbook"
+    assert rows[second]["subject"] == "one"
+    assert rows[empty]["subject"] is None
+    assert rows[blank]["subject"] is None
+    assert rows[unclosed]["subject"] is None
+    assert rows[no_prefix]["subject"] is None
+
+
+def test_ongoing_subject_is_capped_at_40_chars(client, conn):
+    tid = _make(conn, f"[{'x' * 60}] long prefix", status="running")
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    row = next(row for group in body["groups"].values() for row in group if row["id"] == tid)
+
+    assert row["subject"] == "x" * 40
+    assert len(row["subject"]) == 40
+
+
+def test_ongoing_subjects_summary_orders_live_total_name_then_null(client, conn):
+    now = int(time.time())
+    _make(conn, "[alpha] a1", status="running")
+    _make(conn, "[alpha] a2", status="blocked", block_kind="needs_input")
+    _make(conn, "[beta] b1", status="running")
+    _make(conn, "[beta] b2", status="todo")
+    _make(conn, "[gamma] g1", status="ready")
+    _make(conn, "[delta] shipped", status="done", completed_at=now)
+    _make(conn, "no subject 1", status="running")
+    _make(conn, "no subject 2", status="running")
+    _make(conn, "no subject 3", status="todo")
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+
+    # Live total desc (done never decides), then name asc, and "Sem assunto" last.
+    assert [s["subject"] for s in body["subjects"]] == ["alpha", "beta", "gamma", "delta", None]
+    counts = {s["subject"]: s["counts"] for s in body["subjects"]}
+    assert counts["alpha"] == {"running": 1, "blocked": 1, "queue": 0, "done": 0}
+    assert counts["beta"] == {"running": 1, "blocked": 0, "queue": 1, "done": 0}
+    assert counts["gamma"] == {"running": 0, "blocked": 0, "queue": 1, "done": 0}
+    assert counts["delta"] == {"running": 0, "blocked": 0, "queue": 0, "done": 1}
+    assert counts[None] == {"running": 2, "blocked": 0, "queue": 1, "done": 0}
+    # Every row is accounted for in exactly one subject bucket.
+    assert sum(sum(c.values()) for c in counts.values()) == sum(
+        len(group) for group in body["groups"].values())

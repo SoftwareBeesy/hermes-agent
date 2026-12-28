@@ -256,6 +256,12 @@ type KanbanMessages = {
     stuck: string
     dependency: string
     age: (age: string) => string
+    /** Bucket for rows whose title has no `[assunto]` prefix (or an empty one). */
+    noSubject: string
+    /** Per-subject header rollup: running · blocked · queue · done (zeros skipped). */
+    subjectCounts: (running: number, blocked: number, queue: number, done: number) => string
+    /** Trailing line when a subject is capped: "more N". */
+    more: (n: number) => string
   }
 }
 
@@ -511,7 +517,18 @@ export const en: KanbanMessages = {
     needs: 'waiting on you',
     stuck: 'stuck',
     dependency: 'dependency',
-    age: age => `for ${age}`
+    age: age => `for ${age}`,
+    noSubject: 'No subject',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} running` : '',
+        blocked > 0 ? `${blocked} blocked` : '',
+        queue > 0 ? `${queue} queued` : '',
+        done > 0 ? `${done} done` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `+${n} more`
   }
 }
 
@@ -763,7 +780,18 @@ const ja: KanbanMessages = {
     needs: 'あなた待ち',
     stuck: '停滞',
     dependency: '依存待ち',
-    age: age => `${age} 前`
+    age: age => `${age} 前`,
+    noSubject: '件名なし',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} 実行中` : '',
+        blocked > 0 ? `${blocked} ブロック` : '',
+        queue > 0 ? `${queue} 待機` : '',
+        done > 0 ? `${done} 完了` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `ほか ${n} 件`
   }
 }
 
@@ -1012,7 +1040,18 @@ const zh: KanbanMessages = {
     needs: '等待你',
     stuck: '受阻',
     dependency: '依赖等待',
-    age: age => `${age} 前`
+    age: age => `${age} 前`,
+    noSubject: '无主题',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} 运行中` : '',
+        blocked > 0 ? `${blocked} 受阻` : '',
+        queue > 0 ? `${queue} 排队` : '',
+        done > 0 ? `${done} 完成` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `还有 ${n} 条`
   }
 }
 
@@ -1261,7 +1300,18 @@ const zhHant: KanbanMessages = {
     needs: '等待你',
     stuck: '受阻',
     dependency: '依賴等待',
-    age: age => `${age} 前`
+    age: age => `${age} 前`,
+    noSubject: '無主題',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} 執行中` : '',
+        blocked > 0 ? `${blocked} 受阻` : '',
+        queue > 0 ? `${queue} 排隊` : '',
+        done > 0 ? `${done} 完成` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `還有 ${n} 條`
   }
 }
 
@@ -1277,7 +1327,18 @@ const pt: KanbanMessages = {
     retry: 'Tentar de novo',
     groupWaitingYou: 'Espera você',
     groupWaitingWork: 'Espera outro trabalho',
-    noBlockReason: 'motivo não registrado'
+    noBlockReason: 'motivo não registrado',
+    noSubject: 'Sem assunto',
+    subjectCounts: (running, blocked, queue, done) =>
+      [
+        running > 0 ? `${running} em execução` : '',
+        blocked > 0 ? `${blocked} parados` : '',
+        queue > 0 ? `${queue} na fila` : '',
+        done > 0 ? `${done} prontos` : ''
+      ]
+        .filter(Boolean)
+        .join(', '),
+    more: n => `mais ${n}`
   }
 }
 

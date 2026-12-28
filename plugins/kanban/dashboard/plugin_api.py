@@ -398,6 +398,45 @@ _ONGOING_RUNNING_RANK = {"running": 0, "review": 1}
 # Cards completed in the last 24 h stay on the pane as "Pronto"; older completions
 # are history. Named so the window is one fact, not a scattered magic number.
 _ONGOING_DONE_WINDOW_SECONDS = 86_400
+# The subject is the FIRST ``[assunto]`` title prefix, kept short so the pane
+# header stays one line whether the title is a sentence or a paragraph.
+_SUBJECT_MAX_CHARS = 40
+
+
+def _subject_of_title(title: str) -> Optional[str]:
+    """The first ``[assunto]`` title prefix, stripped; ``None`` when absent.
+
+    Only a leading bracketed group counts: ``[kit] x`` → ``kit``, while
+    ``sem prefixo``, ``[] x``, ``[ ] x`` and an unclosed ``[kit x`` all → ``None``.
+    """
+    if not title.startswith("["):
+        return None
+    end = title.find("]", 1)
+    if end < 0:
+        return None
+    subject = title[1:end].strip()
+    return subject[:_SUBJECT_MAX_CHARS] or None
+
+
+def _subjects_summary(groups: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Per-subject counts in pane order: live total desc, then name; ``None`` last.
+
+    Same grouping the screen renders (``running + blocked + queue``), minus
+    recent ``done`` which is history and never decides who leads.
+    """
+    buckets: dict[Optional[str], dict[str, int]] = {}
+    for group in ("running", "blocked", "queue", "done"):
+        for row in groups[group]:
+            counts = buckets.setdefault(
+                row.get("subject"), {"running": 0, "blocked": 0, "queue": 0, "done": 0})
+            counts[group] += 1
+    items = [{"subject": subject, "counts": counts} for subject, counts in buckets.items()]
+    items.sort(key=lambda item: (
+        item["subject"] is None,
+        -(item["counts"]["running"] + item["counts"]["blocked"] + item["counts"]["queue"]),
+        item["subject"] or "",
+    ))
+    return items
 
 
 def _block_reason(payload: Any) -> Optional[str]:
@@ -481,6 +520,7 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
                 row["board_name"] = name
                 row["owner"] = task.assignee
                 row["origin"] = "own" if task.assignee == wanted else "delegated"
+                row["subject"] = _subject_of_title(task.title)
                 if task.status == "blocked":
                     event = block_events.get(task.id) or {}
                     row["blocked_at"] = row["block_reason_at"] = event.get("at")
@@ -495,6 +535,7 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
                 row["board_name"] = name
                 row["owner"] = task.assignee
                 row["origin"] = "own" if task.assignee == wanted else "delegated"
+                row["subject"] = _subject_of_title(task.title)
                 groups["done"].append(row)
     # Urgency order: running, then operator waits, other work, queue, newest done.
     groups["running"].sort(key=lambda d: (_ONGOING_RUNNING_RANK.get(d["status"], 9), d.get("created_at") or 0, d["id"]))
@@ -513,7 +554,8 @@ def _collect_ongoing(assignee: str, board: Optional[str]) -> dict[str, Any]:
         "delegated": sum(
             1 for key in ("running", "blocked", "queue") for d in groups[key] if d.get("origin") == "delegated"),
     }
-    return {"now": now, "assignee": assignee, "boards": boards, "groups": groups, "counts": counts}
+    return {"now": now, "assignee": assignee, "boards": boards, "groups": groups,
+            "subjects": _subjects_summary(groups), "counts": counts}
 
 
 @router.get("/ongoing")
@@ -523,8 +565,10 @@ def get_ongoing(
 ):
     """One bot's in-flight activities; ``blocked`` rows say what they wait on and why.
 
-    Operator waits lead, then work/unknown (oldest block first); the two
-    ``counts.waiting_*`` sum to ``len(groups.blocked)``."""
+    Each row carries ``subject`` (its title's first ``[assunto]`` prefix, or null);
+    ``subjects`` lists those counts in pane order. Operator waits lead, then
+    work/unknown (oldest block first); the two ``counts.waiting_*`` sum to
+    ``len(groups.blocked)``."""
     assignee = (assignee or "").strip()
     if not assignee:
         raise HTTPException(status_code=400, detail="assignee is required")

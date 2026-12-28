@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OngoingPayload, OngoingRow } from './api'
 import { en } from './i18n'
 import type * as KanbanI18n from './i18n'
-import { blockedAgeLabel, buildBotOngoing, needsYou, OngoingPane, ongoingTone } from './ongoing'
+import { blockedAgeLabel, buildBotOngoing, needsYou, OngoingPane, ongoingTone, subjectOfTitle } from './ongoing'
 
 const NOW = 1_700_000_000
 
@@ -469,5 +469,138 @@ describe('the Em andamento row age', () => {
 
     expect(await screen.findByText('Deploy')).toBeTruthy()
     expect(screen.queryByText('t_deadbeef')).toBeNull()
+  })
+})
+
+describe('subjectOfTitle', () => {
+  it('takes the first bracketed prefix only, stripped and capped', () => {
+    expect(subjectOfTitle('[kit] deploy the panel')).toBe('kit')
+    expect(subjectOfTitle('[  runbook  ] roll back')).toBe('runbook')
+    expect(subjectOfTitle('[one] then [two]')).toBe('one')
+    expect(subjectOfTitle(`[${'x'.repeat(60)}] long`)).toBe('x'.repeat(40))
+    expect(subjectOfTitle('[] nothing')).toBeNull()
+    expect(subjectOfTitle('[   ] blanks')).toBeNull()
+    expect(subjectOfTitle('[unclosed')).toBeNull()
+    expect(subjectOfTitle('plain title')).toBeNull()
+  })
+})
+
+describe('buildBotOngoing subjects', () => {
+  it('orders subjects by live total, then name, with no-subject last', () => {
+    const model = buildBotOngoing(
+      payload({
+        running: [
+          row({ id: 'a1', title: '[alpha] a1', status: 'running' }),
+          row({ id: 'n1', title: 'loose one', status: 'running' }),
+          row({ id: 'n2', title: 'loose two', status: 'running' })
+        ],
+        blocked: [
+          row({
+            id: 'a2',
+            title: '[alpha] a2',
+            status: 'blocked',
+            block_kind: 'needs_input',
+            while_waiting: 'operator'
+          })
+        ],
+        queue: [row({ id: 'b1', title: '[beta] b1', status: 'todo' })]
+      })
+    )
+
+    // "Sem assunto" has the most live rows but always renders last.
+    expect(model.subjects.map(subject => subject.subject)).toEqual(['alpha', 'beta', null])
+    expect(model.subjects[0].counts).toEqual({ running: 1, blocked: 1, queue: 0, done: 0 })
+  })
+
+  it('honours the payload subject order and still groups every row', () => {
+    const model = buildBotOngoing(
+      payload(
+        {
+          running: [row({ id: 'a1', title: '[alpha] a1', status: 'running' })],
+          queue: [row({ id: 'b1', title: '[beta] b1', status: 'todo' })]
+        },
+        {
+          subjects: [
+            { subject: 'beta', counts: { running: 0, blocked: 0, queue: 1, done: 0 } },
+            { subject: 'alpha', counts: { running: 1, blocked: 0, queue: 0, done: 0 } }
+          ]
+        }
+      )
+    )
+
+    expect(model.subjects.map(subject => subject.subject)).toEqual(['beta', 'alpha'])
+    expect(model.subjects[0].queue.map(row => row.id)).toEqual(['b1'])
+    expect(model.subjects[1].running.map(row => row.id)).toEqual(['a1'])
+  })
+
+  it('keeps an undeclared row’s subject instead of dropping it', () => {
+    const model = buildBotOngoing(
+      payload(
+        {
+          running: [row({ id: 'a1', title: '[alpha] a1', status: 'running' })],
+          queue: [row({ id: 'g1', title: '[ghost] g1', status: 'todo' })]
+        },
+        { subjects: [{ subject: 'alpha', counts: { running: 1, blocked: 0, queue: 0, done: 0 } }] }
+      )
+    )
+
+    expect(model.subjects.map(subject => subject.subject)).toEqual(['alpha', 'ghost'])
+  })
+})
+
+describe('the Em andamento subject pane', () => {
+  beforeEach(() => {
+    mocks.fetchOngoing.mockReset()
+    mocks.focusedProfile?.set('')
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  function renderPane(data: OngoingPayload) {
+    mocks.fetchOngoing.mockResolvedValue(data)
+    mocks.focusedProfile!.set('bee-dev')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    return render(
+      <QueryClientProvider client={client}>
+        <OngoingPane />
+      </QueryClientProvider>
+    )
+  }
+
+  it('renders one header per subject, in order, with "Sem assunto" last', async () => {
+    renderPane(
+      payload({
+        running: [
+          row({ id: 'a1', title: '[alpha] a1', status: 'running' }),
+          row({ id: 'loose', title: 'loose work', status: 'running' })
+        ],
+        queue: [row({ id: 'b1', title: '[beta] b1', status: 'todo' })]
+      })
+    )
+
+    await screen.findByText('loose work')
+    const headers = screen.getAllByTestId('ongoing-subject')
+
+    expect(headers.map(header => header.getAttribute('data-subject'))).toEqual(['alpha', 'beta', ''])
+    expect(screen.getByText(en.ongoing.noSubject)).toBeTruthy()
+    expect(headers[0].textContent).toContain(en.ongoing.subjectCounts(1, 0, 0, 0))
+  })
+
+  it('caps a subject at 50 rows and says how many it hid', async () => {
+    const running = Array.from({ length: 55 }, (_, index) =>
+      row({ id: `r${index}`, title: `[big] row ${index}`, status: 'running' })
+    )
+
+    renderPane(payload({ running }))
+
+    const header = await screen.findByTestId('ongoing-subject')
+
+    expect(header.querySelectorAll('li')).toHaveLength(50)
+    expect(screen.getByText(en.ongoing.more(5))).toBeTruthy()
+    // The header still reports the true, uncapped count.
+    expect(screen.getByText(en.ongoing.subjectCounts(55, 0, 0, 0))).toBeTruthy()
   })
 })

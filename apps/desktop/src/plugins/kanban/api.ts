@@ -74,6 +74,24 @@ export interface OngoingRow extends KanbanTask {
    *  person's input/capability), `work` (a dependency/other work), or
    *  `unknown` (untyped stall, shown with work). */
   while_waiting?: 'operator' | 'work' | 'unknown'
+  /** The row's subject: its title's first `[assunto]` prefix, brackets stripped
+   *  and trimmed to 40 chars, or null. Absent on backends before PAINELCONV4 —
+   *  the pane then derives it from the title. */
+  subject?: null | string
+}
+
+/** Per-subject counts — `done` is history and never decides the order. */
+export interface OngoingSubjectCounts {
+  blocked: number
+  done: number
+  queue: number
+  running: number
+}
+
+/** One subject bucket, already in the pane's render order. */
+export interface OngoingSubject {
+  counts: OngoingSubjectCounts
+  subject: null | string
 }
 
 /** `GET /ongoing` payload: one bot's work grouped by urgency, plus the cards it
@@ -93,6 +111,9 @@ export interface OngoingPayload {
   }
   groups: { blocked: OngoingRow[]; done: OngoingRow[]; queue: OngoingRow[]; running: OngoingRow[] }
   now: number
+  /** Subject buckets in live-total order (name asc on a tie, null last). Absent
+   *  on older backends — the pane derives and orders them from the rows. */
+  subjects?: OngoingSubject[]
 }
 
 let rest: null | Rest = null

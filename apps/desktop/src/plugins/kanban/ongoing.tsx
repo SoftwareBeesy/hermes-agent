@@ -23,6 +23,7 @@ import {
   ongoingKey,
   type OngoingPayload,
   type OngoingRow,
+  type OngoingSubjectCounts,
   useKanbanScope
 } from './api'
 import type { KanbanTask } from './types'
@@ -122,7 +123,125 @@ export interface OngoingModel {
   now: number
   queue: OngoingRow[]
   running: OngoingRow[]
+  subjects: OngoingSubjectBucket[]
   total: number
+}
+
+/** One subject's rows, already grouped by state and in the pane's order. */
+export interface OngoingSubjectBucket {
+  blocked: OngoingRow[]
+  counts: OngoingSubjectCounts
+  done: OngoingRow[]
+  queue: OngoingRow[]
+  running: OngoingRow[]
+  subject: null | string
+}
+
+const SUBJECT_MAX_CHARS = 40
+
+/** The first `[assunto]` title prefix, stripped to 40 chars; null when absent.
+ *  Mirrors the backend so an older payload (rows without `subject`) still
+ *  groups instead of collapsing everything into "Sem assunto". */
+export function subjectOfTitle(title: string): null | string {
+  if (!title.startsWith('[')) {
+    return null
+  }
+
+  const end = title.indexOf(']', 1)
+
+  if (end < 0) {
+    return null
+  }
+
+  const subject = title.slice(1, end).trim().slice(0, SUBJECT_MAX_CHARS)
+
+  return subject || null
+}
+
+const rowSubject = (row: OngoingRow): null | string =>
+  row.subject === undefined ? subjectOfTitle(row.title) : row.subject
+
+const liveTotal = (counts: OngoingSubjectCounts): number => counts.running + counts.blocked + counts.queue
+
+/** Live total desc (done is history), then name asc, and "Sem assunto" last. */
+const subjectOrder = (
+  a: { counts: OngoingSubjectCounts; subject: null | string },
+  b: { counts: OngoingSubjectCounts; subject: null | string }
+): number => {
+  if (a.subject === b.subject) {
+    return 0
+  }
+
+  if (a.subject === null) {
+    return 1
+  }
+
+  if (b.subject === null) {
+    return -1
+  }
+
+  return liveTotal(b.counts) - liveTotal(a.counts) || a.subject.localeCompare(b.subject)
+}
+
+/** One bucket per subject, sharing the already-ordered rows. */
+function groupBySubject(
+  groups: { blocked: OngoingRow[]; done: OngoingRow[]; queue: OngoingRow[]; running: OngoingRow[] },
+  declared: (null | string)[] | null
+): OngoingSubjectBucket[] {
+  const buckets = new Map<null | string, OngoingSubjectBucket>()
+
+  const push = (row: OngoingRow, state: 'blocked' | 'done' | 'queue' | 'running') => {
+    const subject = rowSubject(row)
+    let bucket = buckets.get(subject)
+
+    if (!bucket) {
+      bucket = {
+        blocked: [],
+        counts: { blocked: 0, done: 0, queue: 0, running: 0 },
+        done: [],
+        queue: [],
+        running: [],
+        subject
+      }
+      buckets.set(subject, bucket)
+    }
+
+    bucket[state].push(row)
+    bucket.counts[state] += 1
+  }
+
+  for (const row of groups.running) {
+    push(row, 'running')
+  }
+
+  for (const row of groups.blocked) {
+    push(row, 'blocked')
+  }
+
+  for (const row of groups.queue) {
+    push(row, 'queue')
+  }
+
+  for (const row of groups.done) {
+    push(row, 'done')
+  }
+
+  const ordered: OngoingSubjectBucket[] = []
+
+  if (declared) {
+    for (const subject of declared) {
+      const bucket = buckets.get(subject)
+
+      if (bucket && !ordered.includes(bucket)) {
+        ordered.push(bucket)
+      }
+    }
+  }
+
+  // A row whose subject the server did not list still renders, never dropped.
+  const rest = [...buckets.values()].filter(bucket => !ordered.includes(bucket)).sort(subjectOrder)
+
+  return [...ordered, ...rest]
 }
 
 const byAge = (a: KanbanTask, b: KanbanTask) => (a.created_at ?? 0) - (b.created_at ?? 0) || a.id.localeCompare(b.id)
@@ -168,6 +287,10 @@ export function buildBotOngoing(payload: OngoingPayload | null | undefined): Ong
     now: payload?.now ?? Math.floor(Date.now() / 1000),
     queue,
     running,
+    subjects: groupBySubject(
+      { blocked, done, queue, running },
+      payload?.subjects ? payload.subjects.map(item => item.subject) : null
+    ),
     total: running.length + blocked.length + queue.length + done.length
   }
 }
@@ -268,19 +391,14 @@ function BotRow({ now, row }: { now: number; row: OngoingRow }) {
   )
 }
 
-type OngoingGroup = 'done' | 'queue' | 'running'
-
-const GROUP_TITLE = {
-  done: (k: ReturnType<typeof useKanban>) => k.ongoing.groupDone,
-  queue: (k: ReturnType<typeof useKanban>) => k.ongoing.groupQueue,
-  running: (k: ReturnType<typeof useKanban>) => k.ongoing.groupRunning
-}
-
 const GROUP_COLOR = {
   done: TONE_COLOR.done,
   queue: TONE_COLOR.queue,
   running: TONE_COLOR.running
 }
+
+/** Longest subject line the pane keeps one row deep; the rest is "mais N". */
+const SUBJECT_ROW_LIMIT = 50
 
 function ListSection({ color, now, rows, title }: { color: string; now: number; rows: OngoingRow[]; title: string }) {
   if (!rows.length) {
@@ -303,28 +421,65 @@ function ListSection({ color, now, rows, title }: { color: string; now: number; 
   )
 }
 
-function GroupSection({ group, now, rows }: { group: OngoingGroup; now: number; rows: OngoingRow[] }) {
-  const k = useKanban()
-
-  if (!rows.length) {
-    return null
-  }
-
-  return <ListSection color={GROUP_COLOR[group]} now={now} rows={rows} title={GROUP_TITLE[group](k)} />
+interface SectionSpec {
+  color: string
+  rows: OngoingRow[]
+  title: string
 }
 
-/** "Stopped" splits in two lists: what waits on a person, and what waits on
- *  other work — both keep the block's age and written reason on every line. */
-function BlockedSections({ now, rows }: { now: number; rows: OngoingRow[] }) {
+const clipSubject = (subject: string): string =>
+  subject.length > SUBJECT_MAX_CHARS ? `${subject.slice(0, SUBJECT_MAX_CHARS).trimEnd()}…` : subject
+
+/** One subject: a header with its counts, then a subsection per non-empty
+ *  state (a person wait vs. a work wait stays split), capped at 50 rows. */
+function SubjectBlock({ now, subject }: { now: number; subject: OngoingSubjectBucket }) {
   const k = useKanban()
-  const operator = rows.filter(waitsForOperator)
-  const work = rows.filter(row => !waitsForOperator(row))
+  const operator = subject.blocked.filter(waitsForOperator)
+  const work = subject.blocked.filter(row => !waitsForOperator(row))
+
+  const specs: SectionSpec[] = (
+    [
+      { color: TONE_COLOR.running, rows: subject.running, title: k.ongoing.groupRunning },
+      { color: TONE_COLOR.needs, rows: operator, title: k.ongoing.groupWaitingYou },
+      { color: TONE_COLOR.dependency, rows: work, title: k.ongoing.groupWaitingWork },
+      { color: GROUP_COLOR.queue, rows: subject.queue, title: k.ongoing.groupQueue },
+      { color: GROUP_COLOR.done, rows: subject.done, title: k.ongoing.groupDone }
+    ] satisfies SectionSpec[]
+  ).filter(spec => spec.rows.length > 0)
+
+  const total = specs.reduce((sum, spec) => sum + spec.rows.length, 0)
+  let remaining = SUBJECT_ROW_LIMIT
+
+  const capped = specs
+    .map(spec => {
+      const rows = spec.rows.slice(0, Math.max(0, remaining))
+      remaining -= rows.length
+
+      return { ...spec, rows }
+    })
+    .filter(spec => spec.rows.length > 0)
+
+  const hidden = total - Math.min(total, SUBJECT_ROW_LIMIT)
+  const label = subject.subject === null ? k.ongoing.noSubject : clipSubject(subject.subject)
 
   return (
-    <>
-      <ListSection color={TONE_COLOR.needs} now={now} rows={operator} title={k.ongoing.groupWaitingYou} />
-      <ListSection color={TONE_COLOR.dependency} now={now} rows={work} title={k.ongoing.groupWaitingWork} />
-    </>
+    <section className="mb-3" data-subject={subject.subject ?? ''} data-testid="ongoing-subject">
+      <div className="mb-1 flex items-baseline gap-1.5 text-[0.6875rem] font-semibold text-foreground">
+        <span className="min-w-0 truncate">{label}</span>
+        <span className="shrink-0 text-[0.625rem] font-normal tabular-nums text-(--ui-text-tertiary)">
+          {k.ongoing.subjectCounts(
+            subject.counts.running,
+            subject.counts.blocked,
+            subject.counts.queue,
+            subject.counts.done
+          )}
+        </span>
+      </div>
+      {capped.map(spec => (
+        <ListSection color={spec.color} key={spec.title} now={now} rows={spec.rows} title={spec.title} />
+      ))}
+      {hidden > 0 && <p className="text-[0.625rem] text-(--ui-text-tertiary)">{k.ongoing.more(hidden)}</p>}
+    </section>
   )
 }
 
@@ -415,10 +570,9 @@ export function OngoingPane() {
         <p className="text-[0.6875rem] text-(--ui-text-tertiary)">{k.ongoing.empty}</p>
       ) : (
         <div className="min-h-0 flex-1">
-          <GroupSection group="running" now={now} rows={model.running} />
-          <BlockedSections now={now} rows={model.blocked} />
-          <GroupSection group="queue" now={now} rows={model.queue} />
-          <GroupSection group="done" now={now} rows={model.done} />
+          {model.subjects.map(subject => (
+            <SubjectBlock key={subject.subject ?? '__no_subject__'} now={now} subject={subject} />
+          ))}
         </div>
       )}
     </div>
