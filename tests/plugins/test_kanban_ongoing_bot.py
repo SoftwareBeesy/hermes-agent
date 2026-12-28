@@ -142,10 +142,14 @@ def test_ongoing_sums_every_board_and_excludes_history(client, seeded):
     assert all(row["board_name"] for row in running)
 
     blocked = body["groups"]["blocked"]
-    assert [row["id"] for row in blocked] == [ids["needs"], ids["stall"], beta["b_dep"]]
-    assert [row["block_kind"] for row in blocked] == ["needs_input", "transient", "dependency"]
+    # Operator waits first, then other work — each oldest block first.
+    assert [row["id"] for row in blocked] == [ids["needs"], beta["b_dep"], ids["stall"]]
+    assert [row["block_kind"] for row in blocked] == ["needs_input", "dependency", "transient"]
+    assert [row["while_waiting"] for row in blocked] == ["operator", "work", "unknown"]
     assert isinstance(blocked[0]["blocked_at"], int)
     assert blocked[0]["board"] == "default"
+    assert blocked[0]["block_reason"] is None
+    assert blocked[0]["block_reason_at"] == blocked[0]["blocked_at"]
 
     queue = body["groups"]["queue"]
     assert [row["id"] for row in queue] == [ids["ready"], ids["todo"], ids["triage"], beta["b_sched"]]
@@ -158,7 +162,10 @@ def test_ongoing_sums_every_board_and_excludes_history(client, seeded):
     assert beta["b_done"] not in every_live
 
     assert body["groups"]["done"] == []
-    assert body["counts"] == {"running": 4, "blocked": 3, "queue": 4, "done": 0, "waiting": 2, "delegated": 0}
+    assert body["counts"] == {
+        "running": 4, "blocked": 3, "queue": 4, "done": 0, "waiting": 2, "delegated": 0,
+        "waiting_operator": 1, "waiting_work": 2,
+    }
 
 
 def test_ongoing_board_filter_leans_on_one_board(client, seeded):
@@ -176,7 +183,10 @@ def test_ongoing_empty_bot_still_lists_scanned_boards(client, seeded):
     body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "nobody"}).json()
 
     assert body["groups"] == {"running": [], "blocked": [], "queue": [], "done": []}
-    assert body["counts"] == {"running": 0, "blocked": 0, "queue": 0, "done": 0, "waiting": 0, "delegated": 0}
+    assert body["counts"] == {
+        "running": 0, "blocked": 0, "queue": 0, "done": 0, "waiting": 0, "delegated": 0,
+        "waiting_operator": 0, "waiting_work": 0,
+    }
     assert [b["slug"] for b in body["boards"]] == ["default", "beta"]
 
 
@@ -251,3 +261,69 @@ def test_ongoing_done_is_the_last_24h_owned_by_the_bot_newest_first(client, conn
     # Recent-done history does not move the live "with others" count.
     assert body["counts"]["delegated"] == 0
 
+
+
+def test_ongoing_block_reason_reads_the_latest_blocked_event(client, conn):
+    latest = _make(conn, "Carries a written reason", status="blocked", block_kind="needs_input")
+    no_payload = _make(conn, "Blocked without a payload", status="blocked", block_kind="capability")
+    broken = _make(conn, "Broken payload", status="blocked", block_kind=None)
+
+    kb._append_event(conn, latest, "blocked", {"reason": "old reason"})
+    kb._append_event(conn, latest, "blocked", {"reason": "preciso do OK do Carlos para o deploy"})
+    kb._append_event(conn, no_payload, "blocked")
+    conn.execute(
+        "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'blocked', ?, ?)",
+        (broken, "{not json", 1),
+    )
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    rows = {row["id"]: row for row in body["groups"]["blocked"]}
+
+    assert rows[latest]["block_reason"] == "preciso do OK do Carlos para o deploy"
+    assert isinstance(rows[latest]["block_reason_at"], int)
+    # No payload and a broken payload never drop the route: both read as null.
+    assert rows[no_payload]["block_reason"] is None
+    assert isinstance(rows[no_payload]["block_reason_at"], int)
+    assert rows[broken]["block_reason"] is None
+
+
+def test_ongoing_block_reason_clips_long_text_on_a_word_boundary(client, conn):
+    tid = _make(conn, "Long reason", status="blocked", block_kind="needs_input")
+    words = "palavra " * 40  # 320 chars, every word 7 chars + space
+    kb._append_event(conn, tid, "blocked", {"reason": words.strip()})
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    reason = next(row for row in body["groups"]["blocked"] if row["id"] == tid)["block_reason"]
+
+    assert reason is not None
+    assert len(reason) <= 160
+    assert reason.endswith("palavra")
+
+
+def test_ongoing_while_waiting_is_classified_on_the_server(client, conn):
+    needs = _make(conn, "Needs input", status="blocked", block_kind="needs_input", created_at=10)
+    capability = _make(conn, "Needs capability", status="blocked", block_kind="capability", created_at=20)
+    dependency = _make(conn, "Waits on a parent", status="blocked", block_kind="dependency", created_at=30)
+    untyped = _make(conn, "Untyped stall", status="blocked", block_kind=None, created_at=40)
+    transient = _make(conn, "Transient stall", status="blocked", block_kind="transient", created_at=50)
+    conn.commit()
+
+    body = client.get("/api/plugins/kanban/ongoing", params={"assignee": "bee-dev"}).json()
+    rows = body["groups"]["blocked"]
+    by_id = {row["id"]: row for row in rows}
+
+    assert by_id[needs]["while_waiting"] == "operator"
+    assert by_id[capability]["while_waiting"] == "operator"
+    assert by_id[dependency]["while_waiting"] == "work"
+    assert by_id[untyped]["while_waiting"] == "unknown"
+    assert by_id[transient]["while_waiting"] == "unknown"
+
+    # Operator waits lead, then other work; the unknown kinds fold into work.
+    assert [row["id"] for row in rows] == [needs, capability, dependency, untyped, transient]
+
+    counts = body["counts"]
+    assert counts["waiting_operator"] == 2
+    assert counts["waiting_work"] == 3
+    assert counts["waiting_operator"] + counts["waiting_work"] == len(rows)
