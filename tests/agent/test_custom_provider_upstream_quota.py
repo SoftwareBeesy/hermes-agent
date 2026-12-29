@@ -139,7 +139,7 @@ class _Agent:
         return lambda *args, **kwargs: None
 
 
-def _settle(agent, error):
+def _settle(agent, error, status_code=400, retry_count=0, max_retries=3):
     classified = classify_api_error(error, provider="custom")
     retry = SimpleNamespace(provider_stale_refresh_attempted=False, primary_recovery_attempted=False)
     with patch("agent.conversation_loop._credential_refresh_profile", lambda a: None):
@@ -148,7 +148,7 @@ def _settle(agent, error):
             api_error=error,
             classified=classified,
             _retry=retry,
-            status_code=400,
+            status_code=status_code,
             error_msg=str(error),
             is_context_length_error=False,
             is_rate_limited=False,
@@ -162,12 +162,27 @@ def _settle(agent, error):
             active_system_prompt="",
             conversation_history=None,
             approx_tokens=10,
-            retry_count=0,
-            max_retries=3,
+            retry_count=retry_count,
+            max_retries=max_retries,
             compression_attempts=0,
             api_call_count=1,
             error_context=classified.error_context,
         )
+
+
+def _connection_refused():
+    return openai.APIConnectionError(
+        request=httpx.Request("POST", "https://relay.invalid/v1/chat")
+    )
+
+
+def _server_error_500():
+    message = "Internal server error"
+    body = {"error": {"message": message, "type": "server_error"}}
+    response = httpx.Response(
+        500, json=body, request=httpx.Request("POST", "https://relay.invalid/v1/chat")
+    )
+    return openai.APIStatusError(message, response=response, body=body)
 
 
 def test_quota_turn_is_terminal_without_cascading(policy_on):
@@ -179,3 +194,28 @@ def test_quota_turn_is_terminal_without_cascading(policy_on):
     assert "Billing or credits exhausted" in verdict.result["final_response"]
     assert _RELAY_MESSAGE in verdict.result["error"]
     assert agent.activated == []
+
+
+def test_connection_refused_keeps_builtin_verdict(policy_on):
+    """A relay that drops the connection is a transient outage, not an exhausted account."""
+    verdict = classify_api_error(_connection_refused(), provider="custom")
+    assert verdict.reason is FailoverReason.timeout
+    assert verdict.retryable is True
+    assert verdict.should_fallback is False
+    assert "upstream_quota" not in verdict.error_context
+
+
+def test_5xx_settle_level_activates_fallback(policy_on):
+    """Retries exhausted on a 500: the built-in verdict still cascades to the fallback chain."""
+    agent = _Agent()
+    verdict = _settle(agent, _server_error_500(), status_code=500, retry_count=3, max_retries=3)
+    assert agent.activated == [True]
+    assert verdict.action == "break"
+
+
+def test_connection_refused_settle_level_activates_fallback(policy_on):
+    """Retries exhausted on a dropped relay connection: fallback is activated, not a quota wall."""
+    agent = _Agent()
+    verdict = _settle(agent, _connection_refused(), status_code=None, retry_count=3, max_retries=3)
+    assert agent.activated == [True]
+    assert verdict.action == "break"
