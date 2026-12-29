@@ -50,6 +50,15 @@ fallback:
 |-----|---------|--------|
 | `fallback.min_switch_reset_seconds` | `0` (off) | A rate-limited primary whose declared reset is sooner than this many seconds is not swapped for a fallback; the retry backoff waits out the window instead. |
 
+A `custom` relay can forward its upstream account's own quota refusal as an HTTP 400 ("You have reached your specified API usage limits … regain access on …"). Because no fallback provider can fix an exhausted upstream account, opt in to end the turn naming that limit instead of switching:
+
+```yaml
+provider_error_policy:
+  upstream_quota_stops_fallback: true   # false (default) keeps the built-in classification
+```
+
+With it on, such a refusal (or a body carrying `insufficient_quota`, `organization_usage_limit_exceeded`, `organization_spend_limit_exceeded`, `project_spend_limit_exceeded` or `credit_balance_exhausted`) classifies as `billing` with no fallback; the terminal error names the limit and the reset time when the refusal states one. Pure rate limits (429 "rate limit", "too many requests", `resource_exhausted`, "throttled"), timeouts and 5xx keep their built-in retry/fallback behavior.
+
 Gemini fallback entries accept `gemini`, `google`, `google-gemini`, and
 `google-ai-studio`. On Google's native API endpoint, all use the native Gemini
 client, including its `generationConfig.thinkingConfig` translation. A custom

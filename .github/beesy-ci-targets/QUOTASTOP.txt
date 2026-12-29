@@ -1,0 +1,5 @@
+# QUOTASTOP — recusa de cota da conta upstream via relay `custom` encerra o turno nomeando o
+# limite (billing, sem fallback) em vez de cascatear; opt-in em config.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/agent/test_custom_provider_upstream_quota.py
+tests/agent/test_provider_profile_recovery_seam.py
