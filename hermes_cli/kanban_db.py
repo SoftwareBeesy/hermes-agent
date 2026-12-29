@@ -16,6 +16,8 @@ locks). Schema: tasks, task_links, task_comments, task_events, task_runs, attach
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -2699,6 +2701,9 @@ def complete_task(
     acceptance = prepare_acceptance(conn, task_id, expected_run_id, metadata)
     if acceptance is False:
         return False
+    # Shadow gate of the teste real (TR2): journal only, never refuses; runs outside
+    # write_txn on purpose — the verdict here describes a completion that will happen.
+    _gate_teste_real_sombra(conn, task_id)
     with write_txn(conn):
         # Hard invariant even for human review approval: a parent may have
         # reopened while this task waited.
@@ -2831,6 +2836,238 @@ def _gate_empty_completion(
             },
         )
     raise EmptyCompletionError(task_id)
+
+
+# --- Shadow gate: teste real (observe-only, never refuses) ---
+
+# Valid modes; an unknown value reported by the library falls back to "sombra".
+_TESTE_REAL_MODOS = frozenset({"off", "sombra", "bloqueio"})
+# Shadow verdict -> diário motivo (anything else -> "indeterminado").
+_TESTE_REAL_MOTIVOS = {"passa": "passa", "aponta": "recusaria"}
+# Per-process cache: framework library loaded by resolved path (one load per
+# process) and the last "modulo_ausente" diário line per path (hourly throttle).
+_TESTE_REAL_MODULOS: dict[str, Any] = {}
+_TESTE_REAL_AUSENCIA: dict[str, float] = {}
+_TESTE_REAL_AUSENCIA_JANELA_S = 3600.0
+
+
+def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] = None) -> None:
+    """Shadow gate of the fleet's teste real: analyzes the completion and writes the diário.
+
+    Loads the framework library (``TESTE_REAL_MODULO``, default
+    ``~/framework-ro/scripts/lib/teste_real.py``), runs ``analisar(board, task)``
+    (``board`` = the board's sqlite path, ``task`` = the task id) and records at
+    ``TESTE_REAL_LOG`` whether this completion touches production without a
+    review from another bot. **Never refuses, never raises and never alters**
+    the outcome of :func:`complete_task`: even in "bloqueio" mode the only
+    effect is motivo ``bloqueio_pendente_de_autorizacao`` — refusing is a
+    separate step, not this gate's job. Budget ``TESTE_REAL_ORCAMENTO_S``
+    (default 3s): exceeded, the analysis is discarded as ``lento``. I/O to the
+    diário is best-effort and its failure is swallowed.
+    """
+    started = time.monotonic()
+    board = ""
+    caminho = "encerramento"
+    run_id = None
+    try:
+        if os.environ.get("TESTE_REAL_DESLIGADO") == "1":
+            return
+        board = _main_db_file(conn) or ""
+        row = conn.execute(
+            "SELECT status, current_run_id FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()
+        if row is not None:
+            if prior_status is None:
+                prior_status = _row_get(row, "status")
+            run_id = _row_get(row, "current_run_id")
+        caminho = "revisao" if prior_status == "review" else "encerramento"
+        modulo = _teste_real_modulo()
+        if modulo is None:
+            chave = _teste_real_modulo_log_key()
+            agora = time.monotonic()
+            ultima = _TESTE_REAL_AUSENCIA.get(chave, 0.0)
+            if agora - ultima < _TESTE_REAL_AUSENCIA_JANELA_S:
+                return
+            _TESTE_REAL_AUSENCIA[chave] = agora
+            _teste_real_registrar(
+                board, task_id, caminho, run_id, started, "modulo_ausente")
+            return
+        modo = _teste_real_modo(modulo.modo())
+        if modo == "off":
+            return
+        orcamento = _teste_real_orcamento()
+        if (time.monotonic() - started) > orcamento:
+            _teste_real_registrar(board, task_id, caminho, run_id, started, "lento")
+            return
+        resultado = modulo.analisar(board, task_id)
+        if not isinstance(resultado, dict):
+            resultado = {}
+        if (time.monotonic() - started) > orcamento:
+            _teste_real_registrar(board, task_id, caminho, run_id, started, "lento")
+            return
+        veredito = resultado.get("veredito")
+        _teste_real_journal(
+            board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+            veredito=veredito, motivo=_teste_real_motivo(modo, veredito),
+            faltando=resultado.get("faltando"),
+            acoes=resultado.get("ultima_acao"),
+            executores=resultado.get("executores"),
+            cobertura=resultado.get("cobertura"),
+            custo_ms=_teste_real_ms(started),
+        )
+    except Exception as exc:  # health: allow BLE001 -- shadow boundary: gate must never raise; logged and journaled
+        _log.exception("teste real: gate failed; completion proceeds (shadow)")
+        try:
+            _teste_real_journal(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                veredito=None, motivo="erro", erro=type(exc).__name__,
+                custo_ms=_teste_real_ms(started),
+            )
+        except Exception:  # health: allow BLE001 -- shadow double-fault: logged above; completion unaffected
+            _log.exception("teste real: diário write for the gate failure also failed")
+
+
+def _teste_real_motivo(modo: str, veredito: Any) -> str:
+    """Diário motivo for the verdict: ``bloqueio`` keeps liberating for now."""
+    if modo == "bloqueio":
+        return "bloqueio_pendente_de_autorizacao"
+    if isinstance(veredito, str) and veredito in _TESTE_REAL_MOTIVOS:
+        return _TESTE_REAL_MOTIVOS[veredito]
+    return "indeterminado"
+
+
+def _teste_real_modo(valor: Any) -> str:
+    """Gate mode: env override ``TESTE_REAL_MODO`` wins; unknown -> ``sombra``."""
+    override = os.environ.get("TESTE_REAL_MODO", "").strip()
+    if override in _TESTE_REAL_MODOS:
+        return override
+    modo = str(valor) if valor is not None else "sombra"
+    return modo if modo in _TESTE_REAL_MODOS else "sombra"
+
+
+def _teste_real_modulo() -> Any:
+    """Framework library loaded by path (one load per resolved path per process).
+
+    ``None`` when the file does not exist; absence is not cached, so recreating
+    the library takes effect on the next completion.
+    """
+    caminho = _teste_real_modulo_path()
+    try:
+        resolved = str(caminho.resolve())
+    except OSError:
+        resolved = str(caminho)
+    cached = _TESTE_REAL_MODULOS.get(resolved)
+    if cached is not None:
+        return cached
+    if not caminho.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(
+        f"hermes_teste_real_{hashlib.sha256(resolved.encode('utf-8')).hexdigest()[:10]}",
+        resolved,
+    )
+    if spec is None or spec.loader is None:
+        return None
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    _TESTE_REAL_MODULOS[resolved] = modulo
+    return modulo
+
+
+def _teste_real_modulo_path() -> Path:
+    """Library path: ``TESTE_REAL_MODULO`` > ``~/framework-ro/scripts/lib/teste_real.py``."""
+    raw = os.environ.get("TESTE_REAL_MODULO", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / "framework-ro" / "scripts" / "lib" / "teste_real.py"
+
+
+def _teste_real_modulo_log_key() -> str:
+    """Resolved library path, the per-process throttle key for ``modulo_ausente``."""
+    caminho = _teste_real_modulo_path()
+    try:
+        return str(caminho.resolve())
+    except OSError:
+        return str(caminho)
+
+
+def _teste_real_ms(started: float) -> int:
+    """The shadow gate's own elapsed time in ms (the diário's ``custo_ms``)."""
+    return int((time.monotonic() - started) * 1000)
+
+
+def _teste_real_orcamento() -> float:
+    """Budget in seconds for the gate (``TESTE_REAL_ORCAMENTO_S``, default 3.0)."""
+    bruto = os.environ.get("TESTE_REAL_ORCAMENTO_S", "").strip()
+    if bruto:
+        try:
+            return max(float(bruto), 0.0)
+        except ValueError:
+            pass
+    return 3.0
+
+
+def _teste_real_registrar(
+    board: str, task_id: str, caminho: str, run_id: Any, started: float, motivo: str,
+) -> None:
+    """Verdict-less diário line (``modulo_ausente`` / ``lento``), best-effort."""
+    _teste_real_journal(
+        board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+        veredito=None, motivo=motivo, custo_ms=_teste_real_ms(started),
+    )
+
+
+def _teste_real_journal(
+    *,
+    board: str,
+    task_id: str,
+    run_id: Any,
+    caminho: str,
+    veredito: Any,
+    motivo: str,
+    faltando: Any = None,
+    acoes: Any = None,
+    executores: Any = None,
+    cobertura: Any = None,
+    custo_ms: int = 0,
+    erro: Optional[str] = None,
+) -> None:
+    """Appends one line to the teste real diário (``TESTE_REAL_LOG``), best-effort.
+
+    O_APPEND + 0o600, mirroring the other fleet journals; any I/O failure is
+    swallowed — the diário is an observation, never a dependency of the completion.
+    """
+    try:
+        raw = os.environ.get("TESTE_REAL_LOG", "").strip()
+        destino = (
+            Path(raw).expanduser() if raw
+            # Fleet diário: per-user path outside the profile root, like barreira.jsonl.
+            else Path.home() / ".hermes" / "frota" / "guardrails" / "teste-real.jsonl"  # health: allow HX001 -- fleet diário is per-user, outside get_hermes_home(), mirroring barreira.jsonl
+        )
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        registro = {
+            "ts": time.time(),
+            "board": board,
+            "task_id": task_id,
+            "run_id": run_id,
+            "caminho": caminho,
+            "veredito": veredito,
+            "motivo": motivo,
+            "faltando": faltando,
+            "acoes": acoes,
+            "executores": executores,
+            "cobertura": cobertura,
+            "custo_ms": custo_ms,
+            "sombra": True,
+            "erro": erro,
+        }
+        linha = (json.dumps(registro, ensure_ascii=False) + "\n").encode("utf-8")
+        fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, linha)
+        finally:
+            os.close(fd)
+    except Exception:  # health: allow BLE001 -- diário is best-effort: logged above; completion unaffected
+        _log.exception("teste real: failed to append the diário line")
 
 
 def _stage_completion_artifacts(
@@ -4319,6 +4556,7 @@ from hermes_cli.kanban_db_boards import (
 )
 from hermes_cli.kanban_db_connect import (
     _INITIALIZED_PATHS,
+    _main_db_file,
     init_db,
     write_txn,
 )
