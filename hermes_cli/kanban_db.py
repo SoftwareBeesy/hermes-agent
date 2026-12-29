@@ -25,12 +25,13 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+import threading
 import logging
 import time
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Literal, Optional
 
 from hermes_cli.kanban_workflow import DEFAULT_STATUSES as VALID_STATUSES
 from hermes_cli.kanban_block_policy import (
@@ -2862,6 +2863,63 @@ _TESTE_REAL_AUSENCIA_JANELA_S = 3600.0
 _DIARIO_CAUDA_BYTES = 65536
 
 
+@dataclass(frozen=True)
+class _TesteRealExecucao:
+    """What the budget thread reported back to the gate, one per execution.
+
+    ``situacao`` is why no verdict was journaled inline: the module is gone
+    (``ausente``), the mode said ``off`` (``off``), the analysis raised
+    (``excecao``, with ``excecao`` set) or it finished (``resultado``, with
+    ``modo`` and ``resultado`` set).
+    """
+    situacao: Literal["ausente", "off", "resultado", "excecao"]
+    resultado: Optional[dict] = None
+    modo: str = "sombra"
+    excecao: Optional[BaseException] = None
+
+
+def _teste_real_executar_com_orcamento(
+    board: str, task_id: str, orcamento: float,
+) -> Optional[_TesteRealExecucao]:
+    """Run the library load + ``analisar`` in a daemon thread under a real deadline.
+
+    The deadline is a real waiting limit, not a post-hoc comparison: a library
+    that hangs (socket read, lock) cannot stall :func:`complete_task` beyond
+    ``orcamento`` seconds — the main thread joins with that timeout, and on
+    expiry returns ``None`` immediately without waiting for the thread. The
+    worker catches everything (its exception becomes ``situacao="excecao"``,
+    journaled as ``erro``, never re-raised in the main thread); ``join``
+    itself propagates nothing. ``orcamento <= 0`` means no limit: join forever.
+    """
+    caixa: list[_TesteRealExecucao] = []
+
+    def _rodar() -> None:
+        try:
+            modulo = _teste_real_modulo()
+            if modulo is None:
+                caixa.append(_TesteRealExecucao("ausente"))
+                return
+            modo = _teste_real_modo(modulo.modo())
+            if modo == "off":
+                caixa.append(_TesteRealExecucao("off"))
+                return
+            resultado = modulo.analisar(board, task_id)
+            if not isinstance(resultado, dict):
+                resultado = {}
+            caixa.append(
+                _TesteRealExecucao("resultado", resultado=resultado, modo=modo))
+        except BaseException as exc:  # health: allow BLE001 -- shadow worker: its exception becomes motivo=erro, never crosses the join
+            caixa.append(_TesteRealExecucao("excecao", excecao=exc))
+
+    thread = threading.Thread(
+        target=_rodar, name="teste-real-analise", daemon=True)
+    thread.start()
+    thread.join(timeout=orcamento if orcamento > 0 else None)
+    if thread.is_alive():
+        return None
+    return caixa[0]
+
+
 def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] = None) -> None:
     """Shadow gate of the fleet's teste real: analyzes the completion and writes the diário.
 
@@ -2872,9 +2930,11 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
     review from another bot. **Never refuses, never raises and never alters**
     the outcome of :func:`complete_task`: even in "bloqueio" mode the only
     effect is motivo ``bloqueio_pendente_de_autorizacao`` — refusing is a
-    separate step, not this gate's job. Budget ``TESTE_REAL_ORCAMENTO_S``
-    (default 3s): exceeded, the analysis is discarded as ``lento``. I/O to the
-    diário is best-effort and its failure is swallowed.
+    separate step, not this gate's job. Waiting budget ``TESTE_REAL_ORCAMENTO_S``
+    (default 3s; ``<= 0`` waits forever): the analysis runs in a daemon thread
+    the gate joins with that timeout — a library that hangs cannot stall
+    :func:`complete_task` beyond it, and an expired run is discarded as
+    ``lento``. I/O to the diário is best-effort and its failure is swallowed.
     """
     started = time.monotonic()
     board = ""
@@ -2897,8 +2957,15 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
                 prior_status = _row_get(row, "status")
             run_id = _row_get(row, "current_run_id")
         caminho = "revisao" if prior_status == "review" else "encerramento"
-        modulo = _teste_real_modulo()
-        if modulo is None:
+        # A análise roda em uma thread com um limite de espera real: estourou
+        # o orçamento, o encerramento segue sem ela — a thread daemon é
+        # abandonada, sem esperar.
+        execucao = _teste_real_executar_com_orcamento(
+            board, task_id, _teste_real_orcamento())
+        if execucao is None:
+            _teste_real_registrar(board, task_id, caminho, run_id, started, "lento")
+            return
+        if execucao.situacao == "ausente":
             chave = _teste_real_modulo_log_key()
             agora = time.monotonic()
             ultima = _TESTE_REAL_AUSENCIA.get(chave, 0.0)
@@ -2913,43 +2980,32 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
             _teste_real_registrar(
                 board, task_id, caminho, run_id, started, "modulo_ausente")
             return
-        modo = _teste_real_modo(modulo.modo())
-        if modo == "off":
+        if execucao.situacao == "off":
             return
-        orcamento = _teste_real_orcamento()
-        if (time.monotonic() - started) > orcamento:
-            _teste_real_registrar(board, task_id, caminho, run_id, started, "lento")
+        if execucao.situacao == "excecao":
+            exc = execucao.excecao
+            assert exc is not None
+            _teste_real_registrar_erro(
+                board=board, task_id=task_id, caminho=caminho, run_id=run_id,
+                started=started, excecao=exc,
+                mensagem="teste real: library analysis failed; completion proceeds (shadow)")
             return
-        resultado = modulo.analisar(board, task_id)
-        if not isinstance(resultado, dict):
-            resultado = {}
-        if (time.monotonic() - started) > orcamento:
-            _teste_real_registrar(board, task_id, caminho, run_id, started, "lento")
-            return
+        resultado = execucao.resultado or {}
         veredito = resultado.get("veredito")
         _teste_real_journal(
             board=board, task_id=task_id, run_id=run_id, caminho=caminho,
-            veredito=veredito, motivo=_teste_real_motivo(modo, veredito),
+            veredito=veredito, motivo=_teste_real_motivo(execucao.modo, veredito),
             faltando=resultado.get("faltando"),
-            acoes=resultado.get("ultima_acao"),
+            acoes=resultado.get("acoes"),
             executores=resultado.get("executores"),
             cobertura=resultado.get("cobertura"),
             custo_ms=_teste_real_ms(started),
         )
     except Exception as exc:  # health: allow BLE001 -- shadow boundary: gate must never raise; logged and journaled
-        _log.exception("teste real: gate failed; completion proceeds (shadow)")
-        try:
-            # A falha de import segue a regra de "uma vez por janela": se o
-            # último evento do diário já é um `erro`, o aviso desta janela
-            # foi dado (talvez por outro processo) e este é suprimido.
-            if not _teste_real_aviso_diario_na_janela("erro"):
-                _teste_real_journal(
-                    board=board, task_id=task_id, run_id=run_id, caminho=caminho,
-                    veredito=None, motivo="erro", erro=type(exc).__name__,
-                    custo_ms=_teste_real_ms(started),
-                )
-        except Exception:  # health: allow BLE001 -- shadow double-fault: logged above; completion unaffected
-            _log.exception("teste real: diário write for the gate failure also failed")
+        _teste_real_registrar_erro(
+            board=board, task_id=task_id, caminho=caminho, run_id=run_id,
+            started=started, excecao=exc,
+            mensagem="teste real: gate failed; completion proceeds (shadow)")
 
 
 def _teste_real_motivo(modo: str, veredito: Any) -> str:
@@ -3073,11 +3129,14 @@ def _teste_real_ms(started: float) -> int:
 
 
 def _teste_real_orcamento() -> float:
-    """Budget in seconds for the gate (``TESTE_REAL_ORCAMENTO_S``, default 3.0)."""
+    """Waiting budget in seconds (``TESTE_REAL_ORCAMENTO_S``, default 3.0).
+
+    ``<= 0`` means no limit: the gate joins the analysis thread forever.
+    """
     bruto = os.environ.get("TESTE_REAL_ORCAMENTO_S", "").strip()
     if bruto:
         try:
-            return max(float(bruto), 0.0)
+            return float(bruto)
         except ValueError:
             pass
     return 3.0
@@ -3188,6 +3247,39 @@ def _teste_real_journal(
             os.close(fd)
     except Exception:  # health: allow BLE001 -- diário is best-effort: logged above; completion unaffected
         _log.exception("teste real: failed to append the diário line")
+
+
+def _teste_real_registrar_erro(
+    *,
+    board: str,
+    task_id: str,
+    run_id: Any,
+    caminho: str,
+    started: float,
+    excecao: BaseException,
+    mensagem: str,
+) -> None:
+    """Log a gate/worker failure and journal ``motivo=erro``, best-effort.
+
+    Um caminho só para as duas origens de ``erro`` — a falha do próprio
+    portão e a exceção capturada pela thread do orçamento — para que a regra
+    de uma vez por janela (:func:`_teste_real_aviso_diario_na_janela`) valha
+    para ambas. Nunca levanta: a exceção vai ao log com o traceback e o
+    encerramento segue em modo sombra.
+    """
+    try:
+        _log.error(mensagem, exc_info=excecao)
+        # A falha segue a regra de "uma vez por janela": se o último evento do
+        # diário já é um `erro`, o aviso desta janela foi dado (talvez por
+        # outro processo) e este é suprimido.
+        if not _teste_real_aviso_diario_na_janela("erro"):
+            _teste_real_journal(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                veredito=None, motivo="erro", erro=type(excecao).__name__,
+                custo_ms=_teste_real_ms(started),
+            )
+    except Exception:  # health: allow BLE001 -- shadow double-fault: logged above; completion unaffected
+        _log.exception("teste real: diário write for the gate failure also failed")
 
 
 def _stage_completion_artifacts(

@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -363,3 +364,41 @@ def test_orcamento_estourado_registra_lento_e_libera(
     assert len(linhas) == 1
     assert linhas[0]["motivo"] == "lento"
     assert linhas[0]["veredito"] is None
+
+
+def test_orcamento_corta_a_espera_de_verdade(conn, diario, monkeypatch, tmp_path):
+    """O orçamento é um limite de espera real, não uma comparação pós-análise.
+
+    A biblioteca dorme 5s — bem acima do orçamento e de qualquer folga de
+    carga do runner. ``complete_task`` tem de voltar em menos de 1,5s com a
+    análise abandonada (thread daemon), com motivo ``lento`` do relógio.
+    """
+    modulo = tmp_path / "fake_lento_5s.py"
+    modulo.write_text(
+        "import time\n"
+        "def modo():\n"
+        "    return 'sombra'\n"
+        "def analisar(board, task):\n"
+        "    time.sleep(5)\n"
+        "    return {'veredito': 'passa'}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(modulo))
+    monkeypatch.setenv("TESTE_REAL_ORCAMENTO_S", "0.05")
+    tid = _ready_task(conn)
+    comecou = time.monotonic()
+    assert kb.complete_task(conn, tid, summary="pronto") is True
+    decorrido = time.monotonic() - comecou
+    assert decorrido < 1.5, f"complete_task esperou a análise: {decorrido:.2f}s"
+    assert (
+        conn.execute("SELECT status FROM tasks WHERE id = ?", (tid,)).fetchone()[
+            "status"
+        ]
+        == "done"
+    )
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    assert linhas[0]["motivo"] == "lento"
+    assert linhas[0]["veredito"] is None
+    # O custo do relógio do portão, não o da análise que ficou para trás.
+    assert linhas[0]["custo_ms"] < 1500
