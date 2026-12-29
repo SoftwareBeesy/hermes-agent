@@ -219,6 +219,40 @@ def test_modulo_ausente_registra_uma_vez(conn, diario, monkeypatch, tmp_path):
     assert linhas[0]["veredito"] is None
 
 
+def test_import_quebrado_uma_linha_na_janela(conn, diario, monkeypatch, tmp_path):
+    """Biblioteca quebrada: a falha fica em cache e o erro é uma linha por janela."""
+    quebrado = tmp_path / "quebrado.py"
+    cargas = tmp_path / "cargas.txt"
+    quebrado.write_text(
+        "import pathlib\n"
+        f"_p = pathlib.Path({str(cargas)!r})\n"
+        "_p.write_text(str(int(_p.read_text()) + 1) if _p.exists() else '1')\n"
+        "raise RuntimeError('quebra na carga')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(quebrado))
+    tid = _ready_task(conn)
+    assert kb.complete_task(conn, tid, summary="pronto") is True
+    tid2 = _ready_task(conn)
+    assert kb.complete_task(conn, tid2, summary="pronto") is True
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    assert linhas[0]["motivo"] == "erro"
+    assert linhas[0]["erro"] == "RuntimeError"
+    # Circuit breaker: a segunda conclusão não re-executou a biblioteca.
+    assert cargas.read_text(encoding="utf-8") == "1"
+
+
+def test_import_quebrado_uma_linha_entre_processos(tmp_path, diario):
+    quebrado = tmp_path / "quebrado.py"
+    quebrado.write_text("raise RuntimeError('quebra na carga')\n", encoding="utf-8")
+    _rodar_gate_subprocesso(tmp_path, diario, quebrado)
+    _rodar_gate_subprocesso(tmp_path, diario, quebrado)
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    assert linhas[0]["motivo"] == "erro"
+
+
 def test_modulo_ausente_uma_linha_entre_processos(tmp_path, diario):
     """Cada encerramento é um processo novo: o diário guarda o último aviso."""
     modulo = tmp_path / "nao-existe.py"

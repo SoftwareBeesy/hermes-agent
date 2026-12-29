@@ -2848,9 +2848,13 @@ _TESTE_REAL_MOTIVOS = {"passa": "passa", "aponta": "recusaria"}
 _TESTE_REAL_POLITICA_CHAVE = "R-TESTE-REAL"
 # Per-process cache: framework library loaded by resolved path (one load per
 # process), the last "modulo_ausente" diário line per path (in-process fast
-# path of the hourly throttle; across processes the diário's last line decides).
+# path of the hourly throttle; across processes the diário's last line decides)
+# and the last failed load per path with its timestamp — a broken library is
+# not re-executed within the same window; the "erro" line follows the same
+# once-per-window rule (diário's last line).
 _TESTE_REAL_MODULOS: dict[str, Any] = {}
 _TESTE_REAL_AUSENCIA: dict[str, float] = {}
+_TESTE_REAL_FALHAS: dict[str, tuple[float, Exception]] = {}
 _TESTE_REAL_AUSENCIA_JANELA_S = 3600.0
 # How much of the diário tail the last-event read scans (lines are small; the
 # worst case is a huge pre-redaction field, where missing the true last line
@@ -2935,11 +2939,15 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
     except Exception as exc:  # health: allow BLE001 -- shadow boundary: gate must never raise; logged and journaled
         _log.exception("teste real: gate failed; completion proceeds (shadow)")
         try:
-            _teste_real_journal(
-                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
-                veredito=None, motivo="erro", erro=type(exc).__name__,
-                custo_ms=_teste_real_ms(started),
-            )
+            # A falha de import segue a regra de "uma vez por janela": se o
+            # último evento do diário já é um `erro`, o aviso desta janela
+            # foi dado (talvez por outro processo) e este é suprimido.
+            if not _teste_real_aviso_diario_na_janela("erro"):
+                _teste_real_journal(
+                    board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                    veredito=None, motivo="erro", erro=type(exc).__name__,
+                    custo_ms=_teste_real_ms(started),
+                )
         except Exception:  # health: allow BLE001 -- shadow double-fault: logged above; completion unaffected
             _log.exception("teste real: diário write for the gate failure also failed")
 
@@ -3005,7 +3013,10 @@ def _teste_real_modulo() -> Any:
     """Framework library loaded by path (one load per resolved path per process).
 
     ``None`` when the file does not exist; absence is not cached, so recreating
-    the library takes effect on the next completion.
+    the library takes effect on the next completion. A load that raised is
+    remembered with a timestamp for the same window as ``modulo_ausente``
+    (circuit breaker: the broken library is not re-executed until the window
+    closes, and the ``erro`` diário line follows the same once-per-window rule).
     """
     caminho = _teste_real_modulo_path()
     try:
@@ -3017,6 +3028,12 @@ def _teste_real_modulo() -> Any:
         return cached
     if not caminho.is_file():
         return None
+    falha = _TESTE_REAL_FALHAS.get(resolved)
+    if falha is not None:
+        ts, exc = falha
+        if time.monotonic() - ts < _TESTE_REAL_AUSENCIA_JANELA_S:
+            raise exc
+        del _TESTE_REAL_FALHAS[resolved]
     spec = importlib.util.spec_from_file_location(
         f"hermes_teste_real_{hashlib.sha256(resolved.encode('utf-8')).hexdigest()[:10]}",
         resolved,
@@ -3024,7 +3041,11 @@ def _teste_real_modulo() -> Any:
     if spec is None or spec.loader is None:
         return None
     modulo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(modulo)
+    try:
+        spec.loader.exec_module(modulo)
+    except Exception as exc:
+        _TESTE_REAL_FALHAS[resolved] = (time.monotonic(), exc)
+        raise
     _TESTE_REAL_MODULOS[resolved] = modulo
     return modulo
 
