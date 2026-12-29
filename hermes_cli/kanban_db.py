@@ -2968,6 +2968,12 @@ def _gate_teste_real_sombra(
     Returns the prepared line for the caller's single write point
     (:func:`_teste_real_gravar`, after the completion commits), or ``None``
     when there is nothing to record — the gate itself never touches the diário.
+
+    Env vectors (observar): ``TESTE_REAL_DESLIGADO``, ``TESTE_REAL_MODO``,
+    ``TESTE_REAL_MODULO``, ``TESTE_REAL_LOG`` and ``TESTE_REAL_ORCAMENTO_S``
+    deixam quem executa silenciar ou falsificar esta sombra — aceitável na
+    fase de observar, mas na promoção a `bloqueio`, estes env saem ou passam
+    a exigir assinatura.
     """
     started = time.monotonic()
     board = ""
