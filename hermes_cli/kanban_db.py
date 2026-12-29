@@ -2865,6 +2865,28 @@ _TESTE_REAL_AUSENCIA_JANELA_S = 3600.0
 # worst case is a huge pre-redaction field, where missing the true last line
 # just re-admits one throttled line).
 _DIARIO_CAUDA_BYTES = 65536
+# Closed list for the library fields (F6): a tampered (or future) library
+# cannot spill command or credential text into the diário.
+_TESTE_REAL_LISTA_MAX = 8
+_TESTE_REAL_FALTANDO_MAX_CHARS = 120
+# Executor profile: short hostname-like token, no spaces or separators beyond
+# ``_.: -``; anything else is dropped, not fixed.
+_TESTE_REAL_EXECUTOR_PADRAO = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_TESTE_REAL_COBERTURAS = frozenset({"total", "parcial", "indeterminado"})
+# Secret-bearing constructs (Authorization header, bearer token, ``key=``-style
+# parameter, URL userinfo, sshpass password): each match becomes ``[redigido]``.
+# The value alternative also eats quoted values (``token="abc"``), and the
+# plain tail runs to the next delimiter so multi-token header values
+# (``Authorization: Bearer x``) leave whole.
+_TESTE_REAL_REDACT_PADROES = tuple(
+    re.compile(padrao, re.IGNORECASE) for padrao in (
+        r"authorization\s*:\s*(?:'[^']*'|\"[^\"]*\"|[^,'\"]*)",
+        r"bearer\s+[^,'\"]*",
+        r"(?:token|password|senha|key)\s*=\s*(?:'[^']*'|\"[^\"]*\"|[^,'\"]*)",
+        r"sshpass\s+-p\s*(?:'[^']*'|\"[^\"]*\"|[^,'\"]*)",
+        r"://[^@\s]*@",
+    )
+)
 
 
 @dataclass(frozen=True)
@@ -3164,6 +3186,55 @@ def _teste_real_orcamento() -> float:
     return 3.0
 
 
+def _teste_real_redigir(texto: str) -> str:
+    """Redacts secret-bearing constructs, THEN truncates at the cap — in this
+    order, so no truncation can ever cut a secret in half and let it through."""
+    for padrao in _TESTE_REAL_REDACT_PADROES:
+        texto = padrao.sub("[redigido]", texto)
+    return texto[:_TESTE_REAL_FALTANDO_MAX_CHARS]
+
+
+def _teste_real_acoes(valor: Any) -> Optional[int]:
+    """``acoes``: a real ``int`` (``bool`` is not one), a numeric string
+    coerced; anything else — float, junk, ``bool`` — is ``None``."""
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return valor
+    if isinstance(valor, str) and re.fullmatch(r"[+-]?[0-9]+", valor.strip()):
+        return int(valor.strip())
+    return None
+
+
+def _teste_real_executores(valor: Any) -> Optional[list[str]]:
+    """``executores``: at most 8 strings matching the executor pattern;
+    invalid entries are dropped, not fixed; a non-list is ``None``."""
+    if not isinstance(valor, (list, tuple)):
+        return None
+    validos = [
+        item for item in valor
+        if isinstance(item, str) and _TESTE_REAL_EXECUTOR_PADRAO.fullmatch(item)
+    ]
+    return validos[:_TESTE_REAL_LISTA_MAX]
+
+
+def _teste_real_cobertura(valor: Any) -> Optional[str]:
+    """``cobertura``: only the three declared levels; anything else is ``None``."""
+    if isinstance(valor, str) and valor in _TESTE_REAL_COBERTURAS:
+        return valor
+    return None
+
+
+def _teste_real_faltando(valor: Any) -> Optional[list[str]]:
+    """``faltando``: at most 8 string items, each redacted then truncated at
+    120 chars; non-string items and non-lists are dropped."""
+    if not isinstance(valor, (list, tuple)):
+        return None
+    return [_teste_real_redigir(item) for item in valor if isinstance(item, str)][
+        :_TESTE_REAL_LISTA_MAX
+    ]
+
+
 def _teste_real_linha(
     *,
     board: str,
@@ -3181,7 +3252,10 @@ def _teste_real_linha(
 ) -> dict:
     """The diário line for one analysis — BUILT here, never written.
 
-    Closed list: only these keys exist. Writing belongs to the caller's single
+    Closed list: only these keys exist, and the four fields that come straight
+    from the library (``faltando``, ``acoes``, ``executores``, ``cobertura``)
+    are sanitized, so a tampered (or future) library cannot spill command or
+    credential text into the diário. Writing belongs to the caller's single
     point (:func:`_teste_real_gravar`), after the completion commits.
     """
     return {
@@ -3192,10 +3266,10 @@ def _teste_real_linha(
         "caminho": caminho,
         "veredito": veredito,
         "motivo": motivo,
-        "faltando": faltando,
-        "acoes": acoes,
-        "executores": executores,
-        "cobertura": cobertura,
+        "faltando": _teste_real_faltando(faltando),
+        "acoes": _teste_real_acoes(acoes),
+        "executores": _teste_real_executores(executores),
+        "cobertura": _teste_real_cobertura(cobertura),
         "custo_ms": custo_ms,
         "sombra": True,
         "erro": erro,

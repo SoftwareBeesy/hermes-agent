@@ -438,3 +438,70 @@ def test_orcamento_corta_a_espera_de_verdade(conn, diario, monkeypatch, tmp_path
     assert linhas[0]["veredito"] is None
     # O custo do relógio do portão, não o da análise que ficou para trás.
     assert linhas[0]["custo_ms"] < 1500
+
+
+def test_canario_da_biblioteca_nao_chega_ao_diario(conn, diario, monkeypatch, tmp_path):
+    """F6: campos da biblioteca passam pela lista fechada — credencial em
+    ``faltando``, perfil inválido em ``executores`` e ``acoes`` não numérico
+    não chegam ao diário."""
+    modulo = tmp_path / "fake_vazador.py"
+    modulo.write_text(
+        "def modo():\n"
+        "    return 'sombra'\n"
+        "def analisar(board, task):\n"
+        "    return {\n"
+        "        'veredito': 'aponta',\n"
+        "        'faltando': [\"curl -H 'Authorization: Bearer CANARIO-123'\"\n"
+        "                     ' https://api.exemplo.com'],\n"
+        "        'executores': ['bot-a', 'a/b c'],\n"
+        "        'acoes': 'muitas',\n"
+        "        'cobertura': 'tela',\n"
+        "    }\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(modulo))
+    tid = _ready_task(conn)
+    assert kb.complete_task(conn, tid, summary="pronto") is True
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    linha = linhas[0]
+    bruto = json.dumps(linha, ensure_ascii=False)
+    assert "CANARIO-123" not in bruto
+    assert "Bearer" not in bruto
+    assert linha["acoes"] is None
+    assert linha["executores"] == ["bot-a"]
+    assert linha["cobertura"] is None
+    faltando = linha["faltando"]
+    assert len(faltando) == 1
+    # A redação é cirúrgica: o que não é segredo continua legível.
+    assert faltando[0] == "curl -H '[redigido]' https://api.exemplo.com"
+
+
+def test_campos_da_biblioteca_na_lista_fechada():
+    """F6, bordas dos quatro campos: formas aceitas e tudo o que cai fora."""
+    # acoes: int sim (bool não é int), string numérica vira int, resto null.
+    assert kb._teste_real_acoes(3) == 3
+    assert kb._teste_real_acoes("7") == 7
+    assert kb._teste_real_acoes(True) is None
+    assert kb._teste_real_acoes(2.5) is None
+    assert kb._teste_real_acoes("muitas") is None
+    # executores: só o padrão, no máximo 8; não-lista vira null.
+    assert kb._teste_real_executores(["bot-a", "a/b c", "x" * 65]) == ["bot-a"]
+    assert len(kb._teste_real_executores([f"bot-{i}" for i in range(20)])) == 8
+    assert kb._teste_real_executores("bot-a") is None
+    # cobertura: só os três níveis declarados.
+    assert kb._teste_real_cobertura("parcial") == "parcial"
+    assert kb._teste_real_cobertura("tela") is None
+    assert kb._teste_real_cobertura(None) is None
+    # faltando: no máximo 8, truncado em 120 e redigido; não-lista vira null.
+    assert kb._teste_real_faltando([f"item-{i}" for i in range(20)]) == [
+        f"item-{i}" for i in range(8)
+    ]
+    assert kb._teste_real_faltando(["x" * 500]) == ["x" * 120]
+    assert kb._teste_real_faltando([1, "ok", None]) == ["ok"]
+    assert kb._teste_real_faltando("reexecutar") is None
+    assert kb._teste_real_faltando(["senha=muito-secreta"]) == ["[redigido]"]
+    assert kb._teste_real_faltando(['token="segredo"']) == ["[redigido]"]
+    assert kb._teste_real_faltando(["https://user:pass@host/path"]) == [
+        "https[redigido]host/path"
+    ]
