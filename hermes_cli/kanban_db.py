@@ -2847,10 +2847,15 @@ _TESTE_REAL_MOTIVOS = {"passa": "passa", "aponta": "recusaria"}
 # Key the library reads in politica.json to pick the gate mode.
 _TESTE_REAL_POLITICA_CHAVE = "R-TESTE-REAL"
 # Per-process cache: framework library loaded by resolved path (one load per
-# process) and the last "modulo_ausente" diário line per path (hourly throttle).
+# process), the last "modulo_ausente" diário line per path (in-process fast
+# path of the hourly throttle; across processes the diário's last line decides).
 _TESTE_REAL_MODULOS: dict[str, Any] = {}
 _TESTE_REAL_AUSENCIA: dict[str, float] = {}
 _TESTE_REAL_AUSENCIA_JANELA_S = 3600.0
+# How much of the diário tail the last-event read scans (lines are small; the
+# worst case is a huge pre-redaction field, where missing the true last line
+# just re-admits one throttled line).
+_DIARIO_CAUDA_BYTES = 65536
 
 
 def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] = None) -> None:
@@ -2894,6 +2899,11 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
             agora = time.monotonic()
             ultima = _TESTE_REAL_AUSENCIA.get(chave, 0.0)
             if agora - ultima < _TESTE_REAL_AUSENCIA_JANELA_S:
+                return
+            # Cada `hermes kanban complete` é um processo novo; a memória de
+            # processo não basta — a última linha do próprio diário diz se o
+            # aviso desta janela já foi dado por outro processo.
+            if _teste_real_aviso_diario_na_janela("modulo_ausente"):
                 return
             _TESTE_REAL_AUSENCIA[chave] = agora
             _teste_real_registrar(
@@ -3062,6 +3072,54 @@ def _teste_real_registrar(
     )
 
 
+def _teste_real_diario_path() -> Path:
+    """Diário path: env ``TESTE_REAL_LOG`` > fleet path outside the profile root."""
+    raw = os.environ.get("TESTE_REAL_LOG", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    # Fleet diário: per-user path outside the profile root, like barreira.jsonl.
+    return Path.home() / ".hermes" / "frota" / "guardrails" / "teste-real.jsonl"  # health: allow HX001 -- fleet diário is per-user, outside get_hermes_home(), mirroring barreira.jsonl
+
+
+def _teste_real_ultimo_evento() -> Optional[dict]:
+    """Última linha do diário, lida do fim do arquivo (best-effort).
+
+    ``None`` quando o diário está ausente, vazio ou a última linha não parseia
+    — o chamador trata a janela como aberta e grava o aviso. Nunca levanta.
+    """
+    try:
+        destino = _teste_real_diario_path()
+        if not destino.is_file():
+            return None
+        with open(destino, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            tamanho = fh.tell()
+            fh.seek(max(tamanho - _DIARIO_CAUDA_BYTES, 0))
+            cauda = fh.read().decode("utf-8", errors="replace")
+        linhas = [linha for linha in cauda.splitlines() if linha.strip()]
+        if not linhas:
+            return None
+        evento = json.loads(linhas[-1])
+    except Exception:  # health: allow BLE001 -- o diário é observação, nunca dependência
+        return None
+    return evento if isinstance(evento, dict) else None
+
+
+def _teste_real_aviso_diario_na_janela(motivo: str) -> bool:
+    """``True`` se o último evento do diário é ``motivo`` dentro da janela.
+
+    O throttle entre processos: cada encerramento pode ser um processo novo,
+    e a última linha do diário é o registro persistente do último aviso.
+    """
+    ultimo = _teste_real_ultimo_evento()
+    if ultimo is None or ultimo.get("motivo") != motivo:
+        return False
+    ts = ultimo.get("ts")
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return False
+    return (time.time() - ts) < _TESTE_REAL_AUSENCIA_JANELA_S
+
+
 def _teste_real_journal(
     *,
     board: str,
@@ -3083,12 +3141,7 @@ def _teste_real_journal(
     swallowed — the diário is an observation, never a dependency of the completion.
     """
     try:
-        raw = os.environ.get("TESTE_REAL_LOG", "").strip()
-        destino = (
-            Path(raw).expanduser() if raw
-            # Fleet diário: per-user path outside the profile root, like barreira.jsonl.
-            else Path.home() / ".hermes" / "frota" / "guardrails" / "teste-real.jsonl"  # health: allow HX001 -- fleet diário is per-user, outside get_hermes_home(), mirroring barreira.jsonl
-        )
+        destino = _teste_real_diario_path()
         destino.parent.mkdir(parents=True, exist_ok=True)
         registro = {
             "ts": time.time(),

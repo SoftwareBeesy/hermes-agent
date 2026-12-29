@@ -7,6 +7,9 @@ said — passa / recusaria / erro / modulo_ausente / lento / off).
 """
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -93,6 +96,48 @@ def _linhas(diario: Path) -> list[dict]:
     ]
 
 
+# Each subprocess is a fresh `hermes kanban complete`: claim a new card and
+# complete it through the gate, against the shared journal.
+_GATE_SUBPROCESSO = (
+    "from hermes_cli import kanban_db as kb\n"
+    "from hermes_cli import kanban_db_connect as kbc\n"
+    "kb.init_db()\n"
+    "with kbc.connect() as conn:\n"
+    "    tid = kb.create_task(conn, title='demo', assignee='coder')\n"
+    "    kb.claim_task(conn, tid, claimer=kb._claimer_id())\n"
+    "    assert kb.complete_task(conn, tid, summary='pronto') is True\n"
+)
+
+
+def _rodar_gate_subprocesso(tmp_path: Path, diario: Path, modulo: Path) -> None:
+    (tmp_path / ".hermes").mkdir(exist_ok=True)
+    env = {
+        **os.environ,
+        "HERMES_HOME": str(tmp_path / ".hermes"),
+        "TESTE_REAL_LOG": str(diario),
+        "TESTE_REAL_MODULO": str(modulo),
+        # A política da frota é por usuário; aponta para um caminho isolado
+        # para o subprocesso não ler a do desenvolvedor.
+        "TESTE_REAL_POLITICA": str(tmp_path / "politica-isolada.json"),
+        "PYTHONPATH": str(Path(kb.__file__).resolve().parents[1]),
+    }
+    for var in (
+        "TESTE_REAL_MODO",
+        "TESTE_REAL_DESLIGADO",
+        "TESTE_REAL_ORCAMENTO_S",
+    ):
+        env.pop(var, None)
+    resultado = subprocess.run(
+        [sys.executable, "-c", _GATE_SUBPROCESSO],
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert resultado.returncode == 0, resultado.stderr
+
+
 def test_veredito_aponta_nao_bloqueia_e_registra_recusaria(
     conn, diario, monkeypatch, tmp_path
 ):
@@ -168,6 +213,17 @@ def test_modulo_ausente_registra_uma_vez(conn, diario, monkeypatch, tmp_path):
     assert kb.complete_task(conn, tid, summary="pronto") is True
     tid2 = _ready_task(conn)
     assert kb.complete_task(conn, tid2, summary="pronto") is True
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    assert linhas[0]["motivo"] == "modulo_ausente"
+    assert linhas[0]["veredito"] is None
+
+
+def test_modulo_ausente_uma_linha_entre_processos(tmp_path, diario):
+    """Cada encerramento é um processo novo: o diário guarda o último aviso."""
+    modulo = tmp_path / "nao-existe.py"
+    _rodar_gate_subprocesso(tmp_path, diario, modulo)
+    _rodar_gate_subprocesso(tmp_path, diario, modulo)
     linhas = _linhas(diario)
     assert len(linhas) == 1
     assert linhas[0]["motivo"] == "modulo_ausente"
