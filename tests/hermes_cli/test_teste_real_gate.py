@@ -37,9 +37,18 @@ def diario(tmp_path, monkeypatch):
         "TESTE_REAL_MODO",
         "TESTE_REAL_DESLIGADO",
         "TESTE_REAL_ORCAMENTO_S",
+        "TESTE_REAL_POLITICA",
     ):
         monkeypatch.delenv(var, raising=False)
     return log
+
+
+def _politica(tmp_path: Path, motivo: str) -> Path:
+    """politica.json where the fixture-patched Path.home() puts it."""
+    path = tmp_path / ".hermes" / "frota" / "guardrails" / "politica.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"R-TESTE-REAL": motivo}), encoding="utf-8")
+    return path
 
 
 def _ready_task(conn) -> str:
@@ -163,6 +172,38 @@ def test_modulo_ausente_registra_uma_vez(conn, diario, monkeypatch, tmp_path):
     assert len(linhas) == 1
     assert linhas[0]["motivo"] == "modulo_ausente"
     assert linhas[0]["veredito"] is None
+
+
+def test_modo_off_env_biblioteca_ausente_nao_escreve_nada(
+    conn, diario, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("TESTE_REAL_MODO", "off")
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(tmp_path / "nao-existe.py"))
+    tid = _ready_task(conn)
+    assert kb.complete_task(conn, tid, summary="pronto") is True
+    assert (
+        conn.execute("SELECT status FROM tasks WHERE id = ?", (tid,)).fetchone()[
+            "status"
+        ]
+        == "done"
+    )
+    assert _linhas(diario) == []
+
+
+def test_modo_off_politica_biblioteca_ausente_nao_escreve_nada(
+    conn, diario, monkeypatch, tmp_path
+):
+    _politica(tmp_path, "off")
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(tmp_path / "nao-existe.py"))
+    tid = _ready_task(conn)
+    assert kb.complete_task(conn, tid, summary="pronto") is True
+    assert (
+        conn.execute("SELECT status FROM tasks WHERE id = ?", (tid,)).fetchone()[
+            "status"
+        ]
+        == "done"
+    )
+    assert _linhas(diario) == []
 
 
 def test_desligado_nao_escreve_nada(conn, diario, monkeypatch, tmp_path):

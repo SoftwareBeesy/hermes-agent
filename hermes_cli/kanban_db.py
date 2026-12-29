@@ -2844,6 +2844,8 @@ def _gate_empty_completion(
 _TESTE_REAL_MODOS = frozenset({"off", "sombra", "bloqueio"})
 # Shadow verdict -> diário motivo (anything else -> "indeterminado").
 _TESTE_REAL_MOTIVOS = {"passa": "passa", "aponta": "recusaria"}
+# Key the library reads in politica.json to pick the gate mode.
+_TESTE_REAL_POLITICA_CHAVE = "R-TESTE-REAL"
 # Per-process cache: framework library loaded by resolved path (one load per
 # process) and the last "modulo_ausente" diário line per path (hourly throttle).
 _TESTE_REAL_MODULOS: dict[str, Any] = {}
@@ -2871,6 +2873,11 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
     run_id = None
     try:
         if os.environ.get("TESTE_REAL_DESLIGADO") == "1":
+            return
+        # Modo decidível sem a biblioteca (env > politica.json): um "off" da
+        # política vale mesmo com a biblioteca ausente — sai antes de resolver
+        # e carregar o módulo, sem gravar nada no diário.
+        if _teste_real_modo_antes_do_modulo() == "off":
             return
         board = _main_db_file(conn) or ""
         row = conn.execute(
@@ -2943,6 +2950,45 @@ def _teste_real_modo(valor: Any) -> str:
         return override
     modo = str(valor) if valor is not None else "sombra"
     return modo if modo in _TESTE_REAL_MODOS else "sombra"
+
+
+def _teste_real_modo_antes_do_modulo() -> Optional[str]:
+    """Modo decidível sem carregar a biblioteca: env vence, depois a política.
+
+    ``None`` quando só a biblioteca pode decidir (política ausente/ilegível ou
+    valor fora do conjunto) — o chamador segue para ``modulo.modo()``.
+    """
+    override = os.environ.get("TESTE_REAL_MODO", "").strip()
+    if override in _TESTE_REAL_MODOS:
+        return override
+    valor = _teste_real_politica_valor()
+    if isinstance(valor, str) and valor in _TESTE_REAL_MODOS:
+        return valor
+    return None
+
+
+def _teste_real_politica_path() -> Path:
+    """Política lida pela biblioteca: ``~/.hermes/frota/guardrails/politica.json``.
+
+    Override: env ``TESTE_REAL_POLITICA``. Per-user fleet path, same family as
+    the diário — not profile-scoped on purpose.
+    """
+    raw = os.environ.get("TESTE_REAL_POLITICA", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    # Fleet policy: per-user path outside the profile root, mirroring the diário.
+    return Path.home() / ".hermes" / "frota" / "guardrails" / "politica.json"  # health: allow HX001 -- fleet policy is per-user, outside get_hermes_home(), mirroring barreira.jsonl
+
+
+def _teste_real_politica_valor() -> Any:
+    """Valor da chave ``R-TESTE-REAL`` na política; ``None`` se ausente/ilegível."""
+    try:
+        dados = json.loads(_teste_real_politica_path().read_text(encoding="utf-8"))
+    except Exception:  # health: allow BLE001 -- política ausente/ilegível = sem decisão sem a biblioteca
+        return None
+    if not isinstance(dados, dict):
+        return None
+    return dados.get(_TESTE_REAL_POLITICA_CHAVE)
 
 
 def _teste_real_modulo() -> Any:
