@@ -2847,8 +2847,13 @@ def _gate_empty_completion(
 
 # Valid modes; an unknown value reported by the library falls back to "sombra".
 _TESTE_REAL_MODOS = frozenset({"off", "sombra", "bloqueio"})
-# Shadow verdict -> diário motivo (anything else -> "indeterminado").
-_TESTE_REAL_MOTIVOS = {"passa": "passa", "aponta": "recusaria"}
+# Veredito da sombra -> motivo do diário: cada veredito decidido da biblioteca
+# tem rótulo próprio; veredito fora deste mapa (ou None) continua "indeterminado".
+_TESTE_REAL_MOTIVOS = {
+    "passa": "passa",
+    "aponta": "recusaria",
+    "passa_sem_producao": "passa_sem_producao",
+}
 # Key the library reads in politica.json to pick the gate mode.
 _TESTE_REAL_POLITICA_CHAVE = "R-TESTE-REAL"
 # Per-process cache: framework library loaded by resolved path (one load per

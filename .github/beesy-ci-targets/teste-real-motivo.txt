@@ -1,0 +1,2 @@
+# TESTEREAL5 — motivo do diário para passa_sem_producao.
+tests/hermes_cli/test_teste_real_gate.py

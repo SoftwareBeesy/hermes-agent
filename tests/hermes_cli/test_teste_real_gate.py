@@ -211,6 +211,48 @@ def test_veredito_passa_registra_passa(conn, diario, monkeypatch, tmp_path):
     assert linhas[0]["motivo"] == "passa"
 
 
+def test_veredito_passa_sem_producao_registra_motivo_decidido(
+    conn, diario, monkeypatch, tmp_path
+):
+    # Veredito decidido da biblioteca (nada de produção gravado): o diário
+    # não pode rotular o encerramento como "não decidido".
+    modulo = _fake_modulo(tmp_path, veredito="passa_sem_producao")
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(modulo))
+    tid = _ready_task(conn)
+    assert kb.complete_task(conn, tid, summary="pronto") is True
+    assert (
+        conn.execute("SELECT status FROM tasks WHERE id = ?", (tid,)).fetchone()[
+            "status"
+        ]
+        == "done"
+    )
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    linha = linhas[0]
+    assert linha["veredito"] == "passa_sem_producao"
+    assert linha["motivo"] == "passa_sem_producao"
+    assert linha["motivo"] != "indeterminado"
+
+
+def test_motivo_do_diario_decide_todo_veredito_da_biblioteca():
+    # Unitário, sem banco: cada veredito decidido da biblioteca tem motivo
+    # próprio; o que está fora do mapa (ou None) continua "indeterminado".
+    esperado = {
+        "passa": "passa",
+        "passa_sem_producao": "passa_sem_producao",
+        "aponta": "recusaria",
+    }
+    for veredito, motivo in esperado.items():
+        assert kb._teste_real_motivo("sombra", veredito) != "indeterminado"
+        assert kb._teste_real_motivo("sombra", veredito) == motivo
+    assert kb._teste_real_motivo("sombra", "veredito-novo-sem-mapa") == "indeterminado"
+    assert kb._teste_real_motivo("sombra", None) == "indeterminado"
+    assert (
+        kb._teste_real_motivo("bloqueio", "aponta")
+        == "bloqueio_pendente_de_autorizacao"
+    )
+
+
 def test_excecao_do_modulo_nao_impede_conclusao(conn, diario, monkeypatch, tmp_path):
     modulo = _fake_modulo(tmp_path, explode=True)
     monkeypatch.setenv("TESTE_REAL_MODULO", str(modulo))
