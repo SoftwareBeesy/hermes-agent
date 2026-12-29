@@ -2702,9 +2702,12 @@ def complete_task(
     acceptance = prepare_acceptance(conn, task_id, expected_run_id, metadata)
     if acceptance is False:
         return False
-    # Shadow gate of the teste real (TR2): journal only, never refuses; runs outside
-    # write_txn on purpose — the verdict here describes a completion that will happen.
-    _gate_teste_real_sombra(conn, task_id)
+    # Shadow gate of the teste real (TR2): journal only, never refuses. It
+    # analyzes here (cheap, outside write_txn) but only PREPARES the diário
+    # line — the single write point below records it after the commit, so a
+    # completion that is refused (LiveClaimError, evidence, parents) leaves
+    # zero lines behind.
+    linha_teste_real = _gate_teste_real_sombra(conn, task_id)
     with write_txn(conn):
         # Hard invariant even for human review approval: a parent may have
         # reopened while this task waited.
@@ -2764,6 +2767,7 @@ def complete_task(
             _completed_event_payload(result, event_summary, verified_cards, metadata),
             run_id=run_id,
         )
+    _teste_real_gravar(linha_teste_real)  # only reached when the txn committed
     _flag_phantom_prose_refs(conn, task_id, run_id, summary, result, verified_cards)
     # Success wipes the breaker counter (history stays on the event log).
     _clear_failure_counter(conn, task_id)
@@ -2920,21 +2924,28 @@ def _teste_real_executar_com_orcamento(
     return caixa[0]
 
 
-def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] = None) -> None:
-    """Shadow gate of the fleet's teste real: analyzes the completion and writes the diário.
+def _gate_teste_real_sombra(
+    conn, task_id: str, *, prior_status: Optional[str] = None,
+) -> Optional[dict]:
+    """Shadow gate of the fleet's teste real: analyzes the completion and BUILDS
+    the diário line.
 
     Loads the framework library (``TESTE_REAL_MODULO``, default
     ``~/framework-ro/scripts/lib/teste_real.py``), runs ``analisar(board, task)``
-    (``board`` = the board's sqlite path, ``task`` = the task id) and records at
-    ``TESTE_REAL_LOG`` whether this completion touches production without a
-    review from another bot. **Never refuses, never raises and never alters**
-    the outcome of :func:`complete_task`: even in "bloqueio" mode the only
-    effect is motivo ``bloqueio_pendente_de_autorizacao`` — refusing is a
-    separate step, not this gate's job. Waiting budget ``TESTE_REAL_ORCAMENTO_S``
-    (default 3s; ``<= 0`` waits forever): the analysis runs in a daemon thread
-    the gate joins with that timeout — a library that hangs cannot stall
-    :func:`complete_task` beyond it, and an expired run is discarded as
-    ``lento``. I/O to the diário is best-effort and its failure is swallowed.
+    (``board`` = the board's sqlite path, ``task`` = the task id) and prepares
+    the line that records at ``TESTE_REAL_LOG`` whether this completion touches
+    production without a review from another bot. **Never refuses, never raises
+    and never alters** the outcome of :func:`complete_task`: even in "bloqueio"
+    mode the only effect is motivo ``bloqueio_pendente_de_autorizacao`` —
+    refusing is a separate step, not this gate's job. Waiting budget
+    ``TESTE_REAL_ORCAMENTO_S`` (default 3s; ``<= 0`` waits forever): the
+    analysis runs in a daemon thread the gate joins with that timeout — a
+    library that hangs cannot stall :func:`complete_task` beyond it, and an
+    expired run is discarded as ``lento``.
+
+    Returns the prepared line for the caller's single write point
+    (:func:`_teste_real_gravar`, after the completion commits), or ``None``
+    when there is nothing to record — the gate itself never touches the diário.
     """
     started = time.monotonic()
     board = ""
@@ -2942,12 +2953,12 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
     run_id = None
     try:
         if os.environ.get("TESTE_REAL_DESLIGADO") == "1":
-            return
+            return None
         # Modo decidível sem a biblioteca (env > politica.json): um "off" da
         # política vale mesmo com a biblioteca ausente — sai antes de resolver
-        # e carregar o módulo, sem gravar nada no diário.
+        # e carregar o módulo, sem preparar linha nenhuma.
         if _teste_real_modo_antes_do_modulo() == "off":
-            return
+            return None
         board = _main_db_file(conn) or ""
         row = conn.execute(
             "SELECT status, current_run_id FROM tasks WHERE id = ?", (task_id,)
@@ -2963,36 +2974,40 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
         execucao = _teste_real_executar_com_orcamento(
             board, task_id, _teste_real_orcamento())
         if execucao is None:
-            _teste_real_registrar(board, task_id, caminho, run_id, started, "lento")
-            return
+            return _teste_real_linha(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                veredito=None, motivo="lento", custo_ms=_teste_real_ms(started),
+            )
         if execucao.situacao == "ausente":
             chave = _teste_real_modulo_log_key()
             agora = time.monotonic()
             ultima = _TESTE_REAL_AUSENCIA.get(chave, 0.0)
             if agora - ultima < _TESTE_REAL_AUSENCIA_JANELA_S:
-                return
+                return None
             # Cada `hermes kanban complete` é um processo novo; a memória de
             # processo não basta — a última linha do próprio diário diz se o
             # aviso desta janela já foi dado por outro processo.
             if _teste_real_aviso_diario_na_janela("modulo_ausente"):
-                return
+                return None
             _TESTE_REAL_AUSENCIA[chave] = agora
-            _teste_real_registrar(
-                board, task_id, caminho, run_id, started, "modulo_ausente")
-            return
+            return _teste_real_linha(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                veredito=None, motivo="modulo_ausente",
+                custo_ms=_teste_real_ms(started),
+            )
         if execucao.situacao == "off":
-            return
+            return None
         if execucao.situacao == "excecao":
             exc = execucao.excecao
             assert exc is not None
-            _teste_real_registrar_erro(
-                board=board, task_id=task_id, caminho=caminho, run_id=run_id,
+            return _teste_real_linha_erro(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
                 started=started, excecao=exc,
-                mensagem="teste real: library analysis failed; completion proceeds (shadow)")
-            return
+                mensagem="teste real: library analysis failed; completion proceeds (shadow)",
+            )
         resultado = execucao.resultado or {}
         veredito = resultado.get("veredito")
-        _teste_real_journal(
+        return _teste_real_linha(
             board=board, task_id=task_id, run_id=run_id, caminho=caminho,
             veredito=veredito, motivo=_teste_real_motivo(execucao.modo, veredito),
             faltando=resultado.get("faltando"),
@@ -3002,10 +3017,17 @@ def _gate_teste_real_sombra(conn, task_id: str, *, prior_status: Optional[str] =
             custo_ms=_teste_real_ms(started),
         )
     except Exception as exc:  # health: allow BLE001 -- shadow boundary: gate must never raise; logged and journaled
-        _teste_real_registrar_erro(
-            board=board, task_id=task_id, caminho=caminho, run_id=run_id,
-            started=started, excecao=exc,
-            mensagem="teste real: gate failed; completion proceeds (shadow)")
+        # Double fault: even a failure while building the ``erro`` line must
+        # not cross the join — the completion proceeds either way.
+        try:
+            return _teste_real_linha_erro(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                started=started, excecao=exc,
+                mensagem="teste real: gate failed; completion proceeds (shadow)",
+            )
+        except Exception:  # health: allow BLE001 -- shadow double-fault: logged; completion unaffected
+            _log.exception("teste real: diário line for the gate failure also failed")
+            return None
 
 
 def _teste_real_motivo(modo: str, veredito: Any) -> str:
@@ -3142,13 +3164,98 @@ def _teste_real_orcamento() -> float:
     return 3.0
 
 
-def _teste_real_registrar(
-    board: str, task_id: str, caminho: str, run_id: Any, started: float, motivo: str,
-) -> None:
-    """Verdict-less diário line (``modulo_ausente`` / ``lento``), best-effort."""
-    _teste_real_journal(
+def _teste_real_linha(
+    *,
+    board: str,
+    task_id: str,
+    run_id: Any,
+    caminho: str,
+    veredito: Any,
+    motivo: str,
+    faltando: Any = None,
+    acoes: Any = None,
+    executores: Any = None,
+    cobertura: Any = None,
+    custo_ms: int = 0,
+    erro: Optional[str] = None,
+) -> dict:
+    """The diário line for one analysis — BUILT here, never written.
+
+    Closed list: only these keys exist. Writing belongs to the caller's single
+    point (:func:`_teste_real_gravar`), after the completion commits.
+    """
+    return {
+        "ts": time.time(),
+        "board": board,
+        "task_id": task_id,
+        "run_id": run_id,
+        "caminho": caminho,
+        "veredito": veredito,
+        "motivo": motivo,
+        "faltando": faltando,
+        "acoes": acoes,
+        "executores": executores,
+        "cobertura": cobertura,
+        "custo_ms": custo_ms,
+        "sombra": True,
+        "erro": erro,
+    }
+
+
+def _teste_real_gravar(linha: Optional[dict]) -> None:
+    """The single write point of the diário: appends one prepared line.
+
+    Called by :func:`complete_task` AFTER ``write_txn`` commits, so a refused
+    completion (``LiveClaimError``, evidence, parents) leaves zero lines — the
+    diário records only encerramentos that happened. ``None`` writes nothing.
+    O_APPEND + 0o600, mirroring the other fleet journals; any I/O failure is
+    swallowed — the diário is an observation, never a dependency of the
+    completion.
+    """
+    if linha is None:
+        return
+    try:
+        destino = _teste_real_diario_path()
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        encoded = (json.dumps(linha, ensure_ascii=False) + "\n").encode("utf-8")
+        fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, encoded)
+        finally:
+            os.close(fd)
+    except Exception:  # health: allow BLE001 -- diário is best-effort: logged above; completion unaffected
+        _log.exception("teste real: failed to append the diário line")
+
+
+def _teste_real_linha_erro(
+    *,
+    board: str,
+    task_id: str,
+    run_id: Any,
+    caminho: str,
+    started: float,
+    excecao: BaseException,
+    mensagem: str,
+) -> Optional[dict]:
+    """Log a gate/worker failure and BUILD the ``erro`` diário line.
+
+    Um caminho só para as duas origens de ``erro`` — a falha do próprio
+    portão e a exceção capturada pela thread do orçamento — para que a regra
+    de uma vez por janela (:func:`_teste_real_aviso_diario_na_janela`) valha
+    para ambas. ``None`` quando o aviso desta janela já foi dado (a última
+    linha do diário já é um ``erro``); a linha só vira registro se o
+    encerramento commitar (:func:`_teste_real_gravar`).
+    """
+    _log.error(mensagem, exc_info=excecao)
+    # A falha segue a regra de "uma vez por janela": se o último evento do
+    # diário já é um `erro`, o aviso desta janela foi dado (talvez por
+    # outro processo) e este é suprimido.
+    if _teste_real_aviso_diario_na_janela("erro"):
+        return None
+    return _teste_real_linha(
         board=board, task_id=task_id, run_id=run_id, caminho=caminho,
-        veredito=None, motivo=motivo, custo_ms=_teste_real_ms(started),
+        veredito=None, motivo="erro", erro=type(excecao).__name__,
+        custo_ms=_teste_real_ms(started),
     )
 
 
@@ -3198,88 +3305,6 @@ def _teste_real_aviso_diario_na_janela(motivo: str) -> bool:
     if isinstance(ts, bool) or not isinstance(ts, (int, float)):
         return False
     return (time.time() - ts) < _TESTE_REAL_AUSENCIA_JANELA_S
-
-
-def _teste_real_journal(
-    *,
-    board: str,
-    task_id: str,
-    run_id: Any,
-    caminho: str,
-    veredito: Any,
-    motivo: str,
-    faltando: Any = None,
-    acoes: Any = None,
-    executores: Any = None,
-    cobertura: Any = None,
-    custo_ms: int = 0,
-    erro: Optional[str] = None,
-) -> None:
-    """Appends one line to the teste real diário (``TESTE_REAL_LOG``), best-effort.
-
-    O_APPEND + 0o600, mirroring the other fleet journals; any I/O failure is
-    swallowed — the diário is an observation, never a dependency of the completion.
-    """
-    try:
-        destino = _teste_real_diario_path()
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        registro = {
-            "ts": time.time(),
-            "board": board,
-            "task_id": task_id,
-            "run_id": run_id,
-            "caminho": caminho,
-            "veredito": veredito,
-            "motivo": motivo,
-            "faltando": faltando,
-            "acoes": acoes,
-            "executores": executores,
-            "cobertura": cobertura,
-            "custo_ms": custo_ms,
-            "sombra": True,
-            "erro": erro,
-        }
-        linha = (json.dumps(registro, ensure_ascii=False) + "\n").encode("utf-8")
-        fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            os.write(fd, linha)
-        finally:
-            os.close(fd)
-    except Exception:  # health: allow BLE001 -- diário is best-effort: logged above; completion unaffected
-        _log.exception("teste real: failed to append the diário line")
-
-
-def _teste_real_registrar_erro(
-    *,
-    board: str,
-    task_id: str,
-    run_id: Any,
-    caminho: str,
-    started: float,
-    excecao: BaseException,
-    mensagem: str,
-) -> None:
-    """Log a gate/worker failure and journal ``motivo=erro``, best-effort.
-
-    Um caminho só para as duas origens de ``erro`` — a falha do próprio
-    portão e a exceção capturada pela thread do orçamento — para que a regra
-    de uma vez por janela (:func:`_teste_real_aviso_diario_na_janela`) valha
-    para ambas. Nunca levanta: a exceção vai ao log com o traceback e o
-    encerramento segue em modo sombra.
-    """
-    try:
-        _log.error(mensagem, exc_info=excecao)
-        # A falha segue a regra de "uma vez por janela": se o último evento do
-        # diário já é um `erro`, o aviso desta janela foi dado (talvez por
-        # outro processo) e este é suprimido.
-        if not _teste_real_aviso_diario_na_janela("erro"):
-            _teste_real_journal(
-                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
-                veredito=None, motivo="erro", erro=type(excecao).__name__,
-                custo_ms=_teste_real_ms(started),
-            )
-    except Exception:  # health: allow BLE001 -- shadow double-fault: logged above; completion unaffected
-        _log.exception("teste real: diário write for the gate failure also failed")
 
 
 def _stage_completion_artifacts(

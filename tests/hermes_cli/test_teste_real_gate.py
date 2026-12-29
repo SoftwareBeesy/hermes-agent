@@ -17,6 +17,7 @@ import pytest
 
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
+from hermes_cli.kanban_db_dispatch import UNVERIFIED_WORKER_FINGERPRINT
 
 
 @pytest.fixture
@@ -162,6 +163,41 @@ def test_veredito_aponta_nao_bloqueia_e_registra_recusaria(
     assert linha["task_id"] == tid
     assert linha["board"].endswith(".db")
     assert "faltando" in linha and linha["faltando"] == ["reexecutar o uso real"]
+
+
+def test_claim_viva_live_claim_error_nao_grava_no_diario(
+    conn, diario, monkeypatch, tmp_path
+):
+    """Sonda do revisor (F4): claim viva recusa o encerramento com
+    ``LiveClaimError`` e o diário não ganha linha nenhuma — o portão analisa
+    antes, mas só grava depois do commit. O caso normal (override explícito
+    do operador) continua gravando exatamente uma linha."""
+    modulo = _fake_modulo(tmp_path, veredito="aponta")
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(modulo))
+    tid = _ready_task(conn)
+    # A sonda: um worker VIVO dono do claim (o próprio processo de teste,
+    # com fingerprint "unverified" que a vivacidade aceita).
+    with kb.write_txn(conn):
+        conn.execute(
+            "UPDATE tasks SET worker_pid = ?, worker_started_at = ? WHERE id = ?",
+            (os.getpid(), UNVERIFIED_WORKER_FINGERPRINT, tid),
+        )
+    with pytest.raises(kb.LiveClaimError):
+        kb.complete_task(conn, tid, summary="pronto")
+    # Recusado e revertido: zero linha no diário.
+    assert _linhas(diario) == []
+    assert (
+        conn.execute("SELECT status FROM tasks WHERE id = ?", (tid,)).fetchone()[
+            "status"
+        ]
+        == "running"
+    )
+    # O caso normal: o encerramento commita e UMA linha é gravada.
+    assert kb.complete_task(conn, tid, summary="pronto", force=True) is True
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    assert linhas[0]["motivo"] == "recusaria"
+    assert linhas[0]["task_id"] == tid
 
 
 def test_veredito_passa_registra_passa(conn, diario, monkeypatch, tmp_path):
