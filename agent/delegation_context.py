@@ -120,11 +120,14 @@ def _fenced_kanban_root() -> str:
 
 
 def scrub_kanban_env(env: Mapping[str, str] | MutableMapping[str, str]) -> dict[str, str]:
-    """Remove worker identity, retaining board/location and an inherited write fence.
+    """Remove worker identity, retaining board/location and the fence for fenced lineage.
 
-    TASK absence alone would promote a descendant to an orchestrator. The marker
-    survives later execs, including scripts that remove TASK themselves. This is
-    cooperative runtime scoping, not confinement of code with direct SQLite access.
+    TASK absence alone would promote a descendant to an orchestrator. A descendant that
+    is already fenced (delegate child context, cron in-process, or an inherited marker)
+    keeps the marker, which survives later execs, including scripts that remove TASK
+    themselves. A dispatcher worker's shell is not a descendant: it owns the run, so it
+    gets no marker and can settle cards. This is cooperative runtime scoping, not
+    confinement of code with direct SQLite access.
 
     The marker's value is the fenced board ROOT, so the fence applies to the lineage's
     board and not to every Kanban DB the descendant touches: a child running a repro
@@ -137,7 +140,11 @@ def scrub_kanban_env(env: Mapping[str, str] | MutableMapping[str, str]) -> dict[
     if cleaned.get("HERMES_SESSION_SOURCE") == "kanban":
         del cleaned["HERMES_SESSION_SOURCE"]
     inherited = str(env.get(DELEGATED_CHILD_ENV_MARKER) or "")
-    cleaned[DELEGATED_CHILD_ENV_MARKER] = inherited if inherited and inherited != "1" else _fenced_kanban_root()
+    fenced_lineage = bool(inherited) or is_delegated_child_process_context() or bool(_NON_DISPATCHER_OWNED_CONTEXT.get())
+    if fenced_lineage:
+        cleaned[DELEGATED_CHILD_ENV_MARKER] = inherited if inherited and inherited != "1" else _fenced_kanban_root()
+    else:
+        cleaned.pop(DELEGATED_CHILD_ENV_MARKER, None)
     return cleaned
 
 
@@ -176,10 +183,12 @@ def delegated_child_subprocess_env(env: None = None) -> dict[str, str] | None: .
 def delegated_child_subprocess_env(
     env: Mapping[str, str] | MutableMapping[str, str] | None = None,
 ) -> dict[str, str] | None:
-    """Carry worker/delegate descendant denial across a real process spawn.
+    """Carry delegate descendant denial across a real process spawn.
 
     Location and credentials are untouched; callers retain their existing secret policy.
-    Dispatcher workers and supervised tool transports grant their own explicit scope.
+    Only an already-fenced lineage (delegate child, cron in-process, inherited marker)
+    gets the fence marker. A dispatcher worker's shell is the run owner: it scrubs the
+    worker identity keys but keeps the board/location pins and is not fenced.
     """
     if not (is_delegated_child_process_context() or os.environ.get("HERMES_KANBAN_TASK")
             or (env and (env.get("HERMES_KANBAN_TASK") or env.get(DELEGATED_CHILD_ENV_MARKER)))):
