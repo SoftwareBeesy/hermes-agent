@@ -73,6 +73,11 @@ def sample_memory() -> dict[str, Any]:
     sample.update(mem)
     if swap_total is not None and swap_free is not None:
         sample["swap_used_kib"] = swap_total - swap_free
+        # O gate de admissão do dispatcher consulta o espaço LIVRE de swap
+        # (e o TOTAL, para distinguir "sem swap configurado" de "swap esgotado"):
+        # swap quase esgotado recusa novos workers mesmo com RAM folgada (RAMADMIT).
+        sample["swap_total_kib"] = swap_total
+        sample["swap_free_kib"] = swap_free
     return sample
 
 

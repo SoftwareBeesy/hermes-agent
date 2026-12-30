@@ -73,6 +73,9 @@ def test_sample_memory_has_expected_keys_on_linux() -> None:
     assert sample.get("rss_kib", 0) > 0
     assert sample.get("mem_total_kib", 0) > 0
     assert "mem_available_kib" in sample
+    # Espaço LIVRE de swap (não só usado): é o que o gate de admissão consulta.
+    if sample.get("swap_used_kib") is not None:
+        assert "swap_free_kib" in sample
 
 
 # ---------------------------------------------------------------------------
