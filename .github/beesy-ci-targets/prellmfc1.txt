@@ -1,0 +1,4 @@
+# PRELLMFC1 — fail_closed em pre_llm_call (shell hooks).
+tests/agent/test_shell_hooks.py
+tests/agent/test_pre_llm_call_fail_closed.py
+tests/agent/test_pre_llm_block_hook.py
