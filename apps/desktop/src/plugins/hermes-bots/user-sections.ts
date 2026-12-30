@@ -115,6 +115,89 @@ function newSectionId(): string {
   return `sec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 }
 
+/** Espelho de `SUITE_LABELS` do servidor (`hermes_cli/profile_sections.py`). */
+const SUITE_LABELS: Record<string, string> = {
+  'atende-paco': 'Atende Paco',
+  falepaco: 'FalePaco',
+  mework360: 'meWork360',
+  mecloud: 'meCloud',
+  beesy: 'bee.fabric',
+  me360: 'me360',
+  hellopaco: 'HelloPaco'
+}
+
+function scopeSlug(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+function titleWords(slug: string): string {
+  return (
+    slug
+      .split('-')
+      .filter(Boolean)
+      .map(word => word.slice(0, 1).toUpperCase() + word.slice(1))
+      .join(' ') || slug
+  )
+}
+
+/** Id e nome canônicos que a chave do escopo produz. Espelha o servidor. */
+export function sectionForAutoKey(autoKey: string): BotSection | null {
+  const key = String(autoKey || '').trim()
+
+  if (key.startsWith('suite:')) {
+    const slug = scopeSlug(key.slice('suite:'.length))
+
+    if (!slug) {
+      return null
+    }
+
+    return { id: `suite-${slug}`, name: SUITE_LABELS[slug] || titleWords(slug) }
+  }
+
+  if (key.startsWith('repo:')) {
+    const parts = key.slice('repo:'.length).replace(/\/+$/, '').split('/')
+    const repo = parts[parts.length - 1] || ''
+    const slug = scopeSlug(repo)
+
+    if (!slug) {
+      return null
+    }
+
+    return { id: `repo-${slug}`, name: repo }
+  }
+
+  return null
+}
+
+/**
+ * Nome da pasta esperada quando o bot declara um escopo mas está filed fora dela.
+ * `sectionAuto` só existe quando o servidor gerou a pasta; se o `sectionId` atual
+ * não é o id correspondente, a pasta foi escolhida à mão e a lista marca o bot.
+ * Lógica pura, sem DOM.
+ */
+export function outsideSuite(meta: null | undefined | Partial<BotMeta>): null | string {
+  const autoKey = String(meta?.sectionAuto || '').trim()
+
+  if (!autoKey) {
+    return null
+  }
+
+  const expected = sectionForAutoKey(autoKey)
+
+  if (!expected) {
+    return null
+  }
+
+  const current = String(meta?.sectionId || '').trim()
+
+  return current === expected.id ? null : expected.name
+}
+
 /** Create a section and file `bots` into it. Returns the new section, or
  *  null when the name is blank. */
 export function createBotSection(name: string, bots: RosterRow[] = []): BotSection | null {
