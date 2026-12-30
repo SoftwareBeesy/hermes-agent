@@ -610,6 +610,38 @@ def _profile_info(args):
     print()
 
 
+def _profile_sections(args):
+    """``hermes profile sections check`` — divergência pasta × Escopo do SOUL.
+
+    Sem flags: uma linha por divergência + ``divergências: N`` (0 quando não há, 1 quando há).
+    ``--json`` devolve a mesma lista; ``--fix`` grava a pasta nos perfis ``ausente``/``legado``
+    (nunca em ``fora``, pasta escolhida à mão).
+    """
+    import json
+
+    from hermes_cli.profile_sections import apply_filing, audit
+    from hermes_cli.profiles import _get_profiles_root
+
+    root = _get_profiles_root()
+    rows = [row for row in audit(root) if row["estado"] != "ok"]
+    if getattr(args, "fix", False):
+        for row in rows:
+            if row["estado"] in {"ausente", "legado"}:
+                try:
+                    apply_filing(root / row["perfil"])
+                except Exception as exc:  # best-effort: um perfil não impede os outros
+                    print(f"⚠ {row['perfil']}: {exc}", file=sys.stderr)
+        rows = [row for row in audit(root) if row["estado"] != "ok"]
+    if getattr(args, "json", False):
+        print(json.dumps(rows, ensure_ascii=False))
+    else:
+        for row in rows:
+            print(f"{row['perfil']} | {row['escopo'] or '-'} | "
+                  f"{row['sectionName'] or '-'} | {row['estado']}")
+        print(f"divergências: {len(rows)}")
+    return 0 if not rows else 1
+
+
 # Order mirrors the original if/elif chain; None = bare ``hermes profile``.
 PROFILE_ACTIONS = {
     None: _profile_status,
@@ -628,6 +660,7 @@ PROFILE_ACTIONS = {
     'install': _profile_install,
     'update': _profile_update,
     'info': _profile_info,
+    'sections': _profile_sections,
 }
 
 
