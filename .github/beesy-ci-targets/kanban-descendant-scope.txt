@@ -1,0 +1,3 @@
+# DESCENDSCOPE — fence de delegação: worker despachado muta o kanban; descendente real fica barrado.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/tools/test_kanban_descendant_scope.py
