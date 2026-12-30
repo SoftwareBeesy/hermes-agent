@@ -322,6 +322,9 @@ KANBAN_TERMINAL_PROVIDER_EXIT_CODE = 78
 KANBAN_OWNER_LOST_EXIT_CODE = 74
 KANBAN_OWNER_LOST_MARKER = "KANBAN_OWNER_LOST"
 
+# Turno interrompido (hermes_cli/turn_exit.py); só conta falha SEM causa de desligamento.
+KANBAN_INTERRUPTED_EXIT_CODE = 130
+
 
 def _resolve_crash_grace_seconds() -> int:
     """``HERMES_KANBAN_CRASH_GRACE_SECONDS`` (0 = immediate, for tests) else default."""
@@ -942,7 +945,8 @@ CREATE TABLE IF NOT EXISTS task_runs (
     ended_at            INTEGER,
     outcome             TEXT,
     -- outcome: completed | blocked | crashed | timed_out | spawn_failed |
-    --          gave_up | reclaimed | (null while still running)
+    --          gave_up | reclaimed | rate_limited | engine_stopped |
+    --          (null while still running)
     summary             TEXT,
     metadata            TEXT,
     error               TEXT

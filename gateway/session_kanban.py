@@ -303,6 +303,13 @@ def _worker_workspace(frame):
         clear_session_vars(tokens)
 
 
+def _interrupt_cause_for(result):
+    """The cause booked for a cut worker turn: ``engine_shutdown`` only when this gateway's own
+    stop/restart interrupted it (``owner_stopped``), never for a clean or operator-stopped turn."""
+    from gateway.session_bot_outcome import owner_stopped
+    return "engine_shutdown" if isinstance(result, dict) and owner_stopped(result) else None
+
+
 def _run_worker_turns(agent, frame, history):
     context = json.loads(frame['policy'].get('kanban_json') or 'null')
     if context is None:
@@ -314,9 +321,11 @@ def _run_worker_turns(agent, frame, history):
                                           **({'turn_author': author} if author is not None else {}))
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
     code, last_output = 1, ''
+    _interrupt_cause = None
     try:
         result = _run_task_turns(agent, frame, history, context)
         code = turn_exit_code(result, kanban_worker=True)
+        _interrupt_cause = _interrupt_cause_for(result)
         if isinstance(result, dict):
             # Redact before the tail cut: a cut through a PEM header or a token prefix
             # leaves a body the redactor no longer recognises.
@@ -327,7 +336,7 @@ def _run_worker_turns(agent, frame, history):
         code = turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc))
         raise
     finally:
-        _record_worker_result(context, code, last_output)
+        _record_worker_result(context, code, last_output, interrupt_cause=_interrupt_cause)
 
 
 def record_start_failure(frame, exc):
@@ -340,7 +349,7 @@ def record_start_failure(frame, exc):
     _record_worker_result(context, turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc)), '')
 
 
-def _record_worker_result(context, code, last_output):
+def _record_worker_result(context, code, last_output, interrupt_cause=None):
     _TURNS_DONE.set()
     import os
     from hermes_cli.kanban_db_connect import connect_closing
@@ -349,9 +358,12 @@ def _record_worker_result(context, code, last_output):
         if _bound_worker_matches(conn, context):
             # Closing a run clears its claim/PID and replaces metadata; keep the
             # result in the immutable attempt event stream instead.
+            payload = {'pid': os.getpid(), 'claim_lock': context['claim_lock'], 'exit_code': code,
+                       'last_output': last_output}
+            if interrupt_cause is not None:
+                payload['interrupt_cause'] = interrupt_cause
             kb._append_event(conn, context['task_id'], 'worker_result',
-                {'pid': os.getpid(), 'claim_lock': context['claim_lock'], 'exit_code': code,
-                 'last_output': last_output}, run_id=context['run_id'])
+                payload, run_id=context['run_id'])
 
 
 def record_worker_loss(policy, reason, *, pid=None, bound=False):

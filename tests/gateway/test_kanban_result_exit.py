@@ -6,6 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 from gateway import session_kanban
+from gateway.run import (
+    _INTERRUPT_REASON_GATEWAY_RESTART,
+    _INTERRUPT_REASON_GATEWAY_SHUTDOWN,
+    _INTERRUPT_REASON_STOP,
+)
 from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_connect import connect_closing
 
@@ -119,3 +124,79 @@ def test_managed_result_redacts_secrets_straddling_the_tail_cut(tmp_path, monkey
     output = session_kanban.worker_result(path, context)["last_output"]
     assert len(output) <= 500
     assert leaked not in output
+
+
+# --- The engine-shutdown cause must be WRITTEN by the production path, not merely read -------
+#
+# The dispatcher only requeues an exit-130 attempt when its ``worker_result`` carries
+# ``interrupt_cause == "engine_shutdown"``. The acceptance tests seed that event by hand, so a
+# writer that never ran (wrong field name, dead branch, ``owner_stopped`` never true) would keep
+# them green. These pin the write and the decision that feeds it.
+
+@pytest.mark.parametrize("cause", ["engine_shutdown", None])
+def test_record_worker_result_books_a_present_cause_and_omits_an_absent_one(
+    tmp_path, monkeypatch, cause
+):
+    """``_record_worker_result`` persists the cause the dispatcher reads back; a turn with no
+    cause must omit the key, not book ``interrupt_cause: null`` and claim a cause it lacks."""
+    path, context = _bound_claim(tmp_path, monkeypatch)
+
+    session_kanban._record_worker_result(context, 130, "turn cut short", interrupt_cause=cause)
+
+    payload = session_kanban.worker_result(path, context)
+    assert payload["exit_code"] == 130
+    if cause is None:
+        assert "interrupt_cause" not in payload
+    else:
+        assert payload["interrupt_cause"] == cause
+
+
+@pytest.mark.parametrize(
+    "interrupt_message, expected",
+    [
+        (_INTERRUPT_REASON_GATEWAY_RESTART, "engine_shutdown"),
+        (_INTERRUPT_REASON_GATEWAY_SHUTDOWN, "engine_shutdown"),
+        (_INTERRUPT_REASON_STOP, None),
+        (None, None),
+    ],
+    ids=["gateway-restart", "gateway-shutdown", "operator-stop", "clean-turn"],
+)
+def test_interrupt_cause_for_matches_the_production_owner_stopped_decision(
+    interrupt_message, expected
+):
+    result = {"completed": True}
+    if interrupt_message is not None:
+        result["interrupt_message"] = interrupt_message
+
+    assert session_kanban._interrupt_cause_for(result) == expected
+
+
+@pytest.mark.parametrize(
+    "result, expected_cause, expected_exit",
+    [
+        ({"interrupted": True, "interrupt_message": _INTERRUPT_REASON_GATEWAY_RESTART},
+         "engine_shutdown", 130),
+        ({"interrupted": True, "interrupt_message": _INTERRUPT_REASON_GATEWAY_SHUTDOWN},
+         "engine_shutdown", 130),
+        ({"completed": True}, None, 0),
+        ({"interrupted": True, "interrupt_message": _INTERRUPT_REASON_STOP}, None, 130),
+    ],
+    ids=["gateway-restart", "gateway-shutdown", "clean-turn", "operator-stop"],
+)
+def test_the_real_worker_path_books_the_cut_turn_cause(
+    tmp_path, monkeypatch, result, expected_cause, expected_exit
+):
+    """End to end through ``_run_worker_turns``: the cause the dispatcher reads is the one the
+    production turn loop computed and wrote, not a fixture's hand-seeded ``worker_result``."""
+    path, context = _bound_claim(tmp_path, monkeypatch)
+    monkeypatch.setattr(session_kanban, "_run_task_turns", lambda *_args: result)
+    frame = {"policy": {"kanban_json": json.dumps(context)}}
+
+    session_kanban.run_worker_turns(SimpleNamespace(), frame, [])
+
+    payload = session_kanban.worker_result(path, context)
+    assert payload["exit_code"] == expected_exit
+    if expected_cause is None:
+        assert "interrupt_cause" not in payload
+    else:
+        assert payload["interrupt_cause"] == expected_cause
