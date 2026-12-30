@@ -303,6 +303,13 @@ def _worker_workspace(frame):
         clear_session_vars(tokens)
 
 
+def _interrupt_cause_for(result):
+    """The cause booked for a cut worker turn: ``engine_shutdown`` only when this gateway's own
+    stop/restart interrupted it (``owner_stopped``), never for a clean or operator-stopped turn."""
+    from gateway.session_bot_outcome import owner_stopped
+    return "engine_shutdown" if isinstance(result, dict) and owner_stopped(result) else None
+
+
 def _run_worker_turns(agent, frame, history):
     context = json.loads(frame['policy'].get('kanban_json') or 'null')
     if context is None:
@@ -313,13 +320,12 @@ def _run_worker_turns(agent, frame, history):
                                           **({'task_id': task_id} if task_id else {}),
                                           **({'turn_author': author} if author is not None else {}))
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
-    from gateway.session_bot_outcome import owner_stopped
     code, last_output = 1, ''
     _interrupt_cause = None
     try:
         result = _run_task_turns(agent, frame, history, context)
         code = turn_exit_code(result, kanban_worker=True)
-        _interrupt_cause = "engine_shutdown" if isinstance(result, dict) and owner_stopped(result) else None
+        _interrupt_cause = _interrupt_cause_for(result)
         if isinstance(result, dict):
             # Redact before the tail cut: a cut through a PEM header or a token prefix
             # leaves a body the redactor no longer recognises.
