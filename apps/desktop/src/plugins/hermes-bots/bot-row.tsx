@@ -65,13 +65,7 @@ import { botRecentSession, openBotRecentSession } from './recent-session'
 import { openRosterBot } from './roster-actions'
 import { botRosterMeta, botWorkspaceOwnerKey, setBotsWorkspaceOwner } from './routing'
 import { rowAge } from './row-age'
-import {
-  A2A_PREFIX_RE,
-  botCanonicalSessionId,
-  botRowOwnsWorkspace,
-  previewKind,
-  workerActiveAt
-} from './row-helpers'
+import { A2A_PREFIX_RE, botCanonicalSessionId, botRowOwnsWorkspace, previewKind, workerActiveAt } from './row-helpers'
 import { openBotScreen } from './screen-open'
 import type { GroupMember, RosterRow } from './types'
 import {
@@ -82,7 +76,8 @@ import {
   groupChatSectionId,
   groupDragKey,
   moveBotsToSection,
-  moveGroupChatsToSection
+  moveGroupChatsToSection,
+  outsideSuite
 } from './user-sections'
 
 // ── bot row ──────────────────────────────────────────────────────────────────
@@ -112,6 +107,8 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
   const pinned = isBotPinned(bot, allMeta)
   const sourceStatus = botSourceStatus(bot)
   const groups = botGroups(meta)
+  // Pasta manual divergente do Escopo do SOUL: só um chip, sem diálogo nem escrita.
+  const outside = outsideSuite(meta)
   const last = bot.last_session
   // Highlight follows the chat on screen (focused session's owner), not the
   // gateway socket's home — a focused tab doesn't swap the socket, and on the
@@ -263,6 +260,14 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
             <Tip label={rowTooltip}>
               <span className="min-w-0 truncate text-[0.8125rem] font-medium">{displayName(bot, meta)}</span>
             </Tip>
+            {outside ? (
+              <span
+                className="shrink-0 rounded border border-amber-500/40 px-1 text-[0.625rem] font-normal text-amber-700 dark:text-amber-300"
+                title={`Pasta esperada: ${outside}`}
+              >
+                fora da suíte
+              </span>
+            ) : null}
           </div>
           {attention ? (
             <Tip label={botAttentionHint(attention.reason)}>
@@ -302,7 +307,9 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
       <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem onSelect={() => void openRosterBot(bot)}>{b.bot.openBotChat}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => void openRosterBot(bot, { intent: 'tab' })}>{b.bot.openBotChatInNewTab}</ContextMenuItem>
+        <ContextMenuItem onSelect={() => void openRosterBot(bot, { intent: 'tab' })}>
+          {b.bot.openBotChatInNewTab}
+        </ContextMenuItem>
         <ContextMenuItem onSelect={() => openBotScreen(bot, meta)}>{b.screen.menu}</ContextMenuItem>
         <ContextMenuCheckboxItem
           checked={Boolean(meta?.screenAutoOpen)}
