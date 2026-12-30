@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -219,5 +220,78 @@ def test_cleanup_workspace_keeps_scratch_when_other_boards_cannot_be_listed(boar
     monkeypatch.setattr(Path, "iterdir", iterdir)
     with kbc.connect_closing() as conn:
         kbw._cleanup_workspace(conn, archived)
-        assert _deferred_reasons(conn, archived) == ["shared", "shared", "unknown"]
+        reasons = _deferred_reasons(conn, archived)
+    assert reasons[:2] == ["shared", "shared"]
+    assert reasons[2].startswith("unknown")
+    assert str(kb.boards_root()) in reasons[2]
     assert (shared / "note.txt").read_text(encoding="utf-8") == "still needed"
+
+
+def _archived_scratch_task(conn) -> tuple[str, Path]:
+    tid = kb.create_task(conn, title="archived with workspace")
+    with kb.write_txn(conn):
+        conn.execute(
+            "UPDATE tasks SET status='archived', workspace_kind='scratch' WHERE id=?",
+            (tid,),
+        )
+    ws = kb.workspaces_root() / tid
+    ws.mkdir(parents=True)
+    (ws / "scratch.txt").write_text("keep me", encoding="utf-8")
+    return tid, ws
+
+
+def _sibling_board_without_tasks() -> Path:
+    """A board DB that exists but has no ``tasks`` table (dead/archive board)."""
+    board_dir = kb.boards_root() / "legacy-archived"
+    board_dir.mkdir(parents=True)
+    db_file = board_dir / "kanban.db"
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE notes (body TEXT)")
+    conn.commit()
+    conn.close()
+    return db_file
+
+
+def _sibling_board_empty_db() -> Path:
+    board_dir = kb.boards_root() / "emptydb"
+    board_dir.mkdir(parents=True)
+    db_file = board_dir / "kanban.db"
+    db_file.write_bytes(b"")
+    return db_file
+
+
+@pytest.mark.parametrize(
+    "make_sibling",
+    [_sibling_board_without_tasks, _sibling_board_empty_db],
+    ids=["no-tasks-table", "zero-byte"],
+)
+def test_gc_removes_scratch_when_sibling_board_is_inert(board, make_sibling):
+    """An inert sibling board cannot hold a card, so gc must not defer."""
+    make_sibling()
+    with kbc.connect_closing() as conn:
+        tid, ws = _archived_scratch_task(conn)
+    assert kanban_ops._cmd_gc(_args()) == 0
+    assert not ws.exists()
+    with kbc.connect_closing() as conn:
+        assert _deferred_reasons(conn, tid) == []
+
+
+def test_gc_keeps_scratch_when_sibling_board_read_is_opaque(board, monkeypatch):
+    """A real board that fails to read is opaque: keep the dir and name the DB."""
+    from hermes_cli import kanban_db_workspace as kbw
+
+    kb.create_board("sib")
+    sib_db = kb.boards_root() / "sib" / "kanban.db"
+    with kbc.connect_closing() as conn:
+        tid, ws = _archived_scratch_task(conn)
+
+    def _locked(db_file, task_id, key):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(kbw, "_other_board_uses_path", _locked)
+    assert kanban_ops._cmd_gc(_args()) == 0
+    assert (ws / "scratch.txt").exists()
+    with kbc.connect_closing() as conn:
+        reasons = _deferred_reasons(conn, tid)
+    assert reasons and all(r.startswith("unknown:board=") for r in reasons)
+    assert any(str(sib_db) in r for r in reasons)
