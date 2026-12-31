@@ -163,7 +163,7 @@ def _boot_time_from_journalctl() -> Optional[int]:
     try:
         completed = subprocess.run(
             ["journalctl", "--list-boots", "-o", "json"],
-            capture_output=True, text=True, timeout=_JOURNALCTL_TIMEOUT_SECONDS,
+            check=False, capture_output=True, text=True, timeout=_JOURNALCTL_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.SubprocessError):
         return None

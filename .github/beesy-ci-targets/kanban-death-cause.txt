@@ -1,0 +1,4 @@
+# MORTE123 — causa de morte do run (precedência, janela de reboot) e pausa do despacho.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_death_cause.py
+tests/hermes_cli/test_kanban_drain.py
