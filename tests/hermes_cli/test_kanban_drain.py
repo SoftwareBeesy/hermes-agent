@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 
 import pytest
 
@@ -61,7 +62,60 @@ def test_paused_tick_spawns_nothing_and_records_one_event(
         assert payload["by"] == "tester"
 
         kbd.dispatch_once(conn, spawn_fn=fake_spawn)
-        assert len(_dispatch_events(conn)) == 2
+        # R3 contract: two ticks, one pause transition, one event.
+        assert len(_dispatch_events(conn)) == 1
+
+
+def test_two_ticks_recording_the_same_pause_write_one_event(
+    kanban_home, all_assignees_spawnable, monkeypatch,
+):
+    spawns = []
+
+    def fake_spawn(task, workspace, board=None):
+        spawns.append(task.id)
+        return 42
+
+    kdr.pause_dispatch(by="tester", reason="maintenance")
+    writes = []
+    original = kdr.record_dispatch_paused
+
+    def spy(conn, state):
+        wrote = original(conn, state)
+        writes.append(wrote)
+        return wrote
+
+    monkeypatch.setattr(kdr, "record_dispatch_paused", spy)
+    with kbc.connect() as conn:
+        _ready_task(conn, "work")
+        kbd.dispatch_once(conn, spawn_fn=fake_spawn)
+        kbd.dispatch_once(conn, spawn_fn=fake_spawn)
+        assert len(_dispatch_events(conn)) == 1
+    assert writes == [True, False]
+
+
+def test_a_new_pause_after_resume_records_a_second_event(
+    kanban_home, all_assignees_spawnable,
+):
+    spawns = []
+
+    def fake_spawn(task, workspace, board=None):
+        spawns.append(task.id)
+        return 42
+
+    kdr.pause_dispatch(by="tester", reason="maintenance")
+    with kbc.connect() as conn:
+        _ready_task(conn, "work")
+        kbd.dispatch_once(conn, spawn_fn=fake_spawn)
+        assert len(_dispatch_events(conn)) == 1
+
+        assert kdr.resume_dispatch() is True
+        time.sleep(1.1)
+        kdr.pause_dispatch(by="tester", reason="maintenance again")
+        kbd.dispatch_once(conn, spawn_fn=fake_spawn)
+        events = _dispatch_events(conn)
+    assert len(events) == 2
+    paused_at = [json.loads(event["payload"])["paused_at"] for event in events]
+    assert paused_at[0] != paused_at[1]
 
 
 def test_pause_survives_a_new_connection(kanban_home, all_assignees_spawnable):

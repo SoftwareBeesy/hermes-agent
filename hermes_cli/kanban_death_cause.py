@@ -67,6 +67,7 @@ def derive_death_cause(
     interrupt_cause: Optional[str] = None,
     started_at=None,
     died_at=None,
+    last_alive_at=None,
     boot_time=None,
 ) -> Optional[str]:
     """First matching cause wins; ``None`` only for a non-death ``outcome``.
@@ -74,6 +75,12 @@ def derive_death_cause(
     Precedence: host reboot, engine restart, no verdict, iteration ceiling,
     admission failure, worker lost, other. ``exit_kind`` is accepted for
     callers that have it; the current rules read the exit code and the error.
+
+    exit code 0 outranks the inferred causes: the direct exit fact is stronger
+    evidence than free text that may also appear in the transcript of a run
+    that exited cleanly. The ladder is pinned by
+    ``test_precedencia_da_escada_com_sinais_sobrepostos``, so reordering it is
+    a deliberate, visible change.
     """
     if not is_death_outcome(outcome):
         return None
@@ -83,14 +90,18 @@ def derive_death_cause(
     died = _as_int(died_at)
     boot = _as_int(boot_time)
 
-    if (
-        boot is not None
-        and started is not None
-        and died is not None
-        and started < boot
-        and 0 <= died - boot <= _HOST_REBOOT_WINDOW_SECONDS
-    ):
-        return DEATH_CAUSE_HOST_REBOOT
+    if boot is not None and started is not None and died is not None and started < boot:
+        alive = _as_int(last_alive_at)
+        if alive is not None and alive <= boot:
+            # The window is measured from the worker's last sign of life: the reclaim
+            # can arrive long after the boot, so the reclaim instant says nothing about
+            # when the worker died. A heartbeat *after* the boot is not evidence of life
+            # before it (a claim extension touches it), so it is ignored and the reclaim
+            # stays the only anchor left.
+            if 0 <= boot - alive <= _HOST_REBOOT_WINDOW_SECONDS:
+                return DEATH_CAUSE_HOST_REBOOT
+        elif 0 <= died - boot <= _HOST_REBOOT_WINDOW_SECONDS:
+            return DEATH_CAUSE_HOST_REBOOT
 
     if (
         interrupt_cause == "engine_shutdown"
@@ -152,7 +163,7 @@ def _boot_time_from_journalctl() -> Optional[int]:
     try:
         completed = subprocess.run(
             ["journalctl", "--list-boots", "-o", "json"],
-            capture_output=True, text=True, timeout=_JOURNALCTL_TIMEOUT_SECONDS,
+            check=False, capture_output=True, text=True, timeout=_JOURNALCTL_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.SubprocessError):
         return None
