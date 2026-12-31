@@ -25,6 +25,7 @@ _IS_WINDOWS = platform.system() == "Windows"
 # (not merely "not Windows") so macOS and other POSIX platforms never touch systemd.
 # See #70716.
 _IS_LINUX = platform.system() == "Linux"
+from tools import command_scope
 from tools.environments.sandbox_scope import hosted_scope, producer_fields
 from tools.environments.local import _append_dropped_path_entries, _find_shell, _resolve_safe_cwd, _sanitize_subprocess_env, _terminal_env, routed_terminal_base
 from hermes_cli._subprocess_compat import windows_hide_flags
@@ -1111,21 +1112,19 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
 
     def _scope_argv(self, session: ProcessSession, safe_command: str, unit_suffix: str, label: str) -> list[str]:
         """Login-shell argv for *safe_command* (parity with LocalEnvironment: rc files
-        sourced, user tools on PATH), wrapped in a transient systemd scope when we are
-        the supervised gateway (own cgroup: an OOM kills only the worker, not the
-        gateway and its messaging control plane)."""
+        sourced, user tools on PATH), wrapped in a capped per-command scope inside
+        the gateway cgroup (a bot worker shares it: an OOM must kill only the
+        command, not the gateway control plane). See CMDSCOPE1 and #70716."""
         argv = [_find_shell(), "-lic", f"set +m; {safe_command}"]
         # This applies to both pipe mode and the PTY path above. See #70716.
-        in_supervised_gateway = _IS_LINUX and _is_supervised_gateway_process()
-        if in_supervised_gateway and _systemd_run_user_scope_available():
-            session.systemd_unit = f"hermes-worker-{unit_suffix}.scope"
-            return _build_systemd_scope_argv(argv, unit_suffix=unit_suffix)
-        if in_supervised_gateway:
-            # Under a supervisor but no private cgroup: a worker OOM can still take
-            # the whole gateway down.
-            logger.debug(
-                "%s background executor not isolated in a systemd scope "
-                "(systemd-run --user unavailable); worker shares the gateway cgroup.", label)
+        if _IS_LINUX and command_scope.in_gateway_cgroup():
+            scoped = command_scope.prepare_command_scope(argv, unit_suffix)
+            if scoped.unit:
+                session.systemd_unit = scoped.unit
+                return scoped.argv
+            # In the gateway cgroup but no private scope: a command OOM can still
+            # take the whole gateway down (command_scope logged one warning).
+            logger.debug("%s background executor not isolated; shares the gateway cgroup.", label)
         return argv
 
     @staticmethod
@@ -1528,9 +1527,13 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
 
     def _finish_exited(self, session: ProcessSession, exit_code, reason: str = "exited", source: str = "") -> bool:
         """Mark an observed exit and finish; returns whether this call recorded the result. Under the
-        session lock (like kill_process's commit) so the check-and-write is atomic against other finishers."""
+        session lock (like kill_process's commit) so the check-and-write is atomic against other
+        finishers. Before the move to finished, a scoped OOM kill gets its memory-cap notice in the
+        session output tail (``command_scope.annotate_session_memory_kill``)."""
         with session._lock:
             recorded = session.mark_exited(exit_code, reason, source)
+        if recorded:
+            command_scope.annotate_session_memory_kill(session)
         self._move_to_finished(session)
         return recorded
 
@@ -1951,7 +1954,12 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             if session._completion_event.wait(_READER_FINAL_DRAIN_WAIT_SECONDS):
                 return
             with session._lock:
-                session.mark_exited(rc)
+                recorded = session.mark_exited(rc)
+            if recorded:
+                # ``_finish_exited`` cannot run here: moving now would publish the result before
+                # the reader's final drain and drop that tail. Annotate so the notice is in the
+                # buffer before the reader's own move; its _finish_exited then skips re-annotating.
+                command_scope.annotate_session_memory_kill(session)
             logger.info(
                 "Reconciled session %s: direct child exited with code %s; "
                 "reader will publish the owned completion after its final drain.",
@@ -1975,11 +1983,11 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                         fcntl.fcntl(fd, fcntl.F_SETFL, flags)
             except Exception as e:
                 logger.debug("Non-blocking drain failed for %s: %s", session.id, e)
-        with session._lock:
-            session.mark_exited(rc)
         logger.info("Reconciled session %s: direct child exited with code %s but reader was still blocked "
                     "(orphaned pipe). Flipped to exited.", session.id, rc)
-        self._move_to_finished(session)
+        # Same single source as the reader path: record the exit, annotate a scoped memory
+        # kill in the buffer, then move to finished (so the completion notification carries it).
+        self._finish_exited(session, rc)
 
     @staticmethod
     def _status_head(session: ProcessSession) -> dict:
