@@ -81,6 +81,13 @@ test('a bare slash renders exactly the configured menu, and typed commands still
 
       // One single header, no skills and no section split.
       await expect(menu.getByText('Comandos', { exact: true })).toHaveCount(1)
+
+      // Prova pedida no card; não é baseline — anexo de diagnóstico que viaja
+      // no ZIP de artefatos do job e nunca falha por diferença de pixel.
+      await test.info().attach('menu-lista', {
+        body: await page.screenshot(),
+        contentType: 'image/png'
+      })
     })
 
     await test.step('typing letters keeps the untouched complete.slash search', async () => {
