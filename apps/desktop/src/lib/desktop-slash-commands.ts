@@ -992,7 +992,6 @@ export function filterDesktopCommandsCatalog(catalog: CommandsCatalogLike): Comm
 
   return {
     ...catalog,
-    ...(catalog.menu ? { menu: catalog.menu } : {}),
     ...(categories ? { categories } : {}),
     ...(pairs ? { pairs } : {}),
     ...(hasSkillCount ? { skill_count: skillCount } : {})

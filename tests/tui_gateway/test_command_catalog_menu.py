@@ -67,3 +67,17 @@ def test_a_non_dict_desktop_leaves_the_catalog_complete():
     # The menu is additive: discovery still lists registry commands and skills.
     assert result["pairs"]
     assert "/skill-a" in result["skills"]
+
+
+def test_a_non_list_slash_menu_leaves_the_catalog_complete():
+    result = _catalog({"slash_menu": "lixo"})
+    assert result["menu"] == []
+    # The menu is additive: discovery still lists registry commands and skills.
+    assert result["pairs"]
+    assert "/skill-a" in result["skills"]
+
+
+def test_the_menu_is_capped_at_the_first_thirty_entries_in_file_order():
+    entries = [f"/cmd-{i}" for i in range(1, 32)]
+    menu = _catalog({"slash_menu": entries})["menu"]
+    assert menu == [[command, ""] for command in entries[:30]]
