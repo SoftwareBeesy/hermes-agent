@@ -1954,7 +1954,12 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             if session._completion_event.wait(_READER_FINAL_DRAIN_WAIT_SECONDS):
                 return
             with session._lock:
-                session.mark_exited(rc)
+                recorded = session.mark_exited(rc)
+            if recorded:
+                # ``_finish_exited`` cannot run here: moving now would publish the result before
+                # the reader's final drain and drop that tail. Annotate so the notice is in the
+                # buffer before the reader's own move; its _finish_exited then skips re-annotating.
+                command_scope.annotate_session_memory_kill(session)
             logger.info(
                 "Reconciled session %s: direct child exited with code %s; "
                 "reader will publish the owned completion after its final drain.",
@@ -1978,11 +1983,11 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                         fcntl.fcntl(fd, fcntl.F_SETFL, flags)
             except Exception as e:
                 logger.debug("Non-blocking drain failed for %s: %s", session.id, e)
-        with session._lock:
-            session.mark_exited(rc)
         logger.info("Reconciled session %s: direct child exited with code %s but reader was still blocked "
                     "(orphaned pipe). Flipped to exited.", session.id, rc)
-        self._move_to_finished(session)
+        # Same single source as the reader path: record the exit, annotate a scoped memory
+        # kill in the buffer, then move to finished (so the completion notification carries it).
+        self._finish_exited(session, rc)
 
     @staticmethod
     def _status_head(session: ProcessSession) -> dict:

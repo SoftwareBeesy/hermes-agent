@@ -116,6 +116,33 @@ def test_managed_worker_scope_when_cgroup_matches_gateway(monkeypatch):
     assert session.systemd_unit == unit
 
 
+def test_predicate_covers_descendant_cgroup(monkeypatch):
+    """The real case is a managed worker one level below the gateway unit in the cgroup,
+    e.g. ``hermes-gateway.service/worker-7``; a sibling name is not a descendant."""
+    gateway_pid = os.getpid() + 4242
+    descendant = GATEWAY_CGROUP + "/worker-7"
+    monkeypatch.setattr(
+        "gateway.status.get_running_pid", lambda *, cleanup_stale=False: gateway_pid
+    )
+    monkeypatch.setattr(
+        command_scope,
+        "_cgroup_path",
+        lambda pid: descendant if pid == os.getpid()
+        else GATEWAY_CGROUP if pid == gateway_pid else None,
+    )
+    assert command_scope.in_gateway_cgroup() is True
+
+    neighbour = GATEWAY_CGROUP + "-other"
+    monkeypatch.setattr(
+        command_scope,
+        "_cgroup_path",
+        lambda pid: neighbour if pid == os.getpid()
+        else GATEWAY_CGROUP if pid == gateway_pid else None,
+    )
+    command_scope.reset_cache()
+    assert command_scope.in_gateway_cgroup() is False
+
+
 def test_outside_gateway_cgroup_not_wrapped(monkeypatch):
     _scope_ready(monkeypatch, in_gateway=False)
     monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
@@ -240,6 +267,43 @@ def test_foreground_wrap_preserves_fds_and_session(monkeypatch, tmp_path):
     secret_fd = int(argv[argv.index("-c") + 1].split()[-1])
     assert secret_fd in kwargs["pass_fds"]
     assert kwargs["stdin"] is subprocess.DEVNULL
+
+
+def test_foreground_unit_name_is_unique_per_session(monkeypatch, tmp_path):
+    """Bare foreground objects fall back to a per-instance token, not the PID: two spawns
+    with the same (simulated) PID but different sessions must not share a unit name."""
+    _scope_ready(monkeypatch)
+    monkeypatch.setattr("tools.environments.local.own_process_groups", lambda pgids: None)
+    monkeypatch.setattr("gateway.status.get_process_start_time", lambda pid: 123.0)
+    monkeypatch.setattr("os.getpid", lambda: 4242)
+
+    units = []
+    for _ in range(2):
+        # Reset the per-process counter: simulates a fresh process (restart) where the
+        # counter restarts at 1 as well, so only a per-session suffix keeps names apart.
+        command_scope.reset_cache()
+        captured = {}
+
+        class FakeProc:
+            pid = 4242
+            _hermes_stdin_thread = None
+
+        def fake_popen(argv, **kwargs):
+            captured["argv"] = list(argv)
+            return FakeProc()
+
+        monkeypatch.setattr("subprocess.Popen", fake_popen)
+        env = LocalEnvironment.__new__(LocalEnvironment)
+        env.cwd = str(tmp_path)
+        env.env = {}
+        env._snapshot_path = str(tmp_path / "snapshot.sh")
+        env._secret_handoff = SecretHandoff()
+        env._snapshot_excluded_passthrough_names = lambda: ()
+
+        env._run_bash("echo hello")
+        units.append(_unit_arg(captured["argv"]))
+
+    assert units[0] != units[1], units
 
 
 # --- result fidelity --------------------------------------------------------
@@ -387,3 +451,33 @@ def test_background_scope_failed_unit_is_reset(monkeypatch):
     assert resets == [["reset-failed", unit]]
     assert notice not in session.output_buffer
     assert session.output_buffer == "failed output\n"
+
+
+def test_reconciled_exit_annotates_memory_kill(monkeypatch):
+    """The orphaned-pipe reconcile path must produce the same result as the reader path:
+    the memory-cap notice in the buffer before the completion snapshot, and reset-failed."""
+    unit = "hermes-cmd-proc_oom-1.scope"
+    calls = _fake_systemctl(monkeypatch, "Result=oom-kill\nMemoryPeak=4294967296\n")
+
+    registry = ProcessRegistry()
+    moved = []
+    monkeypatch.setattr(
+        registry, "_move_to_finished",
+        lambda s: moved.append(process_registry._completion_output(s)["output"]) or True,
+    )
+    proc = subprocess.Popen(["/bin/sh", "-c", "exit 137"])
+    proc.wait(timeout=10)
+    session = ProcessSession(id="proc_oom", command="true", systemd_unit=unit)
+    session.process = proc
+    session.pid = proc.pid
+    session.append_output("still working\n")
+    registry._running[session.id] = session
+
+    assert session.exited is False  # reader never published (orphaned pipe)
+    registry._reconcile_local_exit(session)
+
+    notice = command_scope.MEMORY_KILL_NOTICE.format(unit=unit)
+    assert session.exit_code == 137
+    assert notice in session.output_buffer
+    assert moved and notice in moved[0], moved
+    assert [c for c in calls if c and c[0] == "reset-failed"] == [["reset-failed", unit]]

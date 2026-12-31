@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -1309,7 +1310,11 @@ class LocalEnvironment(BaseEnvironment):
         # FDs passed below and start_new_session survive the systemd-run wrapper.
         scope_unit = None
         if not _IS_WINDOWS:
-            suffix = getattr(self, "_session_id", "") or f"fg-{os.getpid()}"
+            suffix = getattr(self, "_session_id", "") or getattr(self, "_scope_fallback_token", "")
+            if not suffix:
+                # A bare object without a session id (no ``__init__``): mint a per-instance token
+                # instead of the PID, so a recycled PID cannot reuse an orphan scope's unit name.
+                suffix = self._scope_fallback_token = uuid.uuid4().hex[:12]
             scoped = command_scope.prepare_command_scope(args, suffix)
             args, scope_unit = scoped.argv, scoped.unit
             if scope_unit:
