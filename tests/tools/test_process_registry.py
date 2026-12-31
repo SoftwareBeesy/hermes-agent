@@ -29,7 +29,7 @@ def registry(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _reset_systemd_scope_cache():
+def _reset_systemd_scope_cache(monkeypatch):
     """Reset the cached ``systemd-run --user --scope`` availability flag
     before each test so a probe run on a real systemd host (where
     ``INVOCATION_ID`` is set) doesn't leak into tests that mock
@@ -37,6 +37,8 @@ def _reset_systemd_scope_cache():
     cache themselves."""
     import tools.process_registry as _pr
 
+    _pr.command_scope.reset_cache()
+    monkeypatch.setattr(_pr.command_scope, "in_gateway_cgroup", lambda: False)
     original = _pr._SYSTEMD_SCOPE_AVAILABLE
     _pr._SYSTEMD_SCOPE_AVAILABLE = False
     yield
@@ -1989,11 +1991,14 @@ class TestSystemdCgroupIsolation:
     @pytest.fixture()
     def _gateway_identity(self, monkeypatch):
         """Opt-in: mark this test as running AS the live gateway process."""
+        from tools import process_registry as pr
+
         monkeypatch.setenv("_HERMES_GATEWAY", "1")
         monkeypatch.setattr(
             "gateway.status.get_running_pid",
             lambda *, cleanup_stale=False: os.getpid(),
         )
+        monkeypatch.setattr(pr.command_scope, "in_gateway_cgroup", lambda: True)
 
     def _fake_popen_capture(self):
         """Return (fake_popen, captured) where captured["argv"] gets the
@@ -2043,26 +2048,18 @@ class TestSystemdCgroupIsolation:
         assert argv[0] == "/usr/bin/systemd-run", argv
         assert "--user" in argv
         assert "--scope" in argv
-        assert "--unit" in argv
-        unit_idx = argv.index("--unit")
-        assert argv[unit_idx + 1].startswith("hermes-worker-"), argv
-        assert argv[unit_idx + 1] == f"hermes-worker-{session.id}", (
-            argv
-        )  # _build_systemd_scope_argv uses bare name
-        properties = [
-            argv[index + 1]
-            for index, value in enumerate(argv[:-1])
-            if value == "--property"
-        ]
+        unit_arg = next(value for value in argv if value.startswith("--unit="))
+        unit = unit_arg.split("=", 1)[1]
+        assert unit.startswith(f"hermes-cmd-{session.id}-"), argv
+        assert unit.endswith(".scope")
+        properties = [v[11:] for v in argv if v.startswith("--property=")]
         assert "MemoryAccounting=yes" in properties
         # systemd rejects OOMPolicy= on transient --scope units across the versions
         # users run (239/245/249, #102486); emitting it fails the probe and every
-        # cron worker dispatch. MemoryMax + MemoryAccounting carry the isolation.
+        # cron worker dispatch. MemoryMax + MemorySwapMax carry the isolation.
         assert not any(p.startswith("OOMPolicy=") for p in properties), properties
-        memory_max = next(
-            value for value in properties if value.startswith("MemoryMax=")
-        )
-        assert int(memory_max.split("=", 1)[1]) > 0
+        assert "MemoryMax=4294967296" in properties
+        assert "MemorySwapMax=0" in properties
         # The original shell command must still be present at the tail,
         # after the ``--`` separator that prevents systemd-run from
         # interpreting command flags as its own.
@@ -2077,7 +2074,7 @@ class TestSystemdCgroupIsolation:
         # (and the scoped worker below it) a private session.
         assert captured["start_new_session"] is True
         # The session must record the unit name so kill_process can stop it.
-        assert session.systemd_unit == f"hermes-worker-{session.id}.scope"
+        assert session.systemd_unit == unit
 
     def test_falls_back_when_systemd_run_unavailable(self, registry, monkeypatch, _gateway_identity):
         """Under a supervisor but without systemd-run, fall back to the
@@ -2150,7 +2147,6 @@ class TestSystemdCgroupIsolation:
             lambda: True,
         )
         monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
-
         if use_pty:
             from ptyprocess import PtyProcess
 
@@ -2261,7 +2257,7 @@ class TestSystemdCgroupIsolation:
                 registry.spawn_local("echo hello", cwd="/tmp")
 
         stop_unit.assert_called_once()
-        assert stop_unit.call_args.args[0].startswith("hermes-worker-proc_")
+        assert stop_unit.call_args.args[0].startswith("hermes-cmd-proc_")
         assert stop_unit.call_args.args[0].endswith(".scope")
         killpg.assert_not_called()
 
@@ -2292,10 +2288,11 @@ class TestSystemdCgroupIsolation:
         argv = pty_spawn.call_args.args[0]
         assert argv[0] == "/usr/bin/systemd-run"
         assert "--scope" in argv
-        assert "--unit" in argv
+        unit = next(value.split("=", 1)[1] for value in argv if value.startswith("--unit="))
+        assert unit.startswith(f"hermes-cmd-{session.id}-")
         assert "--" in argv
         assert argv[-3:] == ["/bin/bash", "-lic", "set +m; codex"]
-        assert session.systemd_unit == f"hermes-worker-{session.id}.scope"
+        assert session.systemd_unit == unit
 
     @pytest.mark.platforms("linux")
     def test_pty_spawn_failure_reaps_scope_before_distinct_pipe_fallback(
@@ -2344,14 +2341,15 @@ class TestSystemdCgroupIsolation:
         assert [event[0] for event in events] == ["pty", "stop", "pipe"]
         stopped_unit = events[1][1]
         fallback_argv = events[2][1]
-        assert stopped_unit == f"hermes-worker-{session.id}.scope"
-        unit_idx = fallback_argv.index("--unit")
-        assert fallback_argv[unit_idx + 1] == (
-            f"hermes-worker-{session.id}-pipe-fallback"
+        assert stopped_unit.startswith(f"hermes-cmd-{session.id}-")
+        assert stopped_unit.endswith(".scope")
+        fallback_unit = next(
+            value.split("=", 1)[1]
+            for value in fallback_argv
+            if value.startswith("--unit=")
         )
-        assert session.systemd_unit == (
-            f"hermes-worker-{session.id}-pipe-fallback.scope"
-        )
+        assert fallback_unit.startswith(f"hermes-cmd-{session.id}-pipe-fallback-")
+        assert session.systemd_unit == fallback_unit
 
     @pytest.mark.platforms("linux")
     def test_pty_spawn_failure_does_not_fallback_when_scope_reap_fails(
@@ -2382,6 +2380,7 @@ class TestSystemdCgroupIsolation:
                 registry.spawn_local("codex", cwd="/tmp", use_pty=True)
 
         stop_unit.assert_called_once()
+        assert stop_unit.call_args.args[0].startswith("hermes-cmd-")
         pipe_spawn.assert_not_called()
 
     def test_worker_memory_limit_honors_local_guard_mb_override(self, monkeypatch):

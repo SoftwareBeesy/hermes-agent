@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from hermes_constants import get_process_hermes_home
+from tools import command_scope
 from tools.environments import fleet_guard_path
 from tools.environments.base import BaseEnvironment, _SHELL_ENV_NAME_RE
 from tools.environments.base_output import _pipe_stdin
@@ -1303,6 +1304,16 @@ class LocalEnvironment(BaseEnvironment):
             cmd_string = _append_dropped_path_entries(cmd_string, run_env.get("PATH", ""))
             cmd_string = _prepend_shell_init(cmd_string, _resolve_shell_init_files())
         args = [bash, *(["-l"] if login else []), "-c", cmd_string]
+        # Own capped transient cgroup when this process shares the gateway's (CMDSCOPE1):
+        # an OOM in a foreground command must not take the gateway and every bot down.
+        # FDs passed below and start_new_session survive the systemd-run wrapper.
+        scope_unit = None
+        if not _IS_WINDOWS:
+            suffix = getattr(self, "_session_id", "") or f"fg-{os.getpid()}"
+            scoped = command_scope.prepare_command_scope(args, suffix)
+            args, scope_unit = scoped.argv, scoped.unit
+            if scope_unit:
+                run_env = command_scope.scope_env(run_env)
         # Not spawn_owned: an awaited command needs no spawn-ledger entry; own_process_groups below hands
         # its group to the owner-death supervisor and _wait_for_process releases it.
         try:
@@ -1319,6 +1330,7 @@ class LocalEnvironment(BaseEnvironment):
                 if fd >= 0:
                     os.close(fd)  # the child holds its copy; the reader sees EOF once it is gone
         proc._hermes_secret_reader = secret_reader
+        proc._hermes_command_scope_unit = scope_unit
         if not _IS_WINDOWS:
             # The command dies with this process however it dies: a SIGKILLed / OOM-killed host left a
             # running `npm run dev` or `sleep` on init. Released once the wait returns (see below).
@@ -1341,15 +1353,21 @@ class LocalEnvironment(BaseEnvironment):
         command returned, what it left running in the background (`server &`) is not ours to kill,
         exactly as on a graceful exit. A command that yielded to background took the group with it
         (``ProcessRegistry.adopt_local`` clears ``_hermes_owned_pgid``). The secret hand-off reader
-        is joined first, so the next command sees what this one exported."""
+        is joined first, so the next command sees what this one exported. A scoped command's unit
+        is asked for its ``Result`` after a non-zero exit, so an OOM reads as memory death, not
+        just ``137`` (CMDSCOPE1)."""
         try:
-            return super()._wait_for_process(proc, *args, **kwargs)
+            result = super()._wait_for_process(proc, *args, **kwargs)
         finally:
             if (reader := getattr(proc, "_hermes_secret_reader", None)) is not None:
                 reader.join(timeout=2)
             if (owned_pgid := getattr(proc, "_hermes_owned_pgid", None)) is not None:
                 proc._hermes_owned_pgid = None
                 release_process_groups([owned_pgid])
+        unit = getattr(proc, "_hermes_command_scope_unit", None)
+        if isinstance(unit, str) and unit:
+            command_scope.annotate_memory_kill(result, unit)
+        return result
 
     def _spawn_long_lived(self, argv: list[str], child_env: dict | None) -> subprocess.Popen:
         """A long-lived process on this host: the same run environment as a command, owned so it and
@@ -1368,13 +1386,30 @@ class LocalEnvironment(BaseEnvironment):
             proc._hermes_pgid = proc._hermes_owned_pgid = proc.pid
         return proc
 
+    @staticmethod
+    def _stop_command_scope(proc) -> None:
+        """Stop the command's transient scope (kills setsid/double-fork escapees the group
+        kill misses); best-effort and never part of the caller's result."""
+        unit = getattr(proc, "_hermes_command_scope_unit", None)
+        if not isinstance(unit, str) or not unit:
+            return
+        proc._hermes_command_scope_unit = None
+        try:
+            from tools.process_registry import _stop_systemd_unit
+
+            _stop_systemd_unit(unit)
+        except Exception:  # scope teardown can never fail the caller
+            logger.debug("Could not stop command scope %s", unit, exc_info=True)
+
     def _kill_process(self, proc):
-        """Kill the entire process group (all children)."""
+        """Kill the entire process group (all children) and stop its command scope."""
         try:
             (_kill_process_windows if _IS_WINDOWS else _kill_process_group_posix)(proc)
         except OSError:  # ProcessLookupError / PermissionError included
             with contextlib.suppress(Exception):
                 proc.kill()
+        finally:
+            self._stop_command_scope(proc)
 
     def _force_kill_process(self, proc):
         """SIGKILL the whole group with no TERM grace or wait: the caller os._exit()s next."""
@@ -1390,6 +1425,7 @@ class LocalEnvironment(BaseEnvironment):
                 os.killpg(pgid, signal.SIGKILL)  # windows-footgun: ok — POSIX only (_IS_WINDOWS returned above)
         with contextlib.suppress(OSError):
             proc.kill()
+        self._stop_command_scope(proc)
 
     def _parse_cwd_marker(self, result: dict):
         """Base semantics plus: Git Bash ``pwd -P`` emits MSYS form on Windows —

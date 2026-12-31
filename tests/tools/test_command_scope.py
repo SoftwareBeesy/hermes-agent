@@ -1,0 +1,315 @@
+"""Per-command systemd scopes with a 4 GiB cap (CMDSCOPE1).
+
+Covers the shared predicate/argv builder plus both spawn paths and the kill /
+result-inspection seams. Live cgroup behaviour is exercised in the run evidence,
+not here.
+"""
+
+import logging
+import os
+import subprocess
+
+import pytest
+
+from tools import process_registry
+from tools.environments.local import LocalEnvironment, _secret_fd_token
+from tools.environments.local_secret_handoff import SecretHandoff
+from tools.process_registry import ProcessRegistry, ProcessSession
+
+try:  # absent on the base this feature is proven red against
+    from tools import command_scope
+except ImportError:  # pragma: no cover - base run only
+    command_scope = None
+
+pytestmark = pytest.mark.platforms("linux")
+
+GATEWAY_CGROUP = (
+    "/user.slice/user-1000.slice/user@1000.service/app.slice/hermes-gateway.service"
+)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_caches(monkeypatch):
+    if command_scope is not None:
+        command_scope.reset_cache()
+    monkeypatch.setattr(process_registry, "_SYSTEMD_SCOPE_AVAILABLE", False)
+    yield
+    if command_scope is not None:
+        command_scope.reset_cache()
+
+
+def _session(sid="proc_cmdscope", command="echo hello") -> ProcessSession:
+    return ProcessSession(id=sid, command=command, task_id="t1")
+
+
+def _scope_ready(
+    monkeypatch, *, in_gateway=True, available=True, gateway_unit=None, predicate=True
+):
+    if command_scope is not None and predicate:
+        monkeypatch.setattr(command_scope, "in_gateway_cgroup", lambda: in_gateway)
+    monkeypatch.setattr(
+        process_registry, "_systemd_run_user_scope_available", lambda: available
+    )
+    monkeypatch.setattr(
+        "shutil.which", lambda name: f"/usr/bin/{name}" if name == "systemd-run" else None
+    )
+    if gateway_unit is not None and command_scope is not None:
+        monkeypatch.setattr(command_scope, "gateway_unit_name", lambda: gateway_unit)
+
+
+def _properties(argv):
+    return [value[len("--property="):] for value in argv if value.startswith("--property=")]
+
+
+def _unit_arg(argv):
+    unit = next(value.split("=", 1)[1] for value in argv if value.startswith("--unit="))
+    return unit
+
+
+# --- predicate --------------------------------------------------------------
+
+def test_managed_worker_scope_when_cgroup_matches_gateway(monkeypatch):
+    """A bot worker is not the gateway PID owner (so the self-kill guard is False)
+    but it shares the gateway cgroup: it must still get its own capped scope."""
+    gateway_pid = os.getpid() + 4242
+    monkeypatch.setenv("_HERMES_GATEWAY", "1")
+    monkeypatch.setattr(
+        "gateway.status.get_running_pid", lambda *, cleanup_stale=False: gateway_pid
+    )
+    if command_scope is not None:
+        monkeypatch.setattr(
+            command_scope,
+            "_cgroup_path",
+            lambda pid: GATEWAY_CGROUP if pid in (os.getpid(), gateway_pid) else None,
+        )
+    monkeypatch.setattr(
+        "gateway.restart.is_supervised_gateway_launch", lambda: False
+    )
+    _scope_ready(monkeypatch, predicate=False)
+    monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
+
+    if command_scope is not None:
+        assert command_scope.in_gateway_cgroup() is True
+
+    registry = ProcessRegistry()
+    session = _session()
+    argv = registry._scope_argv(session, "echo hello", session.id, "Local")
+
+    unit = f"hermes-cmd-{session.id}-1.scope"
+    assert argv == [
+        "/usr/bin/systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--expand-environment=no",
+        f"--unit={unit}",
+        "--property=MemoryAccounting=yes",
+        "--property=MemoryMax=4294967296",
+        "--property=MemorySwapMax=0",
+        "--property=BindsTo=hermes-gateway.service",
+        "--property=After=hermes-gateway.service",
+        "--",
+        "/bin/bash",
+        "-lic",
+        "set +m; echo hello",
+    ], argv
+    assert session.systemd_unit == unit
+
+
+def test_outside_gateway_cgroup_not_wrapped(monkeypatch):
+    _scope_ready(monkeypatch, in_gateway=False)
+    monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
+
+    registry = ProcessRegistry()
+    session = _session()
+    argv = registry._scope_argv(session, "echo hello", session.id, "Local")
+
+    assert argv == ["/bin/bash", "-lic", "set +m; echo hello"]
+    assert session.systemd_unit == ""
+
+
+def test_switch_off_disables_scope(monkeypatch, caplog):
+    from hermes_constants import get_hermes_home
+
+    command_scope.reset_cache()
+    (get_hermes_home() / "config.yaml").write_text(
+        "terminal:\n  command_scope: off\n", encoding="utf-8"
+    )
+    _scope_ready(monkeypatch)
+    monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
+
+    registry = ProcessRegistry()
+    session = _session()
+    with caplog.at_level(logging.WARNING):
+        argv = registry._scope_argv(session, "echo hello", session.id, "Local")
+
+    assert argv == ["/bin/bash", "-lic", "set +m; echo hello"]
+    assert session.systemd_unit == ""
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_missing_systemd_run_falls_back_once(monkeypatch, caplog):
+    _scope_ready(monkeypatch, available=False)
+    monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
+
+    registry = ProcessRegistry()
+    with caplog.at_level(logging.WARNING):
+        first = registry._scope_argv(_session("proc_a"), "true", "proc_a", "Local")
+        second = registry._scope_argv(_session("proc_b"), "true", "proc_b", "Local")
+
+    today = ["/bin/bash", "-lic", "set +m; true"]
+    assert first == today
+    assert second == today
+    warnings = [r for r in caplog.records if "Per-command memory scopes are unavailable" in r.message]
+    assert len(warnings) == 1, [r.message for r in caplog.records]
+
+
+def test_argv_limits_and_bindsto(monkeypatch):
+    _scope_ready(monkeypatch, gateway_unit="hermes-gateway.service")
+
+    scoped = command_scope.prepare_command_scope(["/bin/bash", "-c", "true"], "sess")
+
+    assert scoped.unit == "hermes-cmd-sess-1.scope"
+    argv = scoped.argv
+    props = _properties(argv)
+    assert "MemoryAccounting=yes" in props
+    assert "MemoryMax=4294967296" in props
+    assert "MemorySwapMax=0" in props
+    assert "BindsTo=hermes-gateway.service" in props
+    assert "After=hermes-gateway.service" in props
+    assert not any(p.startswith("MemoryMax=1") for p in props)
+    assert "--collect" not in argv
+    assert "--slice" not in argv
+    assert not any(a.startswith("--slice") for a in argv)
+    assert argv[argv.index("--") + 1:] == ["/bin/bash", "-c", "true"]
+
+
+def test_unit_names_are_sanitized_unique_and_bounded(monkeypatch):
+    _scope_ready(monkeypatch)
+
+    first = command_scope.prepare_command_scope(["true"], "weird/name with spaces")
+    second = command_scope.prepare_command_scope(["true"], "weird/name with spaces")
+    long = command_scope.prepare_command_scope(["true"], "x" * 400)
+
+    assert first.unit != second.unit
+    assert first.unit.startswith("hermes-cmd-weird-name-with-spaces-")
+    assert all(ch.isalnum() or ch in "_.-" for ch in first.unit)
+    assert first.unit.endswith(".scope")
+    assert len(long.unit) <= 255
+
+
+# --- foreground -------------------------------------------------------------
+
+def test_foreground_wrap_preserves_fds_and_session(monkeypatch, tmp_path):
+    _scope_ready(monkeypatch)
+    captured = {}
+
+    class FakeProc:
+        pid = 4321
+        _hermes_stdin_thread = None
+
+    def fake_popen(argv, **kwargs):
+        captured["argv"] = list(argv)
+        captured["kwargs"] = kwargs
+        return FakeProc()
+
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    monkeypatch.setattr("tools.environments.local.own_process_groups", lambda pgids: None)
+    monkeypatch.setattr(
+        "gateway.status.get_process_start_time", lambda pid: 123.0
+    )
+
+    env = LocalEnvironment.__new__(LocalEnvironment)
+    env.cwd = str(tmp_path)
+    env.env = {}
+    env._snapshot_path = str(tmp_path / "snapshot.sh")
+    env._session_id = "foreground"
+    env._secret_handoff = SecretHandoff()
+    env._snapshot_excluded_passthrough_names = lambda: ()
+
+    token = _secret_fd_token("foreground")
+    env._run_bash(f"echo {token}")
+
+    argv = captured["argv"]
+    kwargs = captured["kwargs"]
+    assert argv[0] == "/usr/bin/systemd-run", argv
+    assert _unit_arg(argv).startswith("hermes-cmd-foreground-")
+    assert argv[argv.index("--") + 1].endswith("/bash")
+    assert kwargs["start_new_session"] is True
+    assert kwargs["pass_fds"], kwargs
+    secret_fd = int(argv[argv.index("-c") + 1].split()[-1])
+    assert secret_fd in kwargs["pass_fds"]
+    assert kwargs["stdin"] is subprocess.DEVNULL
+
+
+# --- result fidelity --------------------------------------------------------
+
+def test_wait_for_process_reports_memory_kill(monkeypatch):
+    unit = "hermes-cmd-oom-1.scope"
+    monkeypatch.setattr(
+        command_scope,
+        "scope_result",
+        lambda name: {"Result": "oom-kill", "MemoryPeak": "4294967296"} if name == unit else {},
+    )
+    resets = []
+    monkeypatch.setattr(command_scope, "reset_failed", resets.append)
+
+    env = LocalEnvironment.__new__(LocalEnvironment)
+    proc = subprocess.Popen(["/bin/sh", "-c", "exit 137"])
+    proc._hermes_command_scope_unit = unit
+
+    result = env._wait_for_process(proc, timeout=10)
+
+    assert result["returncode"] == 137
+    assert command_scope.MEMORY_KILL_NOTICE.format(unit=unit) in result["output"]
+    assert resets == [unit]
+
+
+def test_wait_for_process_skips_systemd_on_clean_exit(monkeypatch):
+    calls = []
+    monkeypatch.setattr(command_scope, "scope_result", lambda name: calls.append(name) or {})
+
+    env = LocalEnvironment.__new__(LocalEnvironment)
+    proc = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+    proc._hermes_command_scope_unit = "hermes-cmd-clean-1.scope"
+
+    result = env._wait_for_process(proc, timeout=10)
+
+    assert result["returncode"] == 0
+    assert calls == []
+
+
+def test_kill_path_stops_scope(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(
+        "tools.process_registry._stop_systemd_unit",
+        lambda unit: stopped.append(unit) or True,
+    )
+    monkeypatch.setattr(
+        "tools.environments.local._kill_process_group_posix", lambda proc: None
+    )
+
+    env = LocalEnvironment.__new__(LocalEnvironment)
+    proc = type("Proc", (), {"pid": 4242})()
+    proc._hermes_command_scope_unit = "hermes-cmd-kill-1.scope"
+
+    env._kill_process(proc)
+
+    assert stopped == ["hermes-cmd-kill-1.scope"]
+
+
+def test_force_kill_path_stops_scope(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(
+        "tools.process_registry._stop_systemd_unit",
+        lambda unit: stopped.append(unit) or True,
+    )
+
+    env = LocalEnvironment.__new__(LocalEnvironment)
+    proc = type("Proc", (), {"pid": 4242})()
+    proc._hermes_command_scope_unit = "hermes-cmd-force-1.scope"
+    proc.kill = lambda: None
+
+    env._force_kill_process(proc)
+
+    assert stopped == ["hermes-cmd-force-1.scope"]
