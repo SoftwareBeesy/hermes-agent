@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable, Literal, Optional
 
 from hermes_cli.kanban_workflow import DEFAULT_STATUSES as VALID_STATUSES
+from hermes_cli import kanban_death_cause as _death_cause
 from hermes_cli.kanban_block_policy import (
     BLOCK_RECURRENCE_LIMIT, VALID_BLOCK_KINDS, require_block_reason, validate_block_requirements)
 from toolsets import get_toolset_names
@@ -712,6 +713,7 @@ class Run:
     summary: Optional[str]
     metadata: Optional[dict]
     error: Optional[str]
+    death_cause: Optional[str]
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Run:
@@ -720,6 +722,7 @@ class Run:
                 col: _lossy_text(row[col]) for col in (
                     "task_id", "profile", "step_key", "status", "claim_lock",
                     "worker_pid", "max_runtime_seconds", "outcome", "summary", "error",
+                    "death_cause",
                 )
             },
             **{col: _to_epoch(row[col]) for col in ("claim_expires", "last_heartbeat_at", "ended_at")},
@@ -949,7 +952,11 @@ CREATE TABLE IF NOT EXISTS task_runs (
     --          (null while still running)
     summary             TEXT,
     metadata            TEXT,
-    error               TEXT
+    error               TEXT,
+    -- Why the run ended without finishing (host_reboot | engine_restart |
+    -- worker_lost | no_verdict | iteration_ceiling | admission_failure | other);
+    -- NULL for an outcome that is not a death. Derived once by ``_end_run``.
+    death_cause         TEXT
 );
 
 -- Files attached to a task (PDFs, images, source documents). The blob
@@ -1876,9 +1883,39 @@ def _append_event(
     )
 
 
+def _death_cause_for_run(
+    conn: sqlite3.Connection, run_id: int, *, outcome: str, error: Optional[str],
+    metadata: Optional[dict], exit_code, exit_kind, interrupt_cause, died_at: int,
+) -> Optional[str]:
+    """The run's death label; ``None`` for an outcome that is not a death.
+
+    Caller-supplied exit facts win over the run ``metadata`` the close path
+    recorded, so a crash sweep can pass the authority's exact values."""
+    if not _death_cause.is_death_outcome(outcome):
+        return None
+    meta = metadata if isinstance(metadata, dict) else {}
+    row = conn.execute("SELECT started_at FROM task_runs WHERE id = ?", (run_id,)).fetchone()
+    started_at = _to_epoch(row["started_at"]) if row else None
+
+    def _given_or_meta(given, key):
+        return given if given is not None else meta.get(key)
+
+    return _death_cause.derive_death_cause(
+        outcome=outcome,
+        error=error,
+        exit_code=_given_or_meta(exit_code, "exit_code"),
+        exit_kind=_given_or_meta(exit_kind, "exit_kind"),
+        interrupt_cause=_given_or_meta(interrupt_cause, "interrupt_cause"),
+        started_at=started_at,
+        died_at=died_at,
+        boot_time=_death_cause.current_boot_time(),
+    )
+
+
 def _end_run(
     conn: sqlite3.Connection, task_id: str, *, outcome: str, summary: Optional[str] = None,
     error: Optional[str] = None, metadata: Optional[dict] = None, status: Optional[str] = None,
+    exit_code=None, exit_kind: Optional[str] = None, interrupt_cause: Optional[str] = None,
 ) -> Optional[int]:
     """Close the active run (``status`` defaults to ``outcome``) and clear
     ``current_run_id``; None when no run was active (never-claimed task).
@@ -1886,11 +1923,19 @@ def _end_run(
     ``worker_pid`` / ``worker_started_at`` / ``claim_lock`` stay on the closed
     row: they are the only evidence left of the OS process once the task row
     is wiped, and :func:`kanban_db_dispatch.reap_terminal_workers` needs them
-    to end a worker that survived its own terminal transition."""
+    to end a worker that survived its own terminal transition.
+
+    Every close path funnels here, so ``death_cause`` is derived once and
+    stored on the same UPDATE; it is information only, never a retry input."""
     now = int(time.time())
     run_id = _current_run_id(conn, task_id)
     if run_id is None:
         return None
+    death_cause = _death_cause_for_run(
+        conn, run_id, outcome=outcome, error=error, metadata=metadata,
+        exit_code=exit_code, exit_kind=exit_kind, interrupt_cause=interrupt_cause,
+        died_at=now,
+    )
     conn.execute(
         """
         UPDATE task_runs
@@ -1900,11 +1945,13 @@ def _end_run(
                error         = ?,
                metadata      = ?,
                ended_at      = ?,
-               claim_expires = NULL
+               claim_expires = NULL,
+               death_cause   = ?
          WHERE id = ?
            AND ended_at IS NULL
         """,
-        (status or outcome, outcome, summary, error, _json_or_null(metadata), now, run_id),
+        (status or outcome, outcome, summary, error, _json_or_null(metadata), now,
+         death_cause, run_id),
     )
     conn.execute("UPDATE tasks SET current_run_id = NULL WHERE id = ?", (task_id,))
     return run_id
