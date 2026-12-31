@@ -21,6 +21,7 @@ from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_dispatch as kbd
 from hermes_cli import kanban_db_workspace as kbw
 from hermes_cli import kanban_db_notify as kbn
+from hermes_cli import kanban_drain as kdr
 from hermes_cli import kanban_swarm as ks
 from hermes_cli.kanban_assignee import validate_assignee
 from hermes_cli.card_texto import conferir_texto_do_card, linha_de_aviso
@@ -214,6 +215,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review",
     "gc",
+    "drain",
 })
 
 _DELEGATED_CHILD_DENIED_BOARD_ACTIONS: frozenset[str] = frozenset({
@@ -590,6 +592,8 @@ def _cmd_show(args: argparse.Namespace) -> int:
                 print(f"        → {r.summary.splitlines()[0][:160]}")
             if r.error:
                 print(f"        ! {r.error.splitlines()[0][:160]}")
+            if r.death_cause:
+                print(f"        death: {r.death_cause}")
     return 0
 
 
@@ -1278,6 +1282,51 @@ def _cmd_log(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_drain(args: argparse.Namespace) -> int:
+    """Pause new spawns (default), report the pause, or resume it.
+
+    Read-only toward cards: a live run is listed, never touched, because the
+    pause only stops the dispatcher from raising new workers."""
+    if getattr(args, "status", False) and getattr(args, "resume", False):
+        return _err("kanban drain: pass either --status or --resume, not both", 2)
+    board = kb.get_current_board()
+    if getattr(args, "resume", False):
+        resumed = kdr.resume_dispatch(board=board)
+        payload = {"paused": False, "resumed": resumed, "resume_command": kdr.RESUME_COMMAND}
+        if _json_out(args, payload):
+            return 0
+        print("Dispatch resumed; the next tick raises workers again." if resumed
+              else "Dispatch was not paused; nothing to resume.")
+        return 0
+    if not getattr(args, "status", False):
+        kdr.pause_dispatch(
+            board=board,
+            by=getattr(args, "by", None) or _profile_author(),
+            reason=getattr(args, "reason", None),
+        )
+    state = kdr.read_pause_state(board=board)
+    with kbc.connect_closing(board=board) as conn:
+        live = kdr.list_live_runs(conn)
+    payload = {
+        "paused": state is not None,
+        "pause": state,
+        "running": live,
+        "dying_on_restart": len(live),
+        "resume_command": kdr.RESUME_COMMAND,
+    }
+    if _json_out(args, payload):
+        return 0
+    print(kdr.paused_message(state) if state is not None else "Dispatch is not paused.")
+    if live:
+        print(f"\n{'TASK':22s}  {'PROFILE':14s}  {'HOST:PID':24s}  {'ALIVE':>10s}  TITLE")
+        for run in live:
+            print(f"{(run['task_id'] or '-'):22s}  {(run['profile'] or '-'):14s}  "
+                  f"{((run['host'] or '-') + ':' + str(run['pid'])):24s}  "
+                  f"{run['age']:>10s}  {(run['title'] or '')[:60]}")
+    print(kdr.dying_on_restart_line(len(live)))
+    return 0
+
+
 def _cmd_runs(args: argparse.Namespace) -> int:
     """Show attempt history for a task."""
     rsk, rc = _run_state_kwargs(args, "runs")
@@ -1302,6 +1351,8 @@ def _cmd_runs(args: argparse.Namespace) -> int:
             print(f"     → {r.summary.splitlines()[0][:100]}")
         if r.error:
             print(f"     ✖ {r.error[:100]}")
+        if r.death_cause:
+            print(f"     death: {r.death_cause}")
     return 0
 
 
@@ -1396,6 +1447,7 @@ _HANDLERS = {
     "archive": _cmd_archive, "tail": _cmd_tail, "dispatch": _cmd_dispatch,
     "daemon": _cmd_daemon, "watch": _cmd_watch, "stats": _cmd_stats,
     "log": _cmd_log, "runs": _cmd_runs, "heartbeat": _cmd_heartbeat,
+    "drain": _cmd_drain,
     "assignees": _cmd_assignees, "notify-subscribe": _cmd_notify_subscribe,
     "notify-list": _cmd_notify_list, "notify-unsubscribe": _cmd_notify_unsubscribe,
     "context": _cmd_context, "specify": _cmd_specify, "decompose": _cmd_decompose,

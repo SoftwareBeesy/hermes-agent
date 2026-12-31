@@ -423,8 +423,10 @@ def test_t1_engine_shutdown_cut_is_requeued_without_counting_a_failure(board):
 
 
 def test_t2a_interrupted_without_cause_still_counts_and_blocks_at_limit(board):
+    # owner=False: a dead owner with a settled admission is a host fault today (infra_failures); see
+    # test_a_gateway_drop_with_a_bound_worker_books_only_infra in test_kanban_admission_infrastructure.py.
     run_id = board.running(
-        "t_interrupted_no_cause", claim_expires_in=900, heartbeat_age=30,
+        "t_interrupted_no_cause", claim_expires_in=900, heartbeat_age=30, owner=False,
         worker_result_output="turn cut short", worker_result_exit_code=130,
     )
     board.conn.execute("UPDATE tasks SET consecutive_failures = ? WHERE id = 't_interrupted_no_cause'",
@@ -443,7 +445,9 @@ def test_t2a_interrupted_without_cause_still_counts_and_blocks_at_limit(board):
 
 
 def test_t2b_nonzero_exit_without_cause_still_counts(board):
-    board.running("t_nonzero", claim_expires_in=900, heartbeat_age=30,
+    # owner=False: a dead owner with a settled admission is a host fault today (infra_failures); see
+    # test_a_gateway_drop_with_a_bound_worker_books_only_infra in test_kanban_admission_infrastructure.py.
+    board.running("t_nonzero", claim_expires_in=900, heartbeat_age=30, owner=False,
                   worker_result_output="boom", worker_result_exit_code=1)
     board.tick(failure_limit=2)
     row = board.state("t_nonzero")

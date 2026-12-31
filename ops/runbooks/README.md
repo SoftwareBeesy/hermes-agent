@@ -152,6 +152,66 @@ script principal (o `start` dentro da unit também seria fatal).
 /bin/bash ops/runbooks/gateway-restart-rollback.sh --smoke
 ```
 
+## oompolicy-continue
+
+Troca o `OOMPolicy` da unit de usuário do gateway para `continue` **sem reiniciar
+nada**: cria um drop-in novo (`<dropin-dir>/<unit>.service.d/oompolicy.conf`) e aplica
+só com `systemctl --user daemon-reload`. A unit continua o mesmo processo — as provas
+exigem `MainPID` e `NRestarts` iguais aos de antes, `ActiveState=active`, `OOMPolicy=
+continue` e `DropInPaths` igual ao conjunto anterior **mais** o drop-in novo. Assim a
+morte de um filho por OOM não derruba mais o gateway inteiro.
+
+Antes de escrever, o script lê `LoadState`, `ActiveState`, `MainPID`, `NRestarts`,
+`OOMPolicy`, `DropInPaths` e `FragmentPath`; aborta (exit 2) se a unit não estiver
+`loaded` + `active`, ou se **outra** unit de usuário tiver `NeedDaemonReload=yes` (o
+`daemon-reload` aplicaria a mudança dela sem autorização). O drop-in tem a primeira
+linha como marcador (`# gerenciado por ops/runbooks/oompolicy-continue.sh — nao edite
+a mao`); se o arquivo já existir idêntico não é reescrito e o `daemon-reload` não é
+repetido (`ja aplicado`), se existir sem o marcador o script aborta sem sobrescrever.
+
+Flags: `--unit` (default `hermes-gateway`), `--dropin-dir` (default
+`${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`), `--state-dir` (default
+`$HERMES_HOME/.state`, `HERMES_HOME` default `/home/beesy/.hermes`), `--card`,
+`--dry-run` e `--smoke`. Perfil em `RUNBOOK_PROFILE` (default `prod`, só `lab|prod`):
+`lab` recusa `--dropin-dir`/`--state-dir` sob `/home/beesy/.config` ou
+`/home/beesy/.hermes`; `prod` exige `--dropin-dir` sob `/home/beesy/.config`.
+
+```
+/bin/bash ops/runbooks/oompolicy-continue.sh --dry-run
+/bin/bash ops/runbooks/oompolicy-continue.sh
+/bin/bash ops/runbooks/oompolicy-continue.sh --smoke
+```
+
+O estado vai para `<state-dir>/oompolicy-continue.<profile>.json` (escrito assim que o
+drop-in existe, com `oompolicy_depois: null`, e reescrito após a prova verde) com
+`script_sha256`, `unit`, `dropin_path`, `dropin_paths_antes`, `oompolicy_antes`,
+`oompolicy_depois`, `mainpid_antes`, `mainpid_depois`, `nrestarts_antes`,
+`nrestarts_depois`, `card` e `applied_at`. A última linha da stdout é o recibo
+`{"runbook": "oompolicy-continue", "verdict": "ok", "oompolicy": "continue", ...}`.
+Prova reprovada é exit 3 (o `3` fica sem mapping no manifesto de propósito, então o
+executor trata como `failure` e roda o `oompolicy-continue-rollback`). O `--smoke` é
+só leitura: exige o estado, confere `script_sha256` contra o script atual,
+`OOMPolicy=continue`, `MainPID == mainpid_depois`, `active` e o drop-in em
+`DropInPaths`, terminando com `SMOKE OK`. **Nenhum caminho chama restart/start/stop.**
+
+## oompolicy-continue-rollback
+
+Remove **só** `<dropin-dir>/<unit>.service.d/oompolicy.conf` (e apenas se a primeira
+linha for o marcador; arquivo de outra origem aborta com exit 2 e não é apagado) e
+aplica com `systemctl --user daemon-reload` **uma vez** — nunca reinicia a unit. As
+provas exigem `OOMPolicy` de volta ao esperado (`oompolicy_antes` do estado quando
+existe, senão `--esperado`, default `stop`), `MainPID` de antes, `NRestarts`
+inalterado, `ActiveState=active` e `DropInPaths` igual ao conjunto de antes. Também
+usa o mesmo preflight de perfil e de recarga pendente de outra unit. É idempotente:
+sem estado e sem drop-in imprime `ROLLBACK JA APLICADO` e sai 0 sem `daemon-reload`.
+No sucesso o estado de ida é renomeado para `*.rolled-back.<ts>.json` (não apagado).
+
+```
+/bin/bash ops/runbooks/oompolicy-continue-rollback.sh --dry-run
+/bin/bash ops/runbooks/oompolicy-continue-rollback.sh
+/bin/bash ops/runbooks/oompolicy-continue-rollback.sh --smoke
+```
+
 ## Exit codes
 
 | código | significado | efeito no executor |

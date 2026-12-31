@@ -9,6 +9,7 @@ late-bound via ``_kb`` (import-cycle breaking) so monkeypatching
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import re
 import signal
@@ -44,6 +45,9 @@ from hermes_cli.kanban_db_memory_guard import (
 
 if TYPE_CHECKING:
     from hermes_cli.kanban_db import Task
+
+
+_log = logging.getLogger(__name__)
 
 
 # After this many consecutive non-success attempts on a task/profile the
@@ -248,6 +252,8 @@ class DispatchResult:
     skipped_locked: bool = False
     """True when another process held the board's dispatch lock: this tick did
     no DB writes; the lock holder is making progress on the same board."""
+    skipped_paused: bool = False
+    """True when ``hermes kanban drain`` paused dispatch: this tick raised no worker."""
     memory_pressure: Optional[str] = None
     """Memory pressure that restricted this tick: ``"critical"`` (no new
     workers), ``"elevated"`` (at most one), ``None`` (no restriction).
@@ -1206,6 +1212,8 @@ class _DeadWorker:
     credential/model — trips the breaker on this first occurrence."""
     engine_stopped: bool = False
     """Worker cortado pelo desligamento/reinício do motor: requeue sem contar falha."""
+    infrastructure: bool = False
+    """Host fault, decided on the run under accounting, never by evidence of an old run."""
 
     @property
     def run_outcome(self) -> str:
@@ -1356,13 +1364,14 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
     sweep = _CrashSweep()
     with _kb.write_txn(conn):
         rows = conn.execute(
-            "SELECT id, worker_pid, worker_started_at, claim_lock, started_at, assignee "
+            "SELECT id, worker_pid, worker_started_at, claim_lock, started_at, assignee, current_run_id "
             "FROM tasks "
             "WHERE status = 'running' AND worker_pid IS NOT NULL"
         ).fetchall()
         host_prefix = _kb._host_prefix()
         from hermes_cli.kanban_owner_recovery import (
-            apply_attempt_note, managed_run_exit_code, managed_run_interrupt_cause, owner_reclaim_blocked,
+            apply_attempt_note, managed_run_exit_code, managed_run_interrupt_cause,
+            owner_absent_infrastructure, owner_reclaim_blocked, owner_stalled_infrastructure,
         )
         for row in rows:
             lock = row["claim_lock"] or ""
@@ -1386,6 +1395,11 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
             interrupt_cause = managed_run_interrupt_cause(conn, row["id"], pid, row["claim_lock"])
             dead = _classify_dead_worker(pid, row["claim_lock"], exit_code, task_id=row["id"], board=board,
                                          interrupt_cause=interrupt_cause)
+            run_id_current = _kb._row_get(row, "current_run_id")
+            dead.infrastructure = (
+                owner_absent_infrastructure(conn, row["id"], run_id_current)
+                or owner_stalled_infrastructure(conn, row["id"], run_id_current)
+            )
             apply_attempt_note(conn, row["id"], pid, dead)
             retry_status = _kb._retry_status_for_run(conn, row["id"])
             dead.event_payload["retry_status"] = retry_status
@@ -1403,6 +1417,7 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 outcome=dead.run_outcome, status=dead.run_outcome,
                 error=dead.error_text,
                 metadata=dict(dead.event_payload),
+                exit_code=dead.code, exit_kind=dead.kind, interrupt_cause=interrupt_cause,
             )
             _kb._append_event(conn, row["id"], dead.event_kind, dead.event_payload, run_id=run_id)
             sweep.exited_hook_payloads.append({
@@ -1445,10 +1460,6 @@ def _account_crashes(conn: sqlite3.Connection, crash_details: list) -> list[str]
     heal them) trip immediately.
     """
     auto_blocked: list[str] = []
-    from hermes_cli.kanban_owner_recovery import (
-        owner_absent_infrastructure,
-        owner_stalled_infrastructure,
-    )
     fp_counts: dict[str, int] = {}
     for _, _, _, dead in crash_details:
         fp = _error_fingerprint(dead.error_text)
@@ -1512,10 +1523,7 @@ def _account_crashes(conn: sqlite3.Connection, crash_details: list) -> list[str]
                 failure_limit=1 if is_systemic else None,
                 release_claim=False,
                 end_run=False,
-                infrastructure=(
-                    owner_absent_infrastructure(conn, tid)
-                    or owner_stalled_infrastructure(conn, tid)
-                ),
+                infrastructure=dead.infrastructure,
                 event_payload_extra=extra,
             )
         if tripped:
@@ -2616,7 +2624,19 @@ def _dispatch_once_locked(
     call ``spawn_fn(task, workspace_path, board) -> Optional[int]``, recording
     the PID so later ticks catch crashes before the TTL. Cap semantics:
     :func:`_tick_spawn_budget`."""
+    from hermes_cli import kanban_drain
+
     result = DispatchResult()
+    pause_state = kanban_drain.read_pause_state(board=board)
+    if pause_state is not None:
+        # Drain stops the tick before reclaim/promote/spawn: no card is marked,
+        # no live run is touched, and the pause survives a gateway restart because
+        # it lives in ``dispatch-pause.json`` beside the board DB.
+        result.skipped_paused = True
+        if not dry_run:
+            kanban_drain.record_dispatch_paused(conn, pause_state)
+        _log.info(kanban_drain.paused_message(pause_state))
+        return result
     _run_reclaim_phase(
         conn, result, stale_timeout_seconds=stale_timeout_seconds,
         failure_limit=failure_limit, reconcile_orphans=reconcile_orphans, board=board,
