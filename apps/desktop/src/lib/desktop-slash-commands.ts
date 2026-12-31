@@ -19,6 +19,8 @@ export interface CommandsCatalogLike {
   canon?: Record<string, string>
   categories?: CommandsCatalogSection[]
   commands?: Record<string, CommandCatalogMeta>
+  /** Curated `desktop.slash_menu` rows (`[command, description]`); empty = today's full list. */
+  menu?: readonly (readonly string[])[]
   pairs?: [string, string][]
   skill_count?: number
   skills?: SkillCatalogMap
@@ -990,6 +992,7 @@ export function filterDesktopCommandsCatalog(catalog: CommandsCatalogLike): Comm
 
   return {
     ...catalog,
+    ...(catalog.menu ? { menu: catalog.menu } : {}),
     ...(categories ? { categories } : {}),
     ...(pairs ? { pairs } : {}),
     ...(hasSkillCount ? { skill_count: skillCount } : {})

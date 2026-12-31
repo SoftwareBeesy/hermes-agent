@@ -187,4 +187,40 @@ describe('useSlashCompletions', () => {
     expect(groupOf('/compress')).toBe('Commands')
     expect(groupOf('/docx')).toBe('Skills')
   })
+
+  // A curated `desktop.slash_menu` replaces the whole bare-`/` list: exactly its
+  // rows, in file order, under one header, with the config descriptions.
+  it('renders exactly the curated menu on a bare slash, one group, config descriptions', async () => {
+    const menu = [
+      ['/premium', 'Premium'],
+      ['/deliberar', 'Debate entre modelos'],
+      ['/btw', 'Pergunta rápida'],
+      ['/stop', 'Para o bot'],
+      ['/compress', 'Resume a conversa'],
+      ['/new', 'Conversa nova']
+    ]
+    const request = vi.fn().mockResolvedValue({ ...CATALOG, menu })
+    const api = harness({ request } as unknown as HermesGateway)
+
+    const items = await completions(api, '')
+
+    expect(commandsOf(items)).toEqual(menu.map(([command]) => command))
+    expect(new Set(items.map(item => (item.metadata as { group?: string })?.group))).toEqual(new Set(['Comandos']))
+    expect((items[0].metadata as { meta?: string })?.meta).toBe('Premium')
+  })
+
+  // Typing stays a search over the full backend list: an unlisted command still
+  // completes even when a curated menu owns the bare `/`.
+  it('still finds an unlisted command by typing when a curated menu exists', async () => {
+    const request = vi.fn().mockImplementation((method: string) =>
+      Promise.resolve(
+        method === 'commands.catalog'
+          ? { ...CATALOG, menu: [['/premium', 'Premium']] }
+          : { items: [{ text: '/resume', display: '/resume', kind: 'command', meta: 'Resume a session' }] }
+      )
+    )
+    const api = harness({ request } as unknown as HermesGateway)
+
+    expect(commandsOf(await completions(api, 'res'))).toContain('/resume')
+  })
 })

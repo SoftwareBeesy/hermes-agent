@@ -261,6 +261,29 @@ Two independent font settings live in **Settings → Appearance**, both stored p
 - **Chat Font** (`desktop.font_family`) — chat and the rest of the app's UI. Readability faces such as OpenDyslexic or Atkinson Hyperlegible work as soon as they are installed on the system; the active theme's stack stays behind your pick so missing glyphs still render. Blank means the theme's font.
 - **Terminal Font** (`terminal.font_family`) — the embedded terminal pane; Nerd Fonts render shell icons here. Blank means the bundled JetBrains Mono.
 
+#### Slash command menu
+
+By default a bare `/` in the composer lists the whole desktop catalog: local actions, registry commands, and skills. To replace that browsing list with a short menu of your own, per profile, set `desktop.slash_menu` in the profile's `config.yaml`:
+
+```yaml
+desktop:
+  slash_menu:
+    - command: /premium
+      description: Conversa em Sonnet que consulta o Opus só quando você pede
+    - command: /deliberar
+      description: Debate com réplica e juiz entre os modelos
+    - command: /btw
+      description: Pergunta rápida sem sair da conversa
+    - command: /stop
+      description: Para o que o bot está fazendo agora
+    - command: /compress
+      description: Resume a conversa para gastar menos contexto
+    - command: /new
+      description: Começa uma conversa nova
+```
+
+The popover then shows exactly these commands, in file order, with these descriptions. Each entry is either `{command, description}` or a bare command string (empty description); a missing leading `/` is added, case-insensitive duplicates keep the first, malformed rows are dropped, and the list is capped at 30. Leave the key out—or set it to `[]`—to keep today's full list. This only changes what a bare `/` offers: typing still searches the entire catalog, so a command you leave off the menu keeps completing and running when you type it by hand.
+
 #### Repository discovery
 
 Hermes Desktop discovers local Git repositories for the Projects sidebar by scanning your home directory to a bounded depth. You can change this per profile in **Settings → Workspace**, or in `config.yaml`:

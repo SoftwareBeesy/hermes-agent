@@ -194,6 +194,21 @@ export function useSlashCompletions(options: {
             )
           )
 
+          // A curated `desktop.slash_menu` owns the bare-`/` popover: exactly its
+          // rows, in config order, one header, no skills and no categorization.
+          // The search branch below is untouched, so an unlisted command still
+          // completes (and runs) when typed.
+          if (catalog.menu?.length) {
+            const items = catalog.menu.map<CompletionEntry>(([command, meta]) => ({
+              text: commandText(command),
+              display: commandText(command),
+              group: 'Comandos',
+              meta: meta || desktopSlashDescription(command, '')
+            }))
+
+            return { items, query }
+          }
+
           // Prefer the categorized layout so the popover renders section headers
           // (Session, Tools & Skills, ...). Fall back to the flat list when the
           // backend didn't categorize.

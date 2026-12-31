@@ -243,6 +243,8 @@ class CommandsCatalogResult(Result):
     # Every plugin command (name without ``/`` -> description), also one a display row such as Ink's
     # ``/logs`` hides from ``categories``: route on this, not on the display list.
     plugin_commands: dict[str, str] = Field(default_factory=dict)
+    # ``desktop.slash_menu`` as ``[command, description]`` rows, in config order; empty = today's list.
+    menu: list[list[str]] = Field(default_factory=list)
 
 
 method("commands.catalog", params=CommandsCatalogParams, result=CommandsCatalogResult,
