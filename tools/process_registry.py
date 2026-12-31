@@ -1526,10 +1526,10 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         self._emit_output(session, text)
 
     def _finish_exited(self, session: ProcessSession, exit_code, reason: str = "exited", source: str = "") -> bool:
-        """Mark an observed exit and finish; returns whether this call recorded the result. Under the
-        session lock (like kill_process's commit) so the check-and-write is atomic against other finishers."""
+        """Mark an observed exit; annotate a scoped OOM kill before moving to finished."""
         with session._lock:
             recorded = session.mark_exited(exit_code, reason, source)
+        if recorded: command_scope.annotate_session_memory_kill(session)
         self._move_to_finished(session)
         return recorded
 

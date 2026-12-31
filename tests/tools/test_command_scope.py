@@ -313,3 +313,77 @@ def test_force_kill_path_stops_scope(monkeypatch):
     env._force_kill_process(proc)
 
     assert stopped == ["hermes-cmd-force-1.scope"]
+
+
+# --- background (ProcessRegistry) -------------------------------------------
+
+def _fake_systemctl(monkeypatch, show_props: str):
+    calls = []
+
+    def fake(args, timeout=3.0):
+        calls.append(list(args))
+        if args and args[0] == "show":
+            return subprocess.CompletedProcess(args, 0, show_props, "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(command_scope, "_run_systemctl", fake)
+    return calls
+
+
+def test_background_scope_oom_notice_lands_in_buffer(monkeypatch):
+    unit = "hermes-cmd-proc_x-1.scope"
+    calls = _fake_systemctl(monkeypatch, "Result=oom-kill\nMemoryPeak=4294967296\n")
+
+    registry = ProcessRegistry()
+    moved = []
+    monkeypatch.setattr(
+        registry, "_move_to_finished", lambda s: moved.append(s.output_buffer) or True
+    )
+    session = ProcessSession(id="proc_x", command="true", systemd_unit=unit)
+    session.append_output("still working\n")
+
+    recorded = registry._finish_exited(session, 137)
+
+    notice = command_scope.MEMORY_KILL_NOTICE.format(unit=unit)
+    assert recorded is True
+    assert session.exit_code == 137
+    assert notice in session.output_buffer
+    assert notice in moved[0]
+    assert calls[0][0] == "show"
+
+
+def test_background_clean_exit_skips_systemd(monkeypatch):
+    calls = _fake_systemctl(monkeypatch, "")
+
+    registry = ProcessRegistry()
+    monkeypatch.setattr(registry, "_move_to_finished", lambda s: True)
+    session = ProcessSession(
+        id="proc_clean", command="true", systemd_unit="hermes-cmd-proc_clean-1.scope"
+    )
+    session.append_output("clean output\n")
+
+    recorded = registry._finish_exited(session, 0)
+
+    assert recorded is True
+    assert session.exit_code == 0
+    assert calls == []
+    assert session.output_buffer == "clean output\n"
+
+
+def test_background_scope_failed_unit_is_reset(monkeypatch):
+    unit = "hermes-cmd-proc_failed-1.scope"
+    calls = _fake_systemctl(monkeypatch, "Result=failed\nMemoryPeak=0\n")
+
+    registry = ProcessRegistry()
+    monkeypatch.setattr(registry, "_move_to_finished", lambda s: True)
+    session = ProcessSession(id="proc_failed", command="true", systemd_unit=unit)
+    session.append_output("failed output\n")
+
+    recorded = registry._finish_exited(session, 1)
+
+    notice = command_scope.MEMORY_KILL_NOTICE.format(unit=unit)
+    resets = [c for c in calls if c and c[0] == "reset-failed"]
+    assert recorded is True
+    assert resets == [["reset-failed", unit]]
+    assert notice not in session.output_buffer
+    assert session.output_buffer == "failed output\n"

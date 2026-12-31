@@ -357,3 +357,30 @@ def annotate_memory_kill(result: dict, unit: str) -> None:
             reset_failed(unit)
     except Exception:
         logger.debug("Could not annotate a command scope result for %s", unit, exc_info=True)
+
+
+def annotate_session_memory_kill(session) -> None:
+    """Append the literal memory-cap notice to a finished background session's buffer.
+
+    Mirrors :func:`annotate_memory_kill` for the ``ProcessSession`` output tail: skips
+    the systemctl round-trip on a clean exit, appends the notice once when the scope
+    reports ``Result=oom-kill``, and releases a failed scope unit. Never raises."""
+    unit = getattr(session, "systemd_unit", "")
+    if not unit:
+        return
+    try:
+        exit_code = getattr(session, "exit_code", None)
+        if exit_code is None or exit_code == 0:
+            return
+        props = scope_result(unit)
+        result = props.get("Result")
+        if result == "oom-kill":
+            notice = MEMORY_KILL_NOTICE.format(unit=unit)
+            if notice not in (getattr(session, "output_buffer", "") or ""):
+                buffer = session.output_buffer or ""
+                sep = "" if not buffer else ("" if buffer.endswith("\n") else "\n")
+                session.append_output(f"{sep}{notice}")
+        if props and result not in (None, "success"):
+            reset_failed(unit)
+    except Exception:
+        logger.debug("Could not annotate a background command scope result for %s", unit, exc_info=True)
