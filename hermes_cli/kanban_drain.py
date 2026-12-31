@@ -76,12 +76,30 @@ def paused_message(state: dict) -> str:
     )
 
 
-def record_dispatch_paused(conn: sqlite3.Connection, state: dict) -> None:
-    """One board-scoped ``dispatch_paused`` event for this tick (never one per card)."""
+def record_dispatch_paused(conn: sqlite3.Connection, state: dict) -> bool:
+    """One event per pause transition; the tick calls it every time and the dedupe is by ``paused_at``.
+
+    One board-scoped ``dispatch_paused`` event for this tick (never one per card),
+    skipped when the last recorded pause carries the same ``paused_at``. Returns
+    ``True`` when it wrote, ``False`` when the transition was already recorded.
+    """
+    last = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'dispatch_paused' "
+        "ORDER BY id DESC LIMIT 1",
+        (DISPATCH_PAUSED_EVENT_TASK_ID,),
+    ).fetchone()
+    if last is not None:
+        try:
+            previous = json.loads(last["payload"] or "{}")
+        except (TypeError, ValueError):
+            previous = {}
+        if isinstance(previous, dict) and previous.get("paused_at") == state.get("paused_at"):
+            return False
     payload = dict(state)
     payload["message"] = paused_message(state)
     with _kb.write_txn(conn):
         _kb._append_event(conn, DISPATCH_PAUSED_EVENT_TASK_ID, "dispatch_paused", payload)
+    return True
 
 
 def list_live_runs(conn: sqlite3.Connection, now: Optional[int] = None) -> list[dict]:
