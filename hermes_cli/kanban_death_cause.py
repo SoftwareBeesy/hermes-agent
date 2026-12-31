@@ -74,6 +74,12 @@ def derive_death_cause(
     Precedence: host reboot, engine restart, no verdict, iteration ceiling,
     admission failure, worker lost, other. ``exit_kind`` is accepted for
     callers that have it; the current rules read the exit code and the error.
+
+    exit code 0 outranks the inferred causes: the direct exit fact is stronger
+    evidence than free text that may also appear in the transcript of a run
+    that exited cleanly. The ladder is pinned by
+    ``test_precedencia_da_escada_com_sinais_sobrepostos``, so reordering it is
+    a deliberate, visible change.
     """
     if not is_death_outcome(outcome):
         return None

@@ -75,6 +75,50 @@ def test_host_reboot_beats_engine_restart():
 
 
 @pytest.mark.parametrize(
+    "overrides,expected",
+    [
+        (
+            {"started_at": 1000, "died_at": 2200, "boot_time": 2000, "exit_code": 130,
+             "error": "protocol violation"},
+            DEATH_CAUSE_HOST_REBOOT,
+        ),
+        (
+            {"exit_code": 143, "error": "protocol violation: ended without kanban_complete"},
+            DEATH_CAUSE_ENGINE_RESTART,
+        ),
+        (
+            {"exit_code": 0,
+             "error": "Iteration budget exhausted (500/500); managed worker lost"},
+            DEATH_CAUSE_NO_VERDICT,
+        ),
+        (
+            {"exit_code": 0,
+             "error": "owner admission settled failed; managed worker lost"},
+            DEATH_CAUSE_NO_VERDICT,
+        ),
+        (
+            {"error": "Iteration budget exhausted; spawn failed; managed worker lost"},
+            DEATH_CAUSE_ITERATION_CEILING,
+        ),
+        (
+            {"error": "spawn failed; managed worker lost"},
+            DEATH_CAUSE_ADMISSION_FAILURE,
+        ),
+        (
+            {"error": "managed worker lost"},
+            DEATH_CAUSE_WORKER_LOST,
+        ),
+        (
+            {"error": "unclassified"},
+            DEATH_CAUSE_OTHER,
+        ),
+    ],
+)
+def test_precedencia_da_escada_com_sinais_sobrepostos(overrides, expected):
+    assert _cause(**overrides) == expected
+
+
+@pytest.mark.parametrize(
     "overrides",
     [
         {"exit_code": 0},
