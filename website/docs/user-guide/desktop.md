@@ -282,7 +282,7 @@ desktop:
       description: Começa uma conversa nova
 ```
 
-The popover then shows exactly these commands, in file order, with these descriptions. Each entry is either `{command, description}` or a bare command string (empty description); a missing leading `/` is added, case-insensitive duplicates keep the first, malformed rows are dropped, and the list is capped at 30. Leave the key out—or set it to `[]`—to keep today's full list. This only changes what a bare `/` offers: typing still searches the entire catalog, so a command you leave off the menu keeps completing and running when you type it by hand.
+The popover then shows exactly these commands, in file order, with these descriptions — but only those this profile actually offers: a row whose command (or skill) is not installed here is left out, never shown disabled, and if no row resolves the full catalog is shown instead. Each entry is either `{command, description}` or a bare command string (empty description); a missing leading `/` is added, case-insensitive duplicates keep the first, malformed rows are dropped, and the list is capped at 30. Leave the key out—or set it to `[]`—to keep today's full list. This only changes what a bare `/` offers: typing still searches the entire catalog, so a command you leave off the menu keeps completing and running when you type it by hand.
 
 #### Repository discovery
 
