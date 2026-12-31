@@ -1,0 +1,24 @@
+name: oompolicy-continue-rollback
+description: Remove o drop-in do oompolicy-continue e aplica com daemon-reload (no-op se nada foi aplicado).
+sha256: "fdc844eb267fc28c6e041084264ee627e6ca72eda9c5b1461b2499bb5592e019"
+timeout_s: 120
+args:
+  unit: {flag: --unit, kind: value, default: hermes-gateway, pattern: '^[A-Za-z0-9][A-Za-z0-9_.@-]{1,60}$'}
+  dropin_dir: {flag: --dropin-dir, kind: value, default: /home/beesy/.config/systemd/user}
+  state_dir: {flag: --state-dir, kind: value, default: /home/beesy/.hermes/.state}
+  esperado: {flag: --esperado, kind: value, default: stop, pattern: '^(stop|continue|signal|kill)$'}
+  card: {flag: --card, kind: value}
+  dry_run: {flag: --dry-run, kind: switch}
+  smoke: {flag: --smoke, kind: switch}
+exit_codes:
+  '0': ok
+  '2': aborted
+  # 3 de proposito sem mapa: vira failure e o executor registra a falha
+smoke:
+  - type: cmd
+    argv:
+      - /bin/bash
+      - ops/runbooks/oompolicy-continue-rollback.sh
+      - --smoke
+    expect_stdout: '^SMOKE OK$'
+    timeout_s: 60
