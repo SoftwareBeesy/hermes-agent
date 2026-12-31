@@ -2,12 +2,14 @@
 
 Covers the shared predicate/argv builder plus both spawn paths and the kill /
 result-inspection seams. Live cgroup behaviour is exercised in the run evidence,
-not here.
+not here. Also pins the reconcile drain-branch contract: the memory-cap notice
+is written before the reader publishes the completion.
 """
 
 import logging
 import os
 import subprocess
+import threading
 
 import pytest
 
@@ -481,3 +483,92 @@ def test_reconciled_exit_annotates_memory_kill(monkeypatch):
     assert notice in session.output_buffer
     assert moved and notice in moved[0], moved
     assert [c for c in calls if c and c[0] == "reset-failed"] == [["reset-failed", unit]]
+
+
+class _ReconcileChild:
+    pid = 4242
+
+    def __init__(self, rc):
+        self._rc = rc
+
+    def poll(self):
+        return self._rc
+
+
+class _LiveReaderStub:
+    def is_alive(self):
+        return True
+
+
+def _drain_branch_session(monkeypatch, registry, *, sid, unit, rc=137):
+    monkeypatch.setattr(process_registry, "_READER_FINAL_DRAIN_WAIT_SECONDS", 0)
+    session = ProcessSession(id=sid, command="true", systemd_unit=unit)
+    session.process = _ReconcileChild(rc)
+    session.pid = session.process.pid
+    session._reader_selectable = True
+    session._reader_thread = _LiveReaderStub()
+    session._completion_event = threading.Event()
+    session.append_output("still working\n")
+    registry._running[session.id] = session
+    return session
+
+
+def test_reconciled_exit_drain_branch_annotates_memory_kill_before_publish(monkeypatch):
+    """A live, selectable reader with an expired drain budget records the exit and
+    puts the memory-cap notice in the buffer without publishing completion yet."""
+    unit = "hermes-cmd-proc_drain_oom-1.scope"
+    calls = _fake_systemctl(monkeypatch, "Result=oom-kill\nMemoryPeak=4294967296\n")
+
+    registry = ProcessRegistry()
+    published = []
+    monkeypatch.setattr(
+        registry, "_move_to_finished",
+        lambda s: published.append("move") or True,
+    )
+    monkeypatch.setattr(
+        registry, "_finish_exited",
+        lambda *a, **k: published.append("finish") or True,
+    )
+    session = _drain_branch_session(monkeypatch, registry, sid="proc_drain_oom", unit=unit)
+
+    assert session.exited is False
+    registry._reconcile_local_exit(session)
+
+    notice = command_scope.MEMORY_KILL_NOTICE.format(unit=unit)
+    assert session.exited is True
+    assert session.exit_code == 137
+    assert session.output_buffer.count(notice) == 1
+    assert published == []
+    assert [c for c in calls if c and c[0] == "show" and c[1] == unit]
+    assert [c for c in calls if c and c[0] == "reset-failed"] == [["reset-failed", unit]]
+
+
+def test_reconciled_exit_drain_branch_clean_scope_adds_no_notice(monkeypatch):
+    """The same drain branch leaves the buffer untouched when the scope result is a
+    clean success, so the notice assertion above cannot pass unconditionally."""
+    unit = "hermes-cmd-proc_drain_ok-1.scope"
+    calls = _fake_systemctl(monkeypatch, "Result=success\n")
+
+    registry = ProcessRegistry()
+    published = []
+    monkeypatch.setattr(
+        registry, "_move_to_finished",
+        lambda s: published.append("move") or True,
+    )
+    monkeypatch.setattr(
+        registry, "_finish_exited",
+        lambda *a, **k: published.append("finish") or True,
+    )
+    session = _drain_branch_session(monkeypatch, registry, sid="proc_drain_ok", unit=unit)
+
+    assert session.exited is False
+    registry._reconcile_local_exit(session)
+
+    notice = command_scope.MEMORY_KILL_NOTICE.format(unit=unit)
+    assert session.exited is True
+    assert session.exit_code == 137
+    assert notice not in session.output_buffer
+    assert session.output_buffer == "still working\n"
+    assert published == []
+    assert [c for c in calls if c and c[0] == "show" and c[1] == unit]
+    assert [c for c in calls if c and c[0] == "reset-failed"] == []
