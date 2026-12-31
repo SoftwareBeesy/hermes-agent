@@ -5,16 +5,22 @@ import time
 import psutil
 
 
-def _owner_receipt(conn, task_id):
-    """The parsed ``owner_admitted`` receipt of the task's CURRENT run, or None.
+def _owner_receipt(conn, task_id, run_id=None):
+    """The parsed ``owner_admitted`` receipt of ``run_id`` (or the task's CURRENT run), or None.
 
     The receipt is the owner's pointer to its own admission ledger. No receipt means the run
-    never reached an owner (a plain dispatcher worker): nothing about it is ambiguous.
+    never reached an owner (a plain dispatcher worker): nothing about it is ambiguous. A pinned
+    ``run_id`` reads that run's events directly and never joins ``tasks.current_run_id``.
     """
-    marker = conn.execute(
-        "SELECT e.payload FROM task_events e JOIN tasks t ON t.current_run_id=e.run_id "
-        "WHERE t.id=? AND e.task_id=t.id AND e.kind='owner_admitted' ORDER BY e.id DESC LIMIT 1",
-        (task_id,)).fetchone()
+    if run_id is not None:
+        marker = conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND run_id=? AND kind='owner_admitted' "
+            "ORDER BY id DESC LIMIT 1", (task_id, run_id)).fetchone()
+    else:
+        marker = conn.execute(
+            "SELECT e.payload FROM task_events e JOIN tasks t ON t.current_run_id=e.run_id "
+            "WHERE t.id=? AND e.task_id=t.id AND e.kind='owner_admitted' ORDER BY e.id DESC LIMIT 1",
+            (task_id,)).fetchone()
     if marker is None:
         return None
     try:
@@ -64,16 +70,22 @@ def owner_reclaim_paused(conn, task_id):
         return True
 
 
-def _latest_run_event(conn, task_id, kind):
-    """The newest ``kind`` payload on the task's CURRENT run, or ``{}``.
+def _latest_run_event(conn, task_id, kind, run_id=None):
+    """The newest ``kind`` payload on ``run_id`` (or the task's CURRENT run), or ``{}``.
 
     A payload that cannot be read is not a payload that says the attempt is over, so
-    callers treat ``{}`` as "no evidence" rather than as an absence.
+    callers treat ``{}`` as "no evidence" rather than as an absence. A pinned ``run_id``
+    filters ``task_events.run_id`` directly and never joins ``tasks.current_run_id``.
     """
-    row = conn.execute(
-        "SELECT e.payload FROM task_events e JOIN tasks t ON t.current_run_id=e.run_id "
-        "WHERE t.id=? AND e.task_id=t.id AND e.kind=? ORDER BY e.id DESC LIMIT 1",
-        (task_id, kind)).fetchone()
+    if run_id is not None:
+        row = conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND run_id=? AND kind=? "
+            "ORDER BY id DESC LIMIT 1", (task_id, run_id, kind)).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT e.payload FROM task_events e JOIN tasks t ON t.current_run_id=e.run_id "
+            "WHERE t.id=? AND e.task_id=t.id AND e.kind=? ORDER BY e.id DESC LIMIT 1",
+            (task_id, kind)).fetchone()
     try:
         payload = json.loads(row['payload']) if row else {}
     except (ValueError, TypeError):
@@ -122,7 +134,7 @@ def _owner_process_gone(receipt) -> bool:
     return birth is not None and current != birth
 
 
-def owner_absent_infrastructure(conn, task_id) -> bool:
+def owner_absent_infrastructure(conn, task_id, run_id=None) -> bool:
     """True when the attempt's owner is provably gone after settling the admission.
 
     The claimant (the profile's gateway) claimed the card, wrote its ``owner_admitted`` receipt,
@@ -135,10 +147,14 @@ def owner_absent_infrastructure(conn, task_id) -> bool:
     which is execution progress and still belongs to the card. Missing evidence is never a host
     fault: no receipt, an unsettled/unknown admission, or an owner we cannot prove dead all
     return False.
+
+    The sweep pins the run under accounting via ``run_id`` (the crash sweep closes the run
+    before accounting, clearing ``current_run_id``); evidence from an older attempt never
+    enters.
     """
-    if _latest_run_event(conn, task_id, 'worker_lost'):
+    if _latest_run_event(conn, task_id, 'worker_lost', run_id):
         return False
-    receipt = _owner_receipt(conn, task_id)
+    receipt = _owner_receipt(conn, task_id, run_id)
     if receipt is None:
         return False
     admission = _admission_row(receipt)
@@ -179,7 +195,7 @@ def _stalled_receipt_evidence(payload):
     return False
 
 
-def owner_stalled_infrastructure(conn, task_id) -> bool:
+def owner_stalled_infrastructure(conn, task_id, run_id=None) -> bool:
     """True when the run's OWNER lost a bound worker to a receipt it could not answer.
 
     The owner was alive, the worker wrote its ``worker.persist``, and the receipt came back as
@@ -190,21 +206,23 @@ def owner_stalled_infrastructure(conn, task_id) -> bool:
 
     Only a ``worker_lost`` that starts with ``managed_worker_failed`` counts as a bound-worker
     loss (``dead-pid-lost`` and claim recovery are not this); its evidence may sit on the
-    ``worker_lost``, ``worker_result`` or ``crashed`` payload of the SAME run. The crash sweep
-    closes the run before asking (``_end_run`` clears ``current_run_id``), so the run under
-    accounting is the newest one the task has; evidence from an older attempt never leaks in.
+    ``worker_lost``, ``worker_result`` or ``crashed`` payload of the SAME run. The sweep caller
+    pins the run under accounting via ``run_id`` (it closes the run before accounting, clearing
+    ``current_run_id``); only when ``run_id is None`` does it fall back to the newest run the
+    task has. Evidence from an older attempt never leaks in.
     """
-    row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (task_id,)).fetchone()
-    if row is None:
-        return False
-    run_id = row['current_run_id']
     if run_id is None:
-        row = conn.execute(
-            "SELECT id FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 1",
-            (task_id,)).fetchone()
-        run_id = row['id'] if row is not None else None
-    if run_id is None:
-        return False
+        row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if row is None:
+            return False
+        run_id = row['current_run_id']
+        if run_id is None:
+            row = conn.execute(
+                "SELECT id FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 1",
+                (task_id,)).fetchone()
+            run_id = row['id'] if row is not None else None
+        if run_id is None:
+            return False
     lost = _run_payloads(conn, task_id, run_id, 'worker_lost')
     if not any(str(p.get('reason') or '').startswith(_MANAGED_WORKER_LOSS_PREFIX) for p in lost):
         return False

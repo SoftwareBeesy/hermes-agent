@@ -156,6 +156,56 @@ def test_a_genuine_work_crash_still_charges_the_work_budget(board):
     assert row["infra_failures"] == 0
 
 
+def test_a_gateway_drop_with_a_bound_worker_books_only_infra(board):
+    """A hard gateway drop with a bound worker is a host fault, not a spent attempt."""
+    runs = {}
+    for index, tid in enumerate(("t_drop1", "t_drop2", "t_drop3")):
+        run_id = board.running(tid, admission=("terminal", "interrupted"))
+        state = board.state(tid)
+        lock = state["claim_lock"]
+        board.event(tid, run_id, "worker_bound",
+                    {"pid": _absent_pid(base=3_970_000 + index), "started_at": FINGERPRINT,
+                     "claim_lock": lock}, NOW - 110)
+        board.event(tid, run_id, "worker_result",
+                    {"pid": state["worker_pid"], "exit_code": 130, "claim_lock": lock}, NOW - 100)
+        runs[tid] = run_id
+    board.conn.commit()
+
+    kbd.dispatch_once(board.conn, max_spawn=0, failure_limit=2, stale_timeout_seconds=0)
+
+    for tid, run_id in runs.items():
+        row, run = board.state(tid), board.run(run_id)
+        assert row["status"] == "ready"
+        assert row["consecutive_failures"] == 0
+        assert row["infra_failures"] == 1
+        assert "gave_up" not in board.kinds(tid)
+        assert run["outcome"] == "crashed"
+
+
+def test_an_old_owner_receipt_never_books_the_new_attempt_as_infra(board):
+    """Evidence from a prior run's owner receipt must not excuse the current attempt."""
+    tid = "t_old_run"
+    run_one = board.running(tid, admission=("terminal", "interrupted"))
+    board.conn.execute(
+        "UPDATE task_runs SET status = 'crashed', outcome = 'crashed', ended_at = ? WHERE id = ?",
+        (NOW - 60, run_one))
+    state = board.state(tid)
+    run_two = int(board.conn.execute(
+        "INSERT INTO task_runs (task_id, profile, status, claim_lock, claim_expires, "
+        "worker_pid, started_at) VALUES (?, 'fan', 'running', ?, ?, ?, ?)",
+        (tid, state["claim_lock"], NOW + 900, state["worker_pid"], NOW - 120),
+    ).lastrowid)
+    board.conn.execute("UPDATE tasks SET current_run_id = ? WHERE id = ?", (run_two, tid))
+    board.conn.commit()
+
+    kbd.dispatch_once(board.conn, max_spawn=0, failure_limit=5, stale_timeout_seconds=0)
+
+    row, run = board.state(tid), board.run(run_two)
+    assert run["outcome"] == "crashed"
+    assert row["consecutive_failures"] == 1
+    assert row["infra_failures"] == 0
+
+
 def test_the_infra_ceiling_blocks_transient_and_survives_unblock(board):
     """At the ceiling the card parks ``transient``; the operator's unblock keeps the count."""
     run_id = board.running("t_ceiling", record_worker_pid=False, claim_expires_in=CLAIM_LAPSED)
