@@ -1894,8 +1894,11 @@ def _death_cause_for_run(
     if not _death_cause.is_death_outcome(outcome):
         return None
     meta = metadata if isinstance(metadata, dict) else {}
-    row = conn.execute("SELECT started_at FROM task_runs WHERE id = ?", (run_id,)).fetchone()
+    row = conn.execute(
+        "SELECT started_at, last_heartbeat_at FROM task_runs WHERE id = ?", (run_id,),
+    ).fetchone()
     started_at = _to_epoch(row["started_at"]) if row else None
+    last_alive_at = _to_epoch(row["last_heartbeat_at"]) if row else None
 
     def _given_or_meta(given, key):
         return given if given is not None else meta.get(key)
@@ -1908,6 +1911,7 @@ def _death_cause_for_run(
         interrupt_cause=_given_or_meta(interrupt_cause, "interrupt_cause"),
         started_at=started_at,
         died_at=died_at,
+        last_alive_at=last_alive_at,
         boot_time=_death_cause.current_boot_time(),
     )
 

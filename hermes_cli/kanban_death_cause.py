@@ -67,6 +67,7 @@ def derive_death_cause(
     interrupt_cause: Optional[str] = None,
     started_at=None,
     died_at=None,
+    last_alive_at=None,
     boot_time=None,
 ) -> Optional[str]:
     """First matching cause wins; ``None`` only for a non-death ``outcome``.
@@ -89,14 +90,18 @@ def derive_death_cause(
     died = _as_int(died_at)
     boot = _as_int(boot_time)
 
-    if (
-        boot is not None
-        and started is not None
-        and died is not None
-        and started < boot
-        and 0 <= died - boot <= _HOST_REBOOT_WINDOW_SECONDS
-    ):
-        return DEATH_CAUSE_HOST_REBOOT
+    if boot is not None and started is not None and died is not None and started < boot:
+        alive = _as_int(last_alive_at)
+        if alive is not None and alive <= boot:
+            # The window is measured from the worker's last sign of life: the reclaim
+            # can arrive long after the boot, so the reclaim instant says nothing about
+            # when the worker died. A heartbeat *after* the boot is not evidence of life
+            # before it (a claim extension touches it), so it is ignored and the reclaim
+            # stays the only anchor left.
+            if 0 <= boot - alive <= _HOST_REBOOT_WINDOW_SECONDS:
+                return DEATH_CAUSE_HOST_REBOOT
+        elif 0 <= died - boot <= _HOST_REBOOT_WINDOW_SECONDS:
+            return DEATH_CAUSE_HOST_REBOOT
 
     if (
         interrupt_cause == "engine_shutdown"
