@@ -203,6 +203,54 @@ def _catalog_skills(cat: _Catalog, skills: dict[str, dict], module_loader) -> st
     return "; ".join(filter(None, map(collision_note, names)))
 
 
+_SLASH_MENU_LIMIT = 30
+
+
+def _catalog_menu(load_cfg) -> list[list[str]]:
+    """``desktop.slash_menu`` as ``[[command, description], ...]``, in file order. A string entry is
+    a bare command with an empty description; a dict needs a string ``command`` and, when present, a
+    string ``description``. Missing leading ``/`` is added, duplicates (case-insensitive) keep the
+    first, malformed entries are dropped and the list is capped. Any failure is ``[]``: the menu
+    never takes the catalog down with it."""
+    try:
+        desktop = load_cfg().get("desktop") or {}
+        if not isinstance(desktop, dict):
+            return []
+        raw = desktop.get("slash_menu") or []
+        if not isinstance(raw, list):
+            return []
+        menu: list[list[str]] = []
+        seen: set[str] = set()
+        for entry in raw:
+            if isinstance(entry, str):
+                command, description = entry, ""
+            elif isinstance(entry, dict):
+                command = entry.get("command")
+                if not isinstance(command, str):
+                    continue
+                description = entry.get("description", "")
+                if not isinstance(description, str):
+                    continue
+            else:
+                continue
+            command = command.strip()
+            if not command:
+                continue
+            if not command.startswith("/"):
+                command = f"/{command}"
+            key = command.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            menu.append([command, description])
+            if len(menu) >= _SLASH_MENU_LIMIT:
+                break
+        return menu
+    except Exception as e:
+        logger.debug("slash_menu discovery failed: %s", e)
+        return []
+
+
 def command_catalog(load_cfg=None, module_loader=import_module, scope=None) -> dict:
     """Registry-backed slash metadata, categorized, no aliases. Discovery failures land in ``warning``
     (skills' message wins, then quick commands', then plugins'); only with no failure does it carry
@@ -241,13 +289,14 @@ def command_catalog(load_cfg=None, module_loader=import_module, scope=None) -> d
         except Exception as e:
             logger.debug("skill discovery failed", exc_info=True)
             warning = f"skill discovery unavailable: {e}"
+        menu = _catalog_menu(load_cfg)
     return {
         "pairs": cat.pairs, "sub": {k: v[:] for k, v in module_loader("hermes_cli.commands").SUBCOMMANDS.items()},
         "canon": cat.canon,
         "commands": cat.commands,
         "categories": [{"name": c, "pairs": rows} for c, rows in cat.cat_map.items()],
         "skills": skills, "skill_count": len(skills), "warning": warning, "plugin_discovery_error": plugin_error,
-        "plugin_commands": cat.plugin_commands}
+        "plugin_commands": cat.plugin_commands, "menu": menu}
 
 
 def slash_completions(text: str = "", scope=None) -> dict:
