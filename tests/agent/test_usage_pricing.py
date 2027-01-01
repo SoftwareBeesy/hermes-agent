@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent import usage_pricing
 from agent.usage_pricing import (
     _OFFICIAL_DOCS_PRICING,
     CanonicalUsage,
@@ -181,6 +182,155 @@ def test_unknown_model_falls_back_to_endpoint_metadata(monkeypatch):
     assert entry.source == "provider_models_api"
     assert entry.input_cost_per_million == Decimal(1)
     assert entry.output_cost_per_million == Decimal(2)
+
+
+def _model_info_payload(model_name, **rates):
+    return {"data": [{"model_name": model_name, "model_info": rates}]}
+
+
+@pytest.fixture
+def model_info_http(monkeypatch):
+    """Counts /model/info requests; HTML stays off the network (tests never reach it)."""
+    usage_pricing._MODEL_INFO_CACHE.clear()
+    calls: list[str] = []
+    responses: dict[str, tuple[int, dict]] = {}
+
+    def get(url, **_kwargs):
+        calls.append(url)
+        status, payload = responses.get(url, (404, {"data": []}))
+        return SimpleNamespace(status_code=status, json=lambda: payload)
+
+    monkeypatch.setattr(usage_pricing.model_metadata_http, "get", get)
+    monkeypatch.setattr("agent.usage_pricing.fetch_endpoint_model_metadata", lambda *_a, **_k: {})
+    return SimpleNamespace(calls=calls, responses=responses)
+
+
+def test_model_info_prices_gateway_alias(model_info_http):
+    """A gateway whose /models carries no price is priced from its LiteLLM /model/info."""
+    model = "fb-opus"
+    base_url = "https://llm.beesy.ia.br/v1"
+    model_info_http.responses[f"{base_url}/model/info"] = (200, _model_info_payload(
+        model,
+        input_cost_per_token="4e-06",
+        output_cost_per_token="2e-05",
+        cache_read_input_token_cost="2e-07",
+        cache_creation_input_token_cost="5e-06",
+    ))
+
+    entry = get_pricing_entry(model, provider="custom", base_url=base_url)
+    again = get_pricing_entry(model, provider="custom", base_url=base_url)
+
+    assert entry is not None
+    assert entry.input_cost_per_million == Decimal(4)
+    assert entry.output_cost_per_million == Decimal(20)
+    assert entry.cache_read_cost_per_million == Decimal("0.20")
+    assert entry.cache_write_cost_per_million == Decimal("5.00")
+    assert entry.source == "provider_models_api"
+    assert entry.source_url == f"{base_url}/model/info"
+    assert entry.pricing_version == "litellm-model-info"
+    # The warmer asks many times per turn: the second lookup is served from cache.
+    assert again is entry
+    assert len(model_info_http.calls) == 1
+
+
+def test_model_info_falls_back_to_the_root_endpoint(model_info_http):
+    """LiteLLM serves /model/info at the root, not under /v1; the root URL is recorded."""
+    base_url = "https://llm.beesy.ia.br/v1"
+    root_url = "https://llm.beesy.ia.br/model/info"
+    model_info_http.responses[root_url] = (200, _model_info_payload(
+        "fb-opus",
+        input_cost_per_token="4e-06",
+        output_cost_per_token="2e-05",
+        cache_read_input_token_cost="2e-07",
+        cache_creation_input_token_cost="5e-06",
+    ))
+
+    entry = get_pricing_entry("fb-opus", provider="custom", base_url=base_url)
+
+    assert entry is not None
+    assert entry.source_url == root_url
+    assert model_info_http.calls == [f"{base_url}/model/info", root_url]
+
+
+def test_model_info_unknown_alias_is_never_guessed(model_info_http):
+    base_url = "https://llm.beesy.ia.br/v1"
+    model_info_http.responses[f"{base_url}/model/info"] = (200, _model_info_payload(
+        "fb-opus", input_cost_per_token="4e-06", output_cost_per_token="2e-05",
+    ))
+
+    assert get_pricing_entry("fb-opus-mini", provider="custom", base_url=base_url) is None
+
+
+def test_models_pricing_does_not_pay_for_model_info(model_info_http, monkeypatch):
+    monkeypatch.setattr(
+        "agent.usage_pricing.fetch_endpoint_model_metadata",
+        lambda *_a, **_k: {"fb-opus": {"pricing": {"prompt": "0.000004", "completion": "0.00002"}}},
+    )
+
+    entry = get_pricing_entry("fb-opus", provider="custom", base_url="https://llm.beesy.ia.br/v1")
+
+    assert entry is not None
+    assert entry.source_url.endswith("/models")
+    assert model_info_http.calls == []
+
+
+def test_model_info_drops_sentinel_rates_and_rejects_all_unusable(model_info_http):
+    base_url = "https://llm.beesy.ia.br/v1"
+    model_info_http.responses[f"{base_url}/model/info"] = (200, _model_info_payload(
+        "fb-opus",
+        input_cost_per_token="-1",
+        output_cost_per_token=None,
+        cache_read_input_token_cost="-1",
+        cache_creation_input_token_cost=None,
+    ))
+
+    assert get_pricing_entry("fb-opus", provider="custom", base_url=base_url) is None
+
+
+@pytest.mark.parametrize("omitted", ["cache_read_input_token_cost", "cache_creation_input_token_cost"])
+def test_model_info_card_missing_a_cache_rate_is_unpriced(model_info_http, omitted):
+    """A card without the cache read/write rate would bill cache reads as free: no price."""
+    base_url = "https://llm.beesy.ia.br/v1"
+    rates = {
+        "input_cost_per_token": "4e-06",
+        "output_cost_per_token": "2e-05",
+        "cache_read_input_token_cost": "2e-07",
+        "cache_creation_input_token_cost": "5e-06",
+    }
+    del rates[omitted]
+    model_info_http.responses[f"{base_url}/model/info"] = (200, _model_info_payload("fb-opus", **rates))
+
+    assert get_pricing_entry("fb-opus", provider="custom", base_url=base_url) is None
+
+
+@pytest.mark.parametrize("rate", ["0", "-1"])
+@pytest.mark.parametrize("key", [
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_input_token_cost",
+    "cache_creation_input_token_cost",
+])
+def test_model_info_card_non_positive_rate_is_unpriced(model_info_http, key, rate):
+    base_url = "https://llm.beesy.ia.br/v1"
+    rates = {
+        "input_cost_per_token": "4e-06",
+        "output_cost_per_token": "2e-05",
+        "cache_read_input_token_cost": "2e-07",
+        "cache_creation_input_token_cost": "5e-06",
+    }
+    rates[key] = rate
+    model_info_http.responses[f"{base_url}/model/info"] = (200, _model_info_payload("fb-opus", **rates))
+
+    assert get_pricing_entry("fb-opus", provider="custom", base_url=base_url) is None
+
+
+def test_model_info_404_on_both_routes_is_unpriced(model_info_http):
+    """With neither /v1/model/info nor /model/info pricing the alias, the entry stays unknown."""
+    base_url = "https://llm.beesy.ia.br/v1"
+    root_url = "https://llm.beesy.ia.br/model/info"
+
+    assert get_pricing_entry("fb-opus", provider="custom", base_url=base_url) is None
+    assert model_info_http.calls == [f"{base_url}/model/info", root_url]
 
 
 

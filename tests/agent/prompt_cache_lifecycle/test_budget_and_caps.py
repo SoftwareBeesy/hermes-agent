@@ -395,3 +395,18 @@ def test_a_keep_alive_miss_survives_the_agent_rebuild_and_the_compaction_child_s
     pcl.carry_missed_route("miss-parent", "miss-child")
     assert pcl.get_prompt_cache_warmer(_chat(session_id="miss-child")).warming_disabled
     assert not pcl.get_prompt_cache_warmer(_chat(session_id="another-chat")).warming_disabled
+
+
+def test_gateway_model_info_pricing_lets_the_warmer_warm():
+    """A gateway route priced from /model/info is no longer "cache economics unavailable":
+    the warmer chooses to warm a ~50k prefix instead of stopping."""
+    entry = PricingEntry(
+        input_cost_per_million=Decimal(4), output_cost_per_million=Decimal(20),
+        cache_read_cost_per_million=Decimal("0.20"), cache_write_cost_per_million=Decimal("5.00"),
+        source="provider_models_api",
+    )
+
+    decision = pcl.evaluate_economics(entry, cached_tokens=50_000, output_tokens=1)
+
+    assert decision.economics_available
+    assert decision.action == "warm"
