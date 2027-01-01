@@ -81,6 +81,14 @@ def derive_death_cause(
     that exited cleanly. The ladder is pinned by
     ``test_precedencia_da_escada_com_sinais_sobrepostos``, so reordering it is
     a deliberate, visible change.
+
+    The reboot window is anchored on the worker's last sign of life, never on
+    the reclaim instant: the reclaim can arrive hours after the boot. The price
+    of that anchor is a false negative — a worker that sat longer than
+    ``_HOST_REBOOT_WINDOW_SECONDS`` without a heartbeat *before* the machine
+    went down is labelled ``worker_lost``, even though the reboot is what ended
+    it. The label is a floor on reboots, not a count of them, and that is
+    accepted: the reclaim anchor would mislabel every late reclaim as a reboot.
     """
     if not is_death_outcome(outcome):
         return None

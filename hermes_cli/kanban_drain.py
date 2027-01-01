@@ -3,6 +3,14 @@
 The state lives in ``dispatch-pause.json`` next to the board's ``kanban.db`` so a
 gateway restart still sees it. Live runs are read-only: the pause never kills,
 blocks, or rewrites a card.
+
+``paused_at`` has whole-second resolution, and the recorded event is deduped by
+that value: a pause, a resume and a second pause landing inside the same second
+collapse into a single ``dispatch_paused`` event, so the board shows the first
+pause of that second and misses the later one. Nothing else is lost — the pause
+file is rewritten and the resume is unconditional — and widening the field would
+change the payload of every recorded event, so the collision stays documented
+rather than fixed.
 """
 
 from __future__ import annotations
@@ -78,6 +86,9 @@ def paused_message(state: dict) -> str:
 
 def record_dispatch_paused(conn: sqlite3.Connection, state: dict) -> bool:
     """One event per pause transition; the tick calls it every time and the dedupe is by ``paused_at``.
+
+    Two pauses inside the same second share the value and the second one is not
+    recorded; the module docstring states why that stays as it is.
 
     One board-scoped ``dispatch_paused`` event for this tick (never one per card),
     skipped when the last recorded pause carries the same ``paused_at``. Returns
