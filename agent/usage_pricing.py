@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, timezone, UTC
 from decimal import Decimal
 from typing import Any, Dict, Literal, Optional
 
+from agent import model_metadata_http
 from agent.model_metadata import fetch_endpoint_model_metadata, fetch_model_metadata, strip_codex_context_variant_suffix
 from agent.reasoning_effort import GPT62_MODEL_IDS
 from utils import base_url_host_matches, base_url_hostname, base_url_origin
@@ -16,6 +18,9 @@ logger = logging.getLogger(__name__)
 _ZERO = Decimal(0)
 _ONE_MILLION = Decimal(1000000)
 _NOUS_DEFAULT_BASE_URL = "https://inference-api.nousresearch.com/v1"
+# A gateway's /model/info rate card changes rarely, and the cache warmer asks for
+# pricing many times per turn; one hour keeps the per-turn path off the network.
+_MODEL_INFO_CACHE_TTL_S = 3600.0
 # Pay-per-token first-party APIs whose models.dev rate card is the vendor's own
 # list price, keyed by billing-route provider -> API domain. A model missing from
 # the snapshot below is priced from models.dev only on HTTPS:443 to that domain
@@ -618,6 +623,97 @@ def _pricing_entry_from_metadata(
 
 
 
+# (base_url, model) -> (monotonic fetched_at, entry-or-None). A negative result is cached
+# too, so an alias the gateway does not price is not re-probed on every turn.
+_MODEL_INFO_CACHE: dict[tuple[str, str], tuple[float, Optional[PricingEntry]]] = {}
+
+# LiteLLM-style /model/info rate keys: per-token on the wire, per-million in a PricingEntry.
+_MODEL_INFO_RATES = (
+    ("input_cost_per_token", "input_cost_per_million"),
+    ("output_cost_per_token", "output_cost_per_million"),
+    ("cache_read_input_token_cost", "cache_read_cost_per_million"),
+    ("cache_creation_input_token_cost", "cache_write_cost_per_million"),
+    ("cache_creation_input_token_cost_above_1hr", "cache_write_1h_cost_per_million"),
+)
+
+
+def _model_info_rate(model_info: dict[str, Any], key: str) -> Optional[Decimal]:
+    """Per-token ``key`` as a per-million Decimal; ``None`` for a missing, non-finite or
+    negative rate (a negative rate is a "pricing varies" sentinel, never a price)."""
+    raw = model_info.get(key)
+    if raw is None:
+        return None
+    value = _to_decimal(raw)
+    if value is None or not value.is_finite() or value < 0:
+        if value is not None:
+            logger.debug("Ignoring unusable %s rate %s (variable-pricing sentinel)", key, raw)
+        return None
+    return value * _ONE_MILLION
+
+
+def _model_info_row(payload: Any, model: str) -> Optional[dict[str, Any]]:
+    """The ``/model/info`` row whose name equals ``model`` exactly; no substring or fuzzy match."""
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict):
+            continue
+        name = row.get("model_name") or row.get("model") or row.get("id")
+        if isinstance(name, str) and name == model:
+            info = row.get("model_info")
+            return info if isinstance(info, dict) else row
+    return None
+
+
+def _fetch_model_info_pricing(base_url: str, model: str, api_key: str) -> Optional[PricingEntry]:
+    base = base_url.rstrip("/")
+    alt = base[:-3].rstrip("/") + "/model/info" if base.endswith("/v1") else None
+    urls = [f"{base}/model/info"] + ([alt] if alt else [])
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    verify = model_metadata_http.resolve_verify(base_url)
+    info = None
+    used_url = urls[0]
+    for index, url in enumerate(urls):
+        response = model_metadata_http.get(url, headers=headers, timeout=(5, 10), verify=verify)
+        if response.status_code == 404 and index + 1 < len(urls):
+            continue
+        if response.status_code >= 400:
+            return None
+        info = _model_info_row(response.json(), model)
+        used_url = url
+        break
+    if info is None:
+        return None
+    rates = {field: _model_info_rate(info, key) for key, field in _MODEL_INFO_RATES}
+    if all(value is None for value in rates.values()):
+        return None
+    return PricingEntry(
+        **rates, source="provider_models_api", source_url=used_url,
+        pricing_version="litellm-model-info", fetched_at=_UTC_NOW(),
+    )
+
+
+def _model_info_pricing_entry(route: BillingRoute, api_key: str = "") -> Optional[PricingEntry]:
+    """Pricing from an OpenAI-compatible gateway's LiteLLM ``/model/info`` endpoint.
+
+    Many gateways publish no ``pricing`` on ``/models`` but do expose a per-token rate
+    card here. Uses only the route's own ``base_url`` (no invented hosts), matches the
+    alias exactly, and never raises: it runs on the per-turn money path."""
+    if not route.base_url or not route.model:
+        return None
+    key = (route.base_url.rstrip("/"), route.model)
+    now = time.monotonic()
+    cached = _MODEL_INFO_CACHE.get(key)
+    if cached is not None and now - cached[0] < _MODEL_INFO_CACHE_TTL_S:
+        return cached[1]
+    try:
+        entry = _fetch_model_info_pricing(route.base_url, route.model, api_key)
+    except Exception as exc:
+        logger.debug("model/info pricing lookup failed for %s: %s", route.base_url, exc)
+        entry = None
+    _MODEL_INFO_CACHE[key] = (now, entry)
+    return entry
+
+
 def _models_dev_pricing_entry(route: BillingRoute) -> Optional[PricingEntry]:
     """models.dev list price for a direct first-party route (see ``_MODELS_DEV_DIRECT_HOSTS``)."""
     domain = _MODELS_DEV_DIRECT_HOSTS.get(route.provider)
@@ -661,6 +757,9 @@ def get_pricing_entry(
             source_url=f"{route.base_url.rstrip('/')}/models",
             pricing_version="openai-compatible-models-api",
         )
+        if entry:
+            return entry
+        entry = _model_info_pricing_entry(route, api_key or "")
         if entry:
             return entry
     return _models_dev_pricing_entry(route)
