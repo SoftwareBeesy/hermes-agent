@@ -1622,17 +1622,53 @@ class TestTerminateHostPidPosix:
 # kernel start time captured at spawn before any signal is sent.
 # =========================================================================
 
+def _spy_termination_signals(monkeypatch) -> list:
+    """Record every signal the termination path emits for the current PID.
+
+    A refused termination is then proven by the absence of a signal rather than
+    by watching the process stay alive for a wall-clock window.
+    """
+    from types import SimpleNamespace
+
+    import psutil
+    from tools import process_registry_termination as termination_mod
+
+    sent = []
+
+    def _recorder(method):
+        def _record(proc, *args, **kwargs):
+            sent.append((method, proc.pid))
+        return _record
+
+    def _record_os_kill(pid, sig):
+        # ``os.kill(pid, 0)`` is the liveness probe the identity guard itself
+        # uses; only a non-zero signal is an actual termination request.
+        if sig:
+            sent.append(("os.kill", pid, sig))
+
+    # Record on psutil's methods rather than replacing ``psutil.Process``: the
+    # live-system guard walks the real Process tree during cleanup, and a fake
+    # class would make its subtree check reject the test's own child.
+    monkeypatch.setattr(psutil.Process, "terminate", _recorder("terminate"))
+    monkeypatch.setattr(psutil.Process, "kill", _recorder("kill"))
+    # Swap the module's ``os`` reference, not ``os.kill`` itself: patching the
+    # global would also swallow the finally-block ``Popen.kill()`` cleanup.
+    monkeypatch.setattr(termination_mod, "os", SimpleNamespace(kill=_record_os_kill))
+    return sent
+
+
 class TestPidReuseGuard:
-    def test_terminate_refuses_when_start_time_mismatches(self, registry):
-        """A live PID whose start time changed (recycled) is NOT killed."""
+    def test_terminate_refuses_when_start_time_mismatches(self, registry, monkeypatch):
+        """A live PID whose start time changed (recycled) is NOT signalled."""
         proc = _spawn_python_sleep(30)
         try:
             real_start = ProcessRegistry._safe_host_start_time(proc.pid)
             assert real_start is not None, "no /proc start time on this platform?"
+            sent = _spy_termination_signals(monkeypatch)
             # Simulate recycling: the recorded baseline no longer matches.
             registry._terminate_host_pid(proc.pid, expected_start=real_start + 1)
-            # The process must still be alive — the guard refused to signal it.
-            assert not _wait_until(lambda: proc.poll() is not None, timeout=0.3)
+            # The guard must refuse before any signal reaches the recycled PID.
+            assert sent == [], "the guard signalled a recycled PID"
             assert proc.poll() is None
         finally:
             proc.kill()
@@ -1704,9 +1740,11 @@ class TestSigkillEscalation:
         proc = self._spawn_trap()
         try:
             real_start = ProcessRegistry._safe_host_start_time(proc.pid)
+            sent = _spy_termination_signals(monkeypatch)
             ProcessRegistry._terminate_host_pid(
                 proc.pid, expected_start=(real_start or 0) + 1)
-            assert not _wait_until(lambda: proc.poll() is not None, timeout=0.3)
+            # The escalation path must never emit SIGTERM/SIGKILL for a recycled PID.
+            assert sent == [], "the escalation signalled a recycled PID"
             assert proc.poll() is None
         finally:
             proc.kill()
@@ -2016,6 +2054,28 @@ class TestReaderLoopOrphanedPipe:
                 os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+
+class _ProbeLockSpy:
+    """A probe lock that records when a caller has to wait for it.
+
+    Proves the racing caller reached the gate and blocked behind the first
+    probe, without timing how long it stayed there.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.contended = threading.Event()
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.contended.set()
+            self._lock.acquire()
+        return self
+
+    def __exit__(self, *exc_info):
+        self._lock.release()
+        return False
+
 
 # =========================================================================
 # systemd cgroup isolation for gateway-spawned local executors (#70716)
@@ -2694,6 +2754,8 @@ class TestSystemdCgroupIsolation:
         import tools.process_registry as pr
 
         monkeypatch.setattr(pr, "_SYSTEMD_SCOPE_AVAILABLE", None)
+        gate = _ProbeLockSpy()
+        monkeypatch.setattr(pr, "_SYSTEMD_SCOPE_PROBE_LOCK", gate)
         probe_started = threading.Event()
         release_probe = threading.Event()
         probe_calls = []
@@ -2719,9 +2781,10 @@ class TestSystemdCgroupIsolation:
         second.start()
 
         # The racing caller must be blocked behind the probe, not observe a
-        # temporary False cache value.
-        second.join(timeout=0.05)
-        assert second.is_alive()
+        # temporary False cache value. The gate signals the contention itself,
+        # so no wall-clock window is needed to catch the second caller mid-wait.
+        assert gate.contended.wait(timeout=2), (
+            "the racing caller did not wait behind the first probe")
 
         release_probe.set()
         first.join(timeout=2)
