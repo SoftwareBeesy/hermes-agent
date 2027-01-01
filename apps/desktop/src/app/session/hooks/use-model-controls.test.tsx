@@ -53,7 +53,8 @@ vi.mock('@/i18n', async importOriginal => ({
   useI18n: () => ({
     t: {
       desktop: {
-        modelSwitchFailed: 'Model switch failed'
+        modelSwitchFailed: 'Model switch failed',
+        modelSwitchPending: (model: string) => `Switching to ${model}…`
       },
       shell: { modelMenu: { pickDeferred: (model: string) => `${model} applies from your next message` } }
     }

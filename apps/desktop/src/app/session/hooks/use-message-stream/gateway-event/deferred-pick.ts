@@ -3,7 +3,8 @@ import { surfaceModelSwitchConfirm } from '@/lib/guarded-model-switch'
 import { modelOptionsQueryKey } from '@/lib/model-options'
 import { releaseQueuedLaunchPick } from '@/store/composer-queued-pick'
 import { activeGatewayConnectionId, requestGatewayForAgent } from '@/store/gateway'
-import { notifyError } from '@/store/notifications'
+import { clearModelSwitchQueued } from '@/store/model-switch-queue'
+import { notify, notifyError } from '@/store/notifications'
 import {
   $currentModel,
   $currentProvider,
@@ -12,6 +13,8 @@ import {
   setCurrentModelTransient,
   setCurrentProviderTransient
 } from '@/store/session'
+
+import { modelPickKey } from '../../model-pick-ledger'
 
 import type { GatewayEventContext } from './types'
 
@@ -65,24 +68,38 @@ export function handleDeferredPickEvent(ctx: GatewayEventContext): boolean {
   const invalidate = () => void deps.queryClient.invalidateQueries({ queryKey: modelOptionsQueryKey(profile, sessionId) })
 
   const scope = queuedPickScope(ownSource, event)
+  const pickKey = modelPickKey(sessionId, event.connectionId, profile, ownSource)
 
   if (update.status === 'refused') {
     const model = typeof update.model === 'string' ? update.model : ''
+    const target = typeof update.target_model === 'string' ? update.target_model : ''
 
     releaseQueuedLaunchPick(sessionId, update.target_model, scope)
+    clearModelSwitchQueued(pickKey, target || undefined)
 
     if (model && ownSource) {
       repaintCommitted(ctx, update.target_model, model, typeof update.provider === 'string' ? update.provider : '')
     }
 
     invalidate()
-    notifyError(new Error(String(update.reason ?? 'refused')), translateNow('desktop.modelSwitchFailed'))
+
+    if (target) {
+      notify({
+        id: `model-switch-refused-${sessionId}`,
+        kind: 'error',
+        message: translateNow('desktop.modelSwitchRefused', target, model),
+        title: translateNow('desktop.modelSwitchFailed')
+      })
+    } else {
+      notifyError(new Error(String(update.reason ?? 'refused')), translateNow('desktop.modelSwitchFailed'))
+    }
 
     return true
   }
 
   if (update.status === 'confirmation_required' && typeof update.confirm === 'string') {
     const pick = (update.payload ?? {}) as { model?: string; provider?: string; reasoning?: string }
+    clearModelSwitchQueued(pickKey, typeof update.target_model === 'string' ? update.target_model : undefined)
     const connectionId = event.connectionId ?? activeGatewayConnectionId()
     const before = { model: $currentModel.get(), provider: $currentProvider.get() }
     const target = String(update.target_model ?? pick.model ?? '')

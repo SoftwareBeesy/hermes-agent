@@ -27,7 +27,7 @@ import { sessionInfoStatePatch } from './use-message-stream/utils'
 import { useModelControls } from './use-model-controls'
 import { useSessionStateCache } from './use-session-state-cache'
 
-vi.mock('@/store/notifications', () => ({ notify: vi.fn(), notifyError: vi.fn() }))
+vi.mock('@/store/notifications', () => ({ dismissNotification: vi.fn(), notify: vi.fn(), notifyError: vi.fn() }))
 
 const SID = 'live-preset-session'
 const A = { model: 'model-a', provider: 'provider-a' }

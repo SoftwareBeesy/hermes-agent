@@ -255,6 +255,9 @@ export class CanonicalDesktopProtocol {
   private creates = new Map<string, string>()
   private revisions = new Map<string, number>()
   private mutations = new Map<string, Record<string, unknown>>()
+  // owner + operation -> request_id of the latest value pick (model / reasoning), kept past
+  // retireSupersededMutations so a late fence refusal still retries its own pick.
+  private lastValuePick = new Map<string, string>()
   private generations = new Map<string, number>()
   private prompts = new Map<string, Record<string, unknown>>()
   // admission_id → generation of a turn the authority recovered as `unknown`
@@ -305,10 +308,20 @@ export class CanonicalDesktopProtocol {
   // session's current retained request: a newer pick retired it, and re-preparing it would undo that pick.
   retryableFence(params: Record<string, unknown>, error: unknown): boolean {
     const data = (error as { data?: { reason?: unknown; revision?: unknown } })?.data
+    const operation = params.operation as string
+
+    if (!['model', 'reasoning'].includes(operation) || typeof data?.revision !== 'number'
+      || (data.reason !== 'revision_conflict' && data.reason !== 'stale_generation')) {
+      return false
+    }
+
     const current = [...this.mutations.values()].some(mutation => mutation.request_id === params.request_id)
 
-    return current && ['model', 'reasoning'].includes(params.operation as string) && typeof data?.revision === 'number'
-      && (data.reason === 'revision_conflict' || data.reason === 'stale_generation')
+    if (current) { return true }
+
+    const owner = canonicalSessionKey(params.session_id, params.profile)
+
+    return this.lastValuePick.get(`${owner}\u0000${operation}`) === params.request_id
   }
 
   // Wire method for a prepared request: composer metadata, branch and the
@@ -347,6 +360,10 @@ export class CanonicalDesktopProtocol {
       ...(withGeneration ? { expected_generation: generation } : {}), operation, payload }
 
     this.mutations.set(key, mutation)
+
+    if (operation === 'model' || operation === 'reasoning') {
+      this.lastValuePick.set(`${owner}\u0000${operation}`, mutation.request_id as string)
+    }
 
     return mutation
   }

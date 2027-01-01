@@ -70,16 +70,23 @@ export function ModelPickerOverlay({
     [pickerOwner.route, requestGateway]
   )
 
-  const { selectModel: selectFocusedModel } = useModelControls({
-    cacheOwnerConnectionId: pickerOwner.connectionId,
-    cacheProfile: pickerOwner.profile,
-    queryClient,
-    requestGateway: requestPickerGateway
-  })
-
   // Prefer the focused tile's runtime when the overlay opens from a tile that
   // lacked a live menu (gateway closed → fallback path).
   const sessionId = focusedRuntimeId ?? primarySessionId
+
+  const {
+    queuedModel,
+    queuedModelApplying,
+    selectModel: selectFocusedModel,
+    stopAndSwitch
+  } = useModelControls({
+    cacheOwnerConnectionId: pickerOwner.connectionId,
+    cacheProfile: pickerOwner.profile,
+    queryClient,
+    requestGateway: requestPickerGateway,
+    sessionId
+  })
+
   const currentModel = focusedRuntimeId && focusedModel !== null ? focusedModel : primaryModel
   const currentProvider = focusedRuntimeId && focusedProvider !== null ? focusedProvider : primaryProvider
 
@@ -97,9 +104,12 @@ export function ModelPickerOverlay({
         completeFlow('model_picker')
         ;(pickerOwner.route ? selectFocusedModel : onSelect)({ ...selection, sessionId })
       }}
+      onStopAndSwitch={stopAndSwitch}
       open={open}
       ownerConnectionId={pickerOwner.connectionId}
       profile={pickerOwner.profile}
+      queuedModel={queuedModel}
+      queuedModelApplying={queuedModelApplying}
       request={pickerOwner.route ? requestPickerGateway : undefined}
       sessionId={sessionId}
       setupProfile={pickerOwner.route?.profile ?? pickerOwner.profile}
