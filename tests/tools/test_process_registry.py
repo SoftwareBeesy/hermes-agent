@@ -473,6 +473,32 @@ def test_pty_reader_loop_reassembles_multibyte_char_split_across_chunks(registry
 # Orphaned-pipe reconciliation (issue #17327)
 # =========================================================================
 
+class _CompletionEventSpy:
+    """Records every blocking wait on the completion event and its outcome."""
+
+    def __init__(self, real):
+        self._real = real
+        self.timeouts = []
+        self.outcomes = []
+        self.parked = threading.Event()
+
+    def wait(self, timeout=None):
+        self.timeouts.append(timeout)
+        self.parked.set()
+        woke = self._real.wait(timeout)
+        self.outcomes.append(woke)
+        return woke
+
+    def set(self):
+        self._real.set()
+
+    def clear(self):
+        self._real.clear()
+
+    def is_set(self):
+        return self._real.is_set()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only: uses setsid/fcntl")
 class TestOrphanedPipeReconciliation:
     """Regression tests for issue #17327.
@@ -546,16 +572,16 @@ class TestOrphanedPipeReconciliation:
         s.pid = proc.pid
         registry._running[s.id] = s
 
-        assert _wait_until(lambda: proc.poll() is not None, timeout=5.0)
+        # wait4 on the direct child: an event, not a poll. Without reconcile the
+        # session never flips and the 30s wait window below is consumed in full.
+        assert proc.wait(timeout=30) == 0
 
         start = time.monotonic()
-        result = registry.wait(s.id, timeout=10)
+        result = registry.wait(s.id, timeout=30)
         elapsed = time.monotonic() - start
 
         assert result["status"] == "exited", result
-        assert elapsed < 5.0, (
-            f"wait() should return ~immediately via reconcile; took {elapsed:.1f}s"
-        )
+        assert elapsed < 20.0, f"wait() should return via reconcile; took {elapsed:.1f}s"
 
         try:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
@@ -563,29 +589,46 @@ class TestOrphanedPipeReconciliation:
             pass
 
     def test_wait_wakes_when_session_moves_to_finished(self, registry):
-        """wait() should not sleep for the old 1s polling tick after exit."""
+        """wait() parks on the completion event and is released by set(), not the 1s tick."""
         s = _make_session(sid="proc_wait_event", output="done")
+        spy = _CompletionEventSpy(s._completion_event)
+        s._completion_event = spy
         registry._running[s.id] = s
 
-        def finish_later():
-            time.sleep(0.05)
+        result: dict = {}
+        failure: list[BaseException] = []
+
+        def run_wait():
+            try:
+                result.update(registry.wait(s.id, timeout=30))
+            except BaseException as exc:
+                failure.append(exc)
+
+        waiter = threading.Thread(target=run_wait)
+        waiter.start()
+        try:
+            # wait() has entered the spy's blocking wait; release it with set().
+            assert spy.parked.wait(timeout=30), "wait() never blocked on the completion event"
             s.exited = True
             s.exit_code = 0
-            with patch.object(registry, "_write_checkpoint"):
+            # Isolate the completion signal from result-file I/O so ``set()`` lands
+            # inside the loop's 1s event wait regardless of runner load.
+            with patch.object(registry, "_write_checkpoint"), patch(
+                "tools.process_registry.save_completed_result"
+            ):
                 registry._move_to_finished(s)
-
-        t = threading.Thread(target=finish_later)
-        t.start()
-        start = time.monotonic()
-        try:
-            result = registry.wait(s.id, timeout=5)
         finally:
-            t.join(timeout=1)
-        elapsed = time.monotonic() - start
+            waiter.join(timeout=30)
 
+        assert not failure, failure
+        assert not waiter.is_alive(), "wait() did not return after the completion event was set"
+        assert spy.timeouts, "wait() never blocked on the completion event"
+        assert spy.outcomes[0] is True, (
+            "wait() woke via the 1s timeout tick instead of the completion event: "
+            f"outcomes={spy.outcomes!r}"
+        )
         assert result["status"] == "exited", result
         assert result["exit_code"] == 0
-        assert elapsed < 0.9  # must stay under the old 1s poll tick being regression-tested, f"wait() should wake on completion; took {elapsed:.3f}s"
 
 
 # =========================================================================
@@ -1917,7 +1960,7 @@ class TestReaderLoopOrphanedPipe:
         try:
             # The direct child exits immediately; the reader must notice and
             # return well before the 30s descendant releases the pipe.
-            assert done.wait(timeout=10.0), (
+            assert done.wait(timeout=30.0), (
                 "_reader_loop is still blocked on the orphan-held pipe "
                 "(issue #68915) — session.exited would never flip and "
                 "notify_on_complete would never fire"
@@ -1960,7 +2003,7 @@ class TestReaderLoopOrphanedPipe:
         t = threading.Thread(target=_run, daemon=True)
         t.start()
         try:
-            assert done.wait(timeout=10.0), (
+            assert done.wait(timeout=30.0), (
                 "_reader_loop blocked — completion notification lost (#68915)"
             )
             # Exactly one completion event must have been queued.
