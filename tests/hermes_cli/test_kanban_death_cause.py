@@ -43,7 +43,33 @@ def test_host_reboot_within_ten_minutes_of_boot():
 
 
 def test_host_reboot_not_claimed_forty_minutes_after_boot():
+    """No heartbeat: the reclaim instant stays the only fallback anchor."""
     assert _cause(started_at=1000, died_at=4400, boot_time=2000, error="boom") == DEATH_CAUSE_OTHER
+
+
+def test_host_reboot_without_heartbeat_keeps_the_reclaim_window():
+    assert _cause(
+        started_at=1000, last_alive_at=None, died_at=2240, boot_time=2000,
+    ) == DEATH_CAUSE_HOST_REBOOT
+
+
+def test_host_reboot_uses_last_alive_when_reclaim_arrives_late():
+    assert _cause(
+        started_at=1000, last_alive_at=1950, died_at=3200, boot_time=2000,
+    ) == DEATH_CAUSE_HOST_REBOOT
+
+
+def test_host_reboot_not_claimed_when_the_worker_died_hours_before_boot():
+    assert _cause(
+        started_at=1000, last_alive_at=1200, died_at=20300, boot_time=20000,
+        error="managed worker lost",
+    ) == DEATH_CAUSE_WORKER_LOST
+
+
+def test_heartbeat_after_boot_is_ignored_and_reclaim_anchors_the_window():
+    assert _cause(
+        started_at=1000, last_alive_at=2500, died_at=2240, boot_time=2000,
+    ) == DEATH_CAUSE_HOST_REBOOT
 
 
 def test_host_reboot_requires_start_before_boot():
@@ -72,6 +98,50 @@ def test_host_reboot_beats_engine_restart():
     assert _cause(
         started_at=1000, died_at=2200, boot_time=2000, exit_code=130,
     ) == DEATH_CAUSE_HOST_REBOOT
+
+
+@pytest.mark.parametrize(
+    "overrides,expected",
+    [
+        (
+            {"started_at": 1000, "died_at": 2200, "boot_time": 2000, "exit_code": 130,
+             "error": "protocol violation"},
+            DEATH_CAUSE_HOST_REBOOT,
+        ),
+        (
+            {"exit_code": 143, "error": "protocol violation: ended without kanban_complete"},
+            DEATH_CAUSE_ENGINE_RESTART,
+        ),
+        (
+            {"exit_code": 0,
+             "error": "Iteration budget exhausted (500/500); managed worker lost"},
+            DEATH_CAUSE_NO_VERDICT,
+        ),
+        (
+            {"exit_code": 0,
+             "error": "owner admission settled failed; managed worker lost"},
+            DEATH_CAUSE_NO_VERDICT,
+        ),
+        (
+            {"error": "Iteration budget exhausted; spawn failed; managed worker lost"},
+            DEATH_CAUSE_ITERATION_CEILING,
+        ),
+        (
+            {"error": "spawn failed; managed worker lost"},
+            DEATH_CAUSE_ADMISSION_FAILURE,
+        ),
+        (
+            {"error": "managed worker lost"},
+            DEATH_CAUSE_WORKER_LOST,
+        ),
+        (
+            {"error": "unclassified"},
+            DEATH_CAUSE_OTHER,
+        ),
+    ],
+)
+def test_precedencia_da_escada_com_sinais_sobrepostos(overrides, expected):
+    assert _cause(**overrides) == expected
 
 
 @pytest.mark.parametrize(
@@ -279,3 +349,33 @@ def test_end_run_persists_cause_and_none_for_completed(kanban_home):
         ).fetchall())
     assert causes[crashed] == DEATH_CAUSE_WORKER_LOST
     assert causes[finished] is None
+
+
+def test_end_run_reads_last_heartbeat_at_for_the_reboot_window(kanban_home, monkeypatch):
+    """``last_heartbeat_at`` recorded on ``task_runs`` reaches the label."""
+    import time
+
+    from hermes_cli import kanban_death_cause as d
+
+    now = int(time.time())
+    boot = now - 100
+    monkeypatch.setattr(d, "current_boot_time", lambda: boot)
+
+    with kbc.connect() as conn:
+        task_id = kb.create_task(conn, title="stale death", assignee="alice")
+        kb.claim_task(conn, task_id, claimer="host:worker")
+        run_id = conn.execute(
+            "SELECT current_run_id FROM tasks WHERE id = ?", (task_id,),
+        ).fetchone()[0]
+        with kb.write_txn(conn):
+            conn.execute(
+                "UPDATE task_runs SET started_at = ?, last_heartbeat_at = ? WHERE id = ?",
+                (boot - 5000, boot - 3000, run_id),
+            )
+        with kb.write_txn(conn):
+            kb._end_run(conn, task_id, outcome="crashed", error="managed worker lost")
+        stored = conn.execute(
+            "SELECT death_cause FROM task_runs WHERE id = ?", (run_id,),
+        ).fetchone()[0]
+    assert stored != DEATH_CAUSE_HOST_REBOOT
+    assert stored == DEATH_CAUSE_WORKER_LOST

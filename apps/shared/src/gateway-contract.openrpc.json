@@ -13218,6 +13218,16 @@
             },
             "title": "Plugin Commands",
             "type": "object"
+          },
+          "menu": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Menu",
+            "type": "array"
           }
         },
         "title": "CommandsCatalogResult",

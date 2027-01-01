@@ -10,6 +10,8 @@ from unittest.mock import patch as mock_patch
 import pytest
 
 import tools.approval as approval_module
+from tests.waiting import wait_until
+from tools import approval_gateway_wait
 from tools import approval_context, approval_detection
 from tools import approval_smart
 from tools.approval import approve_session, detect_dangerous_command, detect_hardline_command, is_approved, load_permanent, prompt_dangerous_approval
@@ -1800,8 +1802,19 @@ class TestConcurrentApprovalCoalescing:
             "pattern_keys": ["dangerous"],
         }
 
-    def _spawn_waits(self, mod, notified, n=2, command="rm -rf .git"):
+    def _spawn_waits(self, mod, notified, monkeypatch, n=2, command="rm -rf .git"):
         import threading
+        adopted = []
+        real_await_coalesced_leader = approval_gateway_wait._await_coalesced_leader
+
+        def _track_adoption(session_key, leader, payload):
+            adopted.append(threading.current_thread())
+            return real_await_coalesced_leader(session_key, leader, payload)
+
+        monkeypatch.setattr(
+            approval_gateway_wait, "_await_coalesced_leader", _track_adoption
+        )
+
         results = [None] * n
         threads = []
         for i in range(n):
@@ -1818,14 +1831,18 @@ class TestConcurrentApprovalCoalescing:
                 # queue append and the notify, and can be slow on first
                 # call) so follower threads deterministically find it and
                 # coalesce against a fully-presented prompt.
-                for _ in range(400):
-                    if mod._gateway_queues.get(self.SESSION_KEY) and notified:
-                        break
-                    time.sleep(0.005)
+                wait_until(
+                    lambda: mod._gateway_queues.get(self.SESSION_KEY) and notified,
+                    what="leader approval prompt published",
+                )
             else:
-                # Followers never enqueue; give the thread a beat to reach
-                # the leader wait.
-                time.sleep(0.05)
+                # Wait until the follower has actually adopted the leader's
+                # wait: past this point it can no longer miss the queue after
+                # the leader's settlement pops it and prompt all over again.
+                wait_until(
+                    lambda: len(adopted) >= i,
+                    what=f"follower {i} joined the leader's approval wait",
+                )
         return results, threads
 
     def test_identical_concurrent_approvals_send_one_prompt(self, monkeypatch):
@@ -1833,7 +1850,7 @@ class TestConcurrentApprovalCoalescing:
         monkeypatch.setattr(approval_context, "_get_approval_timeout", lambda: 30)
 
         notified = []
-        results, threads = self._spawn_waits(mod, notified, n=3)
+        results, threads = self._spawn_waits(mod, notified, monkeypatch, n=3)
 
         # Only the leader is in the queue; only one notify fired.
         assert len(mod._gateway_queues.get(self.SESSION_KEY, [])) == 1
@@ -1847,13 +1864,15 @@ class TestConcurrentApprovalCoalescing:
             assert r is not None and r["resolved"] and r["choice"] == "session"
         # Followers are marked as coalesced adoptions.
         assert sum(1 for r in results if r.get("coalesced")) == 2
+        # No follower opened a fresh prompt after the leader's "session".
+        assert len(notified) == 1
 
     def test_deny_propagates_to_followers(self, monkeypatch):
         from tools import approval as mod
         monkeypatch.setattr(approval_context, "_get_approval_timeout", lambda: 30)
 
         notified = []
-        results, threads = self._spawn_waits(mod, notified, n=2)
+        results, threads = self._spawn_waits(mod, notified, monkeypatch, n=2)
         assert len(notified) == 1
 
         mod.resolve_gateway_approval(self.SESSION_KEY, "deny", reason="nope")
@@ -1863,21 +1882,23 @@ class TestConcurrentApprovalCoalescing:
             assert r is not None and r["choice"] == "deny"
         follower = next(r for r in results if r.get("coalesced"))
         assert follower["reason"] == "nope"
+        # No follower opened a fresh prompt after the leader's "deny".
+        assert len(notified) == 1
 
     def test_once_makes_follower_reprompt(self, monkeypatch):
         from tools import approval as mod
         monkeypatch.setattr(approval_context, "_get_approval_timeout", lambda: 30)
 
         notified = []
-        results, threads = self._spawn_waits(mod, notified, n=2)
+        results, threads = self._spawn_waits(mod, notified, monkeypatch, n=2)
         assert len(notified) == 1
 
         # "once" covers only the leader — the follower must re-prompt.
         mod.resolve_gateway_approval(self.SESSION_KEY, "once")
-        for _ in range(400):
-            if len(notified) == 2:
-                break
-            time.sleep(0.01)
+        wait_until(
+            lambda: len(notified) == 2,
+            what="follower issued a fresh prompt after 'once'",
+        )
         assert len(notified) == 2, "follower did not issue a fresh prompt after 'once'"
 
         mod.resolve_gateway_approval(self.SESSION_KEY, "once")
@@ -1900,22 +1921,22 @@ class TestConcurrentApprovalCoalescing:
 
         t1 = threading.Thread(target=_run, args=(0, "rm -rf .git"))
         t1.start()
-        for _ in range(200):
-            if mod._gateway_queues.get(self.SESSION_KEY):
-                break
-            time.sleep(0.005)
+        wait_until(
+            lambda: mod._gateway_queues.get(self.SESSION_KEY),
+            what="first approval prompt enqueued",
+        )
         t2 = threading.Thread(target=_run, args=(1, "rm -rf /tmp/x"))
         t2.start()
-        for _ in range(200):
-            if len(mod._gateway_queues.get(self.SESSION_KEY, [])) == 2:
-                break
-            time.sleep(0.005)
+        wait_until(
+            lambda: len(mod._gateway_queues.get(self.SESSION_KEY, [])) == 2,
+            what="second distinct approval prompt enqueued",
+        )
         # notify_cb fires after the queue append (hook dispatch runs in
         # between and can be slow on first call) — wait for both prompts.
-        for _ in range(1000):
-            if len(notified) == 2:
-                break
-            time.sleep(0.005)
+        wait_until(
+            lambda: len(notified) == 2,
+            what="both distinct approval prompts notified",
+        )
 
         # Two distinct prompts, two queue entries, two resolutions needed.
         assert len(notified) == 2

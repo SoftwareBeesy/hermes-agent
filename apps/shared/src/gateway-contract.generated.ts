@@ -4005,6 +4005,7 @@ export interface CommandsCatalogResult {
   warning?: string
   plugin_discovery_error?: string
   plugin_commands?: Record<string, string>
+  menu?: string[][]
 }
 export interface CommandCatalogMeta {
   argument_mode?: ArgumentMode | null
