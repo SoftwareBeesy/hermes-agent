@@ -376,6 +376,8 @@ def _cmd_create(args: argparse.Namespace) -> int:
                 goal_max_turns=getattr(args, "goal_max_turns", None),
                 completion_contract=getattr(args, "completion_contract", None),
                 initial_status=getattr(args, "initial_status", "running"),
+                block_kind=getattr(args, "block_kind", None),
+                block_reason=getattr(args, "block_reason", None),
                 creator_task_id=(os.environ.get("HERMES_KANBAN_TASK")
                                  if is_dispatcher_owned_worker_context() else None),
             )
@@ -994,6 +996,10 @@ def _commented(conn, reason: Optional[str], author, prefix: str, op):
 def _cmd_block(args: argparse.Namespace) -> int:
     reason = _joined_words(args.reason)
     kind = getattr(args, "kind", None)
+    try:
+        kb.require_block_reason(reason)
+    except ValueError as exc:
+        return _err(f"kanban: {exc}", 2)
     author = _profile_author()
     ids = _bulk_ids(args)
     suffix = f": {reason}" if reason else ""

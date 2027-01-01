@@ -585,6 +585,31 @@ def test_ws_events_applies_the_dashboard_host_origin_guard(kanban_home, monkeypa
 
 
 # ---------------------------------------------------------------------------
+# Blocked requires a reason (no 500 on the dashboard path)
+# ---------------------------------------------------------------------------
+
+def test_patch_blocked_without_reason_is_4xx_and_keeps_status(client):
+    tid = client.post("/api/plugins/kanban/tasks", json={"title": "needs reason"}).json()["task"]["id"]
+
+    response = client.patch(
+        f"/api/plugins/kanban/tasks/{tid}",
+        json={"status": "blocked"},
+    )
+    assert response.status_code == 400, response.text
+    assert "reason" in response.json()["detail"]
+
+    board = client.get("/api/plugins/kanban/board").json()
+    blocked = next(col for col in board["columns"] if col["name"] == "blocked")
+    assert tid not in {task["id"] for task in blocked["tasks"]}
+
+    ok = client.patch(
+        f"/api/plugins/kanban/tasks/{tid}",
+        json={"status": "blocked", "block_reason": "waiting on ops"},
+    )
+    assert ok.status_code == 200, ok.text
+
+
+# ---------------------------------------------------------------------------
 # Bulk actions
 # ---------------------------------------------------------------------------
 

@@ -161,7 +161,9 @@ def test_created_with_initial_status_blocked_is_not_promoted_by_recompute_ready(
     with kbc.connect() as conn:
         parent_id = kb.create_task(conn, title="parent task")
         child_id = kb.create_task(
-            conn, title="gated child task", parents=[parent_id], initial_status="blocked"
+            conn, title="gated child task", parents=[parent_id], initial_status="blocked",
+            block_kind="dependency",
+            block_reason="waiting on the parent task before the child can run",
         )
         assert kb.get_task(conn, child_id).status == "blocked"
 
