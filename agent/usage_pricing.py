@@ -635,6 +635,14 @@ _MODEL_INFO_RATES = (
     ("cache_creation_input_token_cost", "cache_write_cost_per_million"),
     ("cache_creation_input_token_cost_above_1hr", "cache_write_1h_cost_per_million"),
 )
+# The four rates a usable card must carry: read as 0.0 by the economics, a missing one would
+# make cache reads look free, and a zero is not a price either.
+_MODEL_INFO_REQUIRED_RATES = (
+    "input_cost_per_million",
+    "output_cost_per_million",
+    "cache_read_cost_per_million",
+    "cache_write_cost_per_million",
+)
 
 
 def _model_info_rate(model_info: dict[str, Any], key: str) -> Optional[Decimal]:
@@ -684,7 +692,7 @@ def _fetch_model_info_pricing(base_url: str, model: str, api_key: str) -> Option
     if info is None:
         return None
     rates = {field: _model_info_rate(info, key) for key, field in _MODEL_INFO_RATES}
-    if all(value is None for value in rates.values()):
+    if any(rates[field] is None or rates[field] <= 0 for field in _MODEL_INFO_REQUIRED_RATES):
         return None
     return PricingEntry(
         **rates, source="provider_models_api", source_url=used_url,
@@ -707,8 +715,8 @@ def _model_info_pricing_entry(route: BillingRoute, api_key: str = "") -> Optiona
         return cached[1]
     try:
         entry = _fetch_model_info_pricing(route.base_url, route.model, api_key)
-    except Exception as exc:
-        logger.debug("model/info pricing lookup failed for %s: %s", route.base_url, exc)
+    except Exception:
+        logger.exception("model/info pricing lookup failed for %s", route.base_url)
         entry = None
     _MODEL_INFO_CACHE[key] = (now, entry)
     return entry

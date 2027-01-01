@@ -238,7 +238,11 @@ def test_model_info_falls_back_to_the_root_endpoint(model_info_http):
     base_url = "https://llm.beesy.ia.br/v1"
     root_url = "https://llm.beesy.ia.br/model/info"
     model_info_http.responses[root_url] = (200, _model_info_payload(
-        "fb-opus", input_cost_per_token="4e-06", output_cost_per_token="2e-05",
+        "fb-opus",
+        input_cost_per_token="4e-06",
+        output_cost_per_token="2e-05",
+        cache_read_input_token_cost="2e-07",
+        cache_creation_input_token_cost="5e-06",
     ))
 
     entry = get_pricing_entry("fb-opus", provider="custom", base_url=base_url)
@@ -281,6 +285,52 @@ def test_model_info_drops_sentinel_rates_and_rejects_all_unusable(model_info_htt
     ))
 
     assert get_pricing_entry("fb-opus", provider="custom", base_url=base_url) is None
+
+
+@pytest.mark.parametrize("omitted", ["cache_read_input_token_cost", "cache_creation_input_token_cost"])
+def test_model_info_card_missing_a_cache_rate_is_unpriced(model_info_http, omitted):
+    """A card without the cache read/write rate would bill cache reads as free: no price."""
+    base_url = "https://llm.beesy.ia.br/v1"
+    rates = {
+        "input_cost_per_token": "4e-06",
+        "output_cost_per_token": "2e-05",
+        "cache_read_input_token_cost": "2e-07",
+        "cache_creation_input_token_cost": "5e-06",
+    }
+    del rates[omitted]
+    model_info_http.responses[f"{base_url}/model/info"] = (200, _model_info_payload("fb-opus", **rates))
+
+    assert get_pricing_entry("fb-opus", provider="custom", base_url=base_url) is None
+
+
+@pytest.mark.parametrize("rate", ["0", "-1"])
+@pytest.mark.parametrize("key", [
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_input_token_cost",
+    "cache_creation_input_token_cost",
+])
+def test_model_info_card_non_positive_rate_is_unpriced(model_info_http, key, rate):
+    base_url = "https://llm.beesy.ia.br/v1"
+    rates = {
+        "input_cost_per_token": "4e-06",
+        "output_cost_per_token": "2e-05",
+        "cache_read_input_token_cost": "2e-07",
+        "cache_creation_input_token_cost": "5e-06",
+    }
+    rates[key] = rate
+    model_info_http.responses[f"{base_url}/model/info"] = (200, _model_info_payload("fb-opus", **rates))
+
+    assert get_pricing_entry("fb-opus", provider="custom", base_url=base_url) is None
+
+
+def test_model_info_404_on_both_routes_is_unpriced(model_info_http):
+    """With neither /v1/model/info nor /model/info pricing the alias, the entry stays unknown."""
+    base_url = "https://llm.beesy.ia.br/v1"
+    root_url = "https://llm.beesy.ia.br/model/info"
+
+    assert get_pricing_entry("fb-opus", provider="custom", base_url=base_url) is None
+    assert model_info_http.calls == [f"{base_url}/model/info", root_url]
 
 
 
