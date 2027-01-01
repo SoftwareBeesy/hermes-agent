@@ -81,7 +81,7 @@ export function useSlashCompletions(options: {
   activeSkin?: string
 }): SlashCompletions {
   const { gateway, sessionId, profile, skinThemes, activeSkin } = options
-  const { locale } = useI18n()
+  const { locale, t } = useI18n()
   const enabled = Boolean(gateway)
   const epoch = useStore($slashCompletionsEpoch)
 
@@ -215,7 +215,8 @@ export function useSlashCompletions(options: {
               const items = rows.map<CompletionEntry>(([command, meta]) => ({
                 text: commandText(command),
                 display: commandText(command),
-                group: 'Comandos',
+                // Reuses the palette's translated "Commands" header (incl. the pt-BR pack), not a new key.
+                group: t.commandCenter.commands,
                 meta: meta || desktopSlashDescription(command, '')
               }))
 
@@ -334,7 +335,7 @@ export function useSlashCompletions(options: {
         return { items: [], query }
       }
     },
-    [gateway, skinThemes, activeSkin, keysFor, sessionParams]
+    [gateway, skinThemes, activeSkin, keysFor, sessionParams, t]
   )
 
   const toItem = useCallback((entry: CompletionEntry, index: number): Unstable_TriggerItem => {

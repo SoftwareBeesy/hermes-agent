@@ -86,7 +86,7 @@ test('a bare slash renders exactly the configured menu, and typed commands still
       }
 
       // One single header, no skills and no section split.
-      await expect(menu.getByText('Comandos', { exact: true })).toHaveCount(1)
+      await expect(menu.getByText('Commands', { exact: true })).toHaveCount(1)
 
       // Prova pedida no card; não é baseline — anexo de diagnóstico que viaja
       // no ZIP de artefatos do job e nunca falha por diferença de pixel.
@@ -156,7 +156,7 @@ test('a curated row for a command this profile lacks is not offered', async () =
       await expect(row).toContainText(description)
     }
 
-    await expect(menu.getByText('Comandos', { exact: true })).toHaveCount(1)
+    await expect(menu.getByText('Commands', { exact: true })).toHaveCount(1)
   } finally {
     await app.close().catch(() => undefined)
     await provider.close()
