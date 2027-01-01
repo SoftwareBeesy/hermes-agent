@@ -6,7 +6,9 @@ import type { HermesGateway } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { sessionTitle } from '@/lib/chat-runtime'
 import {
+  canonicalDesktopSlashCommand,
   type CommandsCatalogLike,
+  desktopAvailableSlashCommands,
   desktopSkinSlashCompletions,
   desktopSlashDescription,
   type DesktopThemeCommandOption,
@@ -79,7 +81,7 @@ export function useSlashCompletions(options: {
   activeSkin?: string
 }): SlashCompletions {
   const { gateway, sessionId, profile, skinThemes, activeSkin } = options
-  const { locale } = useI18n()
+  const { locale, t } = useI18n()
   const enabled = Boolean(gateway)
   const epoch = useStore($slashCompletionsEpoch)
 
@@ -188,11 +190,39 @@ export function useSlashCompletions(options: {
 
       try {
         if (!query) {
-          const catalog = filterDesktopCommandsCatalog(
-            await cachedSlashCompletion(catalogKey, () =>
-              requestCompletion<CommandsCatalogLike>(gateway, owner, 'commands.catalog', sessionParams)
-            )
+          const rawCatalog = await cachedSlashCompletion(catalogKey, () =>
+            requestCompletion<CommandsCatalogLike>(gateway, owner, 'commands.catalog', sessionParams)
           )
+
+          const catalog = filterDesktopCommandsCatalog(rawCatalog)
+
+          // A curated `desktop.slash_menu` owns the bare-`/` popover: exactly its
+          // rows, in config order, one header, no skills and no categorization —
+          // but only the rows this profile's catalog actually offers. A row whose
+          // command (or skill) does not exist here would dead-end; drop it
+          // outright (never disable it), and if that leaves nothing, fall through
+          // to today's full list instead of an empty headed menu. The search
+          // branch below is untouched, so an unlisted command still completes
+          // (and runs) when typed.
+          if (catalog.menu?.length) {
+            const available = desktopAvailableSlashCommands(rawCatalog)
+
+            const rows = catalog.menu.filter(([command]) =>
+              available.has(canonicalDesktopSlashCommand(command))
+            )
+
+            if (rows.length) {
+              const items = rows.map<CompletionEntry>(([command, meta]) => ({
+                text: commandText(command),
+                display: commandText(command),
+                // Reuses the palette's translated "Commands" header (incl. the pt-BR pack), not a new key.
+                group: t.commandCenter.commands,
+                meta: meta || desktopSlashDescription(command, '')
+              }))
+
+              return { items, query }
+            }
+          }
 
           // Prefer the categorized layout so the popover renders section headers
           // (Session, Tools & Skills, ...). Fall back to the flat list when the
@@ -305,7 +335,7 @@ export function useSlashCompletions(options: {
         return { items: [], query }
       }
     },
-    [gateway, skinThemes, activeSkin, keysFor, sessionParams]
+    [gateway, skinThemes, activeSkin, keysFor, sessionParams, t]
   )
 
   const toItem = useCallback((entry: CompletionEntry, index: number): Unstable_TriggerItem => {
