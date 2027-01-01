@@ -3,6 +3,9 @@ import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { HermesGateway } from '@/hermes'
+import { I18nProvider } from '@/i18n'
+import { en } from '@/i18n/en'
+import { fr } from '@/i18n/fr'
 import { queryClient } from '@/lib/query-client'
 import { invalidateSlashCompletions } from '@/lib/slash-completion-cache'
 
@@ -74,17 +77,22 @@ const commandsOf = (items: readonly Unstable_TriggerItem[]) =>
 const groupsOf = (items: readonly Unstable_TriggerItem[]) =>
   new Set(items.map(item => (item.metadata as { group?: string })?.group))
 
-function harness(gateway: HermesGateway, options: { profile?: string } = {}) {
+function harness(gateway: HermesGateway, options: { locale?: string; profile?: string } = {}) {
   const api: { search?: (query: string) => readonly Unstable_TriggerItem[] } = {}
+  const { locale, profile } = options
 
   function Probe() {
-    const { adapter } = useSlashCompletions({ gateway, ...options })
+    const { adapter } = useSlashCompletions({ gateway, profile })
     api.search = adapter?.search
 
     return null
   }
 
-  render(<Probe />)
+  render(
+    <I18nProvider configClient={null} initialLocale={locale}>
+      <Probe />
+    </I18nProvider>
+  )
 
   return api as { search: (query: string) => readonly Unstable_TriggerItem[] }
 }
@@ -240,8 +248,21 @@ describe('useSlashCompletions', () => {
     const items = await completions(api, '')
 
     expect(commandsOf(items)).toEqual(CURATED_MENU.map(([command]) => command))
-    expect(groupsOf(items)).toEqual(new Set(['Comandos']))
+    expect(groupsOf(items)).toEqual(new Set([en.commandCenter.commands]))
     expect((items[0].metadata as { meta?: string })?.meta).toBe('Premium')
+  })
+
+  // O cabeçalho do grupo é a chave i18n da paleta, não um literal: sob `fr` ele
+  // acompanha o locale, o que um texto fixo não faria.
+  it('localizes the curated menu header instead of a hardcoded literal', async () => {
+    const request = vi.fn().mockResolvedValue({ ...MENU_CATALOG, menu: CURATED_MENU })
+    const api = harness({ request } as unknown as HermesGateway, { locale: 'fr' })
+
+    const items = await completions(api, '')
+
+    expect(commandsOf(items).length).toBeGreaterThan(0)
+    expect(fr.commandCenter.commands).not.toBe(en.commandCenter.commands)
+    expect(groupsOf(items)).toEqual(new Set([fr.commandCenter.commands]))
   })
 
   // The bug behind D-105: a bot without the `premium` skill must never offer
@@ -256,7 +277,7 @@ describe('useSlashCompletions', () => {
     expect(commandsOf(items)).toEqual(['/btw', '/stop', '/compress', '/new'])
     expect(commandsOf(items)).not.toContain('/premium')
     expect(commandsOf(items)).not.toContain('/deliberar')
-    expect(groupsOf(items)).toEqual(new Set(['Comandos']))
+    expect(groupsOf(items)).toEqual(new Set([en.commandCenter.commands]))
   })
 
   // If every curated row is missing here, the popover must not turn into an

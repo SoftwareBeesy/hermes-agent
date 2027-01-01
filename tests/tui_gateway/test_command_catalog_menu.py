@@ -61,12 +61,45 @@ def test_an_absent_key_is_an_empty_menu():
     assert _catalog(absent=True)["menu"] == []
 
 
+class _QuaseDict:
+    """Tem .get() como um dict teria — só a guarda de tipo impede o menu."""
+
+    def get(self, key, default=None):
+        if key == "slash_menu":
+            return [{"command": "/fantasma", "description": "não deveria aparecer"}]
+        return default
+
+
+def test_a_desktop_lookalike_with_get_cannot_inject_a_menu():
+    """A guarda ``isinstance(desktop, dict)`` é o que barra o sósia; sem ela o
+    ``.get()`` entregaria a entrada e o menu apareceria."""
+    result = _catalog(_QuaseDict())
+
+    assert result["menu"] == []
+    # Additive: a guarda rejeita o menu e NÃO derruba o resto do catálogo.
+    assert result["pairs"]
+    assert "/skill-a" in result["skills"]
+
+
 def test_a_non_dict_desktop_leaves_the_catalog_complete():
     result = _catalog("lixo")
     assert result["menu"] == []
     # The menu is additive: discovery still lists registry commands and skills.
     assert result["pairs"]
     assert "/skill-a" in result["skills"]
+
+
+def test_empty_and_blank_commands_are_dropped_instead_of_becoming_a_bare_slash():
+    menu = _catalog({"slash_menu": [
+        {"command": ""},
+        "",
+        "   ",
+        {"command": " \t "},
+        {"command": "/stop", "description": "Para o que o bot está fazendo agora"},
+    ]})["menu"]
+
+    assert menu == [["/stop", "Para o que o bot está fazendo agora"]]
+    assert ["/", ""] not in menu
 
 
 def test_a_non_list_slash_menu_leaves_the_catalog_complete():
