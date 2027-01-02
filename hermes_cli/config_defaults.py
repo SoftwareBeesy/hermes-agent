@@ -2523,6 +2523,23 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "extra_allowed_hosts": [],
     },
     "desktop": {  # Hermes Desktop (Electron) launch options; only affect `hermes desktop`.
+        # Commands shown in the desktop popover for a bare `/`, in this order, with these
+        # descriptions. Empty/absent keeps today's full catalog. Each entry is a string command
+        # or `{command, description}`; commands not listed still run when typed by hand.
+        #   slash_menu:
+        #     - command: /premium
+        #       description: Conversa em Sonnet que consulta o Opus só quando você pede
+        #     - command: /deliberar
+        #       description: Debate com réplica e juiz entre os modelos
+        #     - command: /btw
+        #       description: Pergunta rápida sem sair da conversa
+        #     - command: /stop
+        #       description: Para o que o bot está fazendo agora
+        #     - command: /compress
+        #       description: Resume a conversa para gastar menos contexto
+        #     - command: /new
+        #       description: Começa uma conversa nova
+        "slash_menu": [],
         # CSS font-family for the app's chat and UI text (e.g. "OpenDyslexic"). Layered in front
         # of the active theme's own sans stack so missing glyphs still fall through. Empty = the
         # theme's face. The terminal pane is terminal.font_family.

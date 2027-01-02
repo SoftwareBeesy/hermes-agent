@@ -367,6 +367,7 @@ def _copy_catalog(payload: dict) -> dict:
         "warning": payload["warning"],
         "plugin_discovery_error": payload["plugin_discovery_error"],
         "plugin_commands": dict(payload["plugin_commands"]),
+        "menu": [row[:] for row in payload["menu"]],
         "plugin_busy_commands": list(payload["plugin_busy_commands"]),
         "retired": dict(payload["retired"]),
     }
@@ -404,6 +405,54 @@ def _store_catalog_entry(scope_key: tuple, entry: _CatalogCacheEntry) -> None:
         _store_catalog_entry_locked(scope_key, entry)
 
 
+_SLASH_MENU_LIMIT = 30
+
+
+def _catalog_menu(load_cfg) -> list[list[str]]:
+    """``desktop.slash_menu`` as ``[[command, description], ...]``, in file order. A string entry is
+    a bare command with an empty description; a dict needs a string ``command`` and, when present, a
+    string ``description``. Missing leading ``/`` is added, duplicates (case-insensitive) keep the
+    first, malformed entries are dropped and the list is capped. Any failure is ``[]``: the menu
+    never takes the catalog down with it."""
+    try:
+        desktop = load_cfg().get("desktop") or {}
+        if not isinstance(desktop, dict):
+            return []
+        raw = desktop.get("slash_menu") or []
+        if not isinstance(raw, list):
+            return []
+        menu: list[list[str]] = []
+        seen: set[str] = set()
+        for entry in raw:
+            if isinstance(entry, str):
+                command, description = entry, ""
+            elif isinstance(entry, dict):
+                command = entry.get("command")
+                if not isinstance(command, str):
+                    continue
+                description = entry.get("description", "")
+                if not isinstance(description, str):
+                    continue
+            else:
+                continue
+            command = command.strip()
+            if not command:
+                continue
+            if not command.startswith("/"):
+                command = f"/{command}"
+            key = command.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            menu.append([command, description])
+            if len(menu) >= _SLASH_MENU_LIMIT:
+                break
+        return menu
+    except Exception as e:
+        logger.debug("slash_menu discovery failed: %s", e)
+        return []
+
+
 def _build_command_catalog(load_cfg, module_loader) -> tuple[dict, bool]:
     cat = _Catalog()
     _catalog_registry(cat, module_loader)
@@ -434,6 +483,7 @@ def _build_command_catalog(load_cfg, module_loader) -> tuple[dict, bool]:
         loader_failed = True
         logger.debug("skill discovery failed", exc_info=True)
         warning = f"skill discovery unavailable: {e}"
+    menu = _catalog_menu(load_cfg)
     payload = {
         "pairs": cat.pairs, "sub": {k: v[:] for k, v in module_loader("hermes_cli.commands").SUBCOMMANDS.items()},
         "canon": cat.canon,
@@ -441,6 +491,7 @@ def _build_command_catalog(load_cfg, module_loader) -> tuple[dict, bool]:
         "categories": [{"name": c, "pairs": rows} for c, rows in cat.cat_map.items()],
         "skills": skills, "skill_count": len(skills), "warning": warning, "plugin_discovery_error": plugin_error,
         "plugin_commands": cat.plugin_commands, "plugin_busy_commands": cat.plugin_busy_commands,
+        "menu": menu,
         # ``/old`` -> rendered rename notice: clients answer these before alias or fuzzy matching. A revoked
         # skill's command answers its reason the same way, so it never widens into another command.
         "retired": {**revoked, **module_loader("hermes_cli.commands").retired_command_notices()}}

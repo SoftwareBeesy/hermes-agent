@@ -166,7 +166,7 @@ it('waits for a first-run choice across the reminder but still bounds the select
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2)
   })
-  expect($desktopBoot.get().error).toContain('Timed out connecting to Hermes backend')
+  expect($desktopBoot.get().error).toContain('Timed out connecting to bee.bot backend')
 })
 
 it('pauses the backend boot connect timer during backend.default-plugins and connects once preflight finishes', async () => {
@@ -265,5 +265,5 @@ it('still times out if main wedges after leaving backend.default-plugins', async
   await act(async () => {
     await vi.advanceTimersByTimeAsync(BACKEND_BOOT_WAIT_TIMEOUT_MS)
   })
-  expect($desktopBoot.get().error).toContain('Timed out connecting to Hermes backend')
+  expect($desktopBoot.get().error).toContain('Timed out connecting to bee.bot backend')
 })

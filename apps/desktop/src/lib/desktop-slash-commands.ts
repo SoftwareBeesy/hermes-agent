@@ -27,6 +27,8 @@ export interface CommandsCatalogLike {
   canon?: Record<string, string>
   categories?: CommandsCatalogSection[]
   commands?: Record<string, CommandCatalogMeta>
+  /** Curated `desktop.slash_menu` rows (`[command, description]`); empty = today's full list. */
+  menu?: readonly (readonly string[])[]
   pairs?: [string, string][]
   /** `/old` (lowercase, hyphen spelling) -> localized notice naming its replacement. Retired names
    *  are absent from `pairs`/`canon`/`commands`; typing one shows the notice and runs nothing. */
@@ -1083,6 +1085,39 @@ export function rankSkillCommands<T extends { text: string }>(
     : [...rows]
 
   return kept.sort((a, b) => usageOf(b) - usageOf(a) || a.text.localeCompare(b.text))
+}
+
+/**
+ * Canonical names of every command a profile's catalog actually offers on the
+ * desktop — the union of `categories[].pairs` and `pairs`, folded through
+ * `canonicalDesktopSlashCommand` so a command listed only under an alias still
+ * counts. The suggestion gate is the same one `filterDesktopCommandsCatalog`
+ * applies, so a hidden or terminal-only command never becomes "available" just
+ * because the backend mentioned it. The config-driven menu reads this set to
+ * drop rows that would dead-end in this profile (D-105).
+ */
+export function desktopAvailableSlashCommands(catalog: CommandsCatalogLike): Set<string> {
+  const available = new Set<string>()
+
+  const add = (command: string): void => {
+    const canonical = canonicalDesktopSlashCommand(command)
+
+    if (isDesktopSlashSuggestion(command) || isDesktopSlashSuggestion(canonical)) {
+      available.add(canonical)
+    }
+  }
+
+  for (const section of catalog.categories ?? []) {
+    for (const [command] of section.pairs) {
+      add(command)
+    }
+  }
+
+  for (const [command] of catalog.pairs ?? []) {
+    add(command)
+  }
+
+  return available
 }
 
 export function filterDesktopCommandsCatalog(

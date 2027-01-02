@@ -100,7 +100,7 @@ function turnFailure(payload: GatewayEventPayload | undefined, finalText: string
     return undefined
   }
 
-  const error = coerceGatewayText(payload.error).trim() || finalText || 'Hermes reported an error'
+  const error = coerceGatewayText(payload.error).trim() || finalText || 'bee.bot reported an error'
 
   return {
     error,

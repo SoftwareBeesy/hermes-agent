@@ -77,8 +77,8 @@ export const enCatalog: CatalogTranslations = {
   slideOf: (index: number, count: number) => `${index} of ${count}`,
   tierLabels: { official: 'Official', verified: 'Verified', community: 'Community' },
   tiers: {
-    official: { title: 'Official Plugins', blurb: 'Built and maintained by Nous Research.' },
-    verified: { title: 'Verified Plugins', blurb: 'From the company behind the integration, verified by Nous.' }
+    official: { title: 'Official Plugins', blurb: 'Built and maintained by Beesy.' },
+    verified: { title: 'Verified Plugins', blurb: 'From the company behind the integration, verified by Beesy.' }
   },
   moreToExplore: 'More to explore',
   moreToExploreBlurb: 'Smaller corners of the catalog, all in one place.',
@@ -127,7 +127,7 @@ export const enCatalog: CatalogTranslations = {
       work: { label: 'Browse, work and automate', blurb: 'Drive the browser and desktop, edit files, run code and schedule work.' },
       create: { label: 'See, hear and create', blurb: 'Look at images and video, transcribe voice and generate media.' },
       recall: { label: 'Memory and knowledge', blurb: 'What Hermes remembers, and the skills and history it can search.' },
-      connect: { label: 'Connect and reach out', blurb: 'Accounts, other agents, the smart home and search beyond the web.' },
+      connect: { label: 'Connect and reach out', blurb: 'Accounts, other bots, the smart home and search beyond the web.' },
       more: { label: 'More tools', blurb: 'Everything else this profile can switch on.' }
     }
   }
