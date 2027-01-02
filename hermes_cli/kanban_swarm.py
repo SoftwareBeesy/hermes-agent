@@ -195,6 +195,8 @@ def _create_swarm_uncommitted(
         priority=priority,
         idempotency_key=idempotency_key,
         initial_status="blocked",
+        block_kind="dependency",
+        block_reason="swarm root anchor: blackboard card that waits for the worker/verifier/synthesizer children",
         **common,
     )
 
