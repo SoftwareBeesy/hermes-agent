@@ -135,6 +135,12 @@ def _gh_env(profile_home: str | None) -> dict[str, str] | None:
     instead of overlaying the whole scope (#134669: the gh child never needs
     the assignee's provider keys or adapter secrets).
     ``None`` keeps the ambient env — unassigned cards behave exactly as before.
+
+    The pin only fires for a *routed* home (`_is_routed_home`): when the target profile is the
+    caller's own, the child keeps the launcher's HOME and, without a login in that profile's
+    `.env`, gh reads `~/.config/gh/hosts.yml` — the box's login. So per-profile acceptance holds
+    only where the profile has a login of its own; the receipt states which login answered
+    (`gh_login` / `gh_identity`) instead of implying isolation that may not exist.
     """
     if not profile_home:
         return None
@@ -176,10 +182,44 @@ def _assignee_profile_home(assignee: str | None) -> str | None:
         raise _GateAuthError(f"assignee profile {assignee!r} cannot be resolved") from None
 
 
+def _gh_login_identity(profile_home: str | None) -> tuple[str | None, str]:
+    """(login that answered the acceptance, where that login came from).
+
+    ``_gh_env`` pins the login only for a *routed* home (a card owned by another profile);
+    a worker completing its own card keeps the launcher's ``HOME`` and, with no
+    ``_GH_GITHUB_LOGIN_KEYS`` in its own profile ``.env``, ``gh`` falls through to
+    ``~/.config/gh/hosts.yml`` — the box's login. The receipt must state which login
+    answered, or ``ok: True`` implies a per-profile isolation that may not exist.
+
+    ``"profile"`` = the login came from the target profile's own secret scope;
+    ``"ambient"`` = it fell through to the caller's login;
+    ``"no-login"`` = gh answered that it has no login at all (exit 4);
+    ``"unknown"`` = the probe itself failed.
+
+    Best effort by contract: this never raises and never changes the gate's verdict.
+    """
+    try:
+        data = _api("user", profile_home=profile_home) or {}
+    except _GateAuthError as exc:
+        return None, "no-login" if "no login" in str(exc) else "unknown"
+    except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
+        return None, "unknown"
+    login = data.get("login") if isinstance(data, dict) else None
+    if not login:
+        return None, "no-login"
+    proven = False
+    if profile_home:
+        from agent.secret_scope import build_profile_secret_scope
+        scope = build_profile_secret_scope(Path(profile_home))
+        proven = any(scope.get(key) for key in _GH_GITHUB_LOGIN_KEYS)
+    return str(login), "profile" if proven else "ambient"
+
+
 def collect_acceptance(contract: str, published_pr: str | None,
                        assignee: str | None = None) -> dict:
     receipt = {"ok": False, "classification": "missing", "head_sha": None,
                "pr_url": published_pr, "checks": [],
+               "assignee": assignee, "gh_login": None, "gh_identity": "unknown",
                "recovery": "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
                            "Use kanban_block if human input is needed; receipts remain on the task event log."}
     if is_placeholder_contract(contract):
@@ -192,6 +232,7 @@ def collect_acceptance(contract: str, published_pr: str | None,
         return receipt
     try:
         profile_home = _assignee_profile_home(assignee)
+        receipt["gh_login"], receipt["gh_identity"] = _gh_login_identity(profile_home)
         declared = _PR.fullmatch(contract)
         url = contract if declared else published_pr
         match = _PR.fullmatch(url or "")
