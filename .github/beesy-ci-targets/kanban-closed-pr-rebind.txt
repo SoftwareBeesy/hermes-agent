@@ -1,0 +1,2 @@
+# KANDEADPR1 — rebind sancionado quando o contrato aponta para PR fechado sem merge.
+tests/hermes_cli/test_kanban_pr_acceptance.py

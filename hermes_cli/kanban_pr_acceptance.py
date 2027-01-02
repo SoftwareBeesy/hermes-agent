@@ -19,10 +19,51 @@ from urllib.parse import quote
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
 
+# The literal placeholder from the docs/help text is not a repository: a card that stores it can
+# never satisfy collect_acceptance(), so it must never be accepted as a contract.
+_PLACEHOLDER_CONTRACTS = frozenset({"owner/repo"})
+
+
+def is_placeholder_contract(value: str | None) -> bool:
+    """True when ``value`` is the documentation placeholder rather than a real repository."""
+    return isinstance(value, str) and value.strip().lower() in _PLACEHOLDER_CONTRACTS
+
+
+def contract_repo(value: str | None) -> str | None:
+    """Repository a contract points at: ``owner/repo`` for repo text, the URL's repo for a PR URL."""
+    if not isinstance(value, str):
+        return None
+    match = _PR.fullmatch(value)
+    if match:
+        return match.group(1)
+    return value if _REPO.fullmatch(value) else None
+
+
+def pr_state(url: str, *, profile_home: str | None = None) -> dict:
+    """REST read of one PR: state OPEN|CLOSED|MERGED, the merged flag and the head sha."""
+    match = _PR.fullmatch(url) if isinstance(url, str) else None
+    if not match:
+        raise ValueError("not a GitHub PR URL")
+    repo, number = match.group(1), int(match.group(2))
+    data = _api(f"repos/{repo}/pulls/{number}", profile_home=profile_home)
+    return {
+        "repo": repo,
+        "number": number,
+        "state": "MERGED" if data.get("merged") else str(data["state"]).upper(),
+        "merged": bool(data.get("merged")),
+        "head_sha": (data.get("head") or {}).get("sha"),
+    }
+
 
 def validate_contract(value: str | None) -> str:
     if value is None or value == "local-only":
         return "local-only"
+    if is_placeholder_contract(value):
+        raise ValueError(
+            "completion_contract must name a real repository: 'OWNER/REPO' is the documentation "
+            "placeholder, not a repo. Pass '<owner>/<repo>' (e.g. 'SoftwareBeesy/hermes-agent') or "
+            "the exact GitHub PR URL, or 'local-only' when no PR gate is required"
+        )
     if not isinstance(value, str) or not (_REPO.fullmatch(value) or _PR.fullmatch(value)):
         raise ValueError("completion_contract must be local-only, OWNER/REPO, or an exact GitHub PR URL")
     return value
@@ -94,6 +135,12 @@ def _gh_env(profile_home: str | None) -> dict[str, str] | None:
     instead of overlaying the whole scope (#134669: the gh child never needs
     the assignee's provider keys or adapter secrets).
     ``None`` keeps the ambient env — unassigned cards behave exactly as before.
+
+    The pin only fires for a *routed* home (`_is_routed_home`): when the target profile is the
+    caller's own, the child keeps the launcher's HOME and, without a login in that profile's
+    `.env`, gh reads `~/.config/gh/hosts.yml` — the box's login. So per-profile acceptance holds
+    only where the profile has a login of its own; the receipt states which login answered
+    (`gh_login` / `gh_identity`) instead of implying isolation that may not exist.
     """
     if not profile_home:
         return None
@@ -135,14 +182,90 @@ def _assignee_profile_home(assignee: str | None) -> str | None:
         raise _GateAuthError(f"assignee profile {assignee!r} cannot be resolved") from None
 
 
+def _gh_login_identity(profile_home: str | None) -> tuple[str | None, str]:
+    """(login that answered the acceptance, where that login came from).
+
+    ``_gh_env`` pins the login only for a *routed* home (a card owned by another profile);
+    a worker completing its own card keeps the launcher's ``HOME`` and, with no
+    ``_GH_GITHUB_LOGIN_KEYS`` in its own profile ``.env``, ``gh`` falls through to
+    ``~/.config/gh/hosts.yml`` — the box's login. The receipt must state which login
+    answered, or ``ok: True`` implies a per-profile isolation that may not exist.
+
+    ``"profile"`` = the login came from the target profile's own secret scope;
+    ``"ambient"`` = it fell through to the caller's login;
+    ``"no-login"`` = gh answered that it has no login at all (exit 4);
+    ``"unknown"`` = the probe itself failed.
+
+    Best effort by contract: this never raises and never changes the gate's verdict.
+    """
+    try:
+        data = _api("user", profile_home=profile_home) or {}
+    except _GateAuthError as exc:
+        return None, "no-login" if "no login" in str(exc) else "unknown"
+    except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
+        return None, "unknown"
+    login = data.get("login") if isinstance(data, dict) else None
+    if not login:
+        return None, "no-login"
+    proven = False
+    if profile_home:
+        # Provenance is a label, not a measurement: if the profile scope cannot be read
+        # (broken import, vault RuntimeError), identity degrades to "unknown" — never
+        # "ambient", which would assert an unmeasured origin — and the gate does not fall.
+        try:
+            from agent.secret_scope import build_profile_secret_scope
+            scope = build_profile_secret_scope(Path(profile_home))
+            proven = any(scope.get(key) for key in _GH_GITHUB_LOGIN_KEYS)
+        except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
+            return str(login), "unknown"
+    return str(login), "profile" if proven else "ambient"
+
+
+_DEFAULT_RECOVERY = (
+    "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
+    "Use kanban_block if human input is needed; receipts remain on the task event log."
+)
+
+
+def acceptance_receipt(published_pr: str | None, assignee: str | None = None, *,
+                       recovery: str = _DEFAULT_RECOVERY) -> dict:
+    """The single acceptance-receipt skeleton: no caller lists keys by hand."""
+    return {"ok": False, "classification": "missing", "head_sha": None,
+            "pr_url": published_pr, "checks": [],
+            "assignee": assignee, "gh_login": None, "gh_identity": "unknown",
+            "recovery": recovery}
+
+
+def stamp_identity(receipt: dict, assignee: str | None, *,
+                   profile_home: str | None = None) -> dict:
+    """Stamp which ``gh`` login answered, with measured provenance.
+
+    Best effort: never raises and never changes the gate's verdict. Unmeasured identity
+    stays ``unknown`` — never ``ambient``, which would assert an unread origin.
+    """
+    receipt["assignee"] = assignee
+    try:
+        home = profile_home if profile_home is not None else _assignee_profile_home(assignee)
+        receipt["gh_login"], receipt["gh_identity"] = _gh_login_identity(home)
+    except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
+        receipt["gh_login"], receipt["gh_identity"] = None, "unknown"
+    return receipt
+
+
 def collect_acceptance(contract: str, published_pr: str | None,
                        assignee: str | None = None) -> dict:
-    receipt = {"ok": False, "classification": "missing", "head_sha": None,
-               "pr_url": published_pr, "checks": [],
-               "recovery": "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
-                           "Use kanban_block if human input is needed; receipts remain on the task event log."}
+    receipt = acceptance_receipt(published_pr, assignee)
+    if is_placeholder_contract(contract):
+        receipt["detail"] = (
+            "The persisted completion contract is the documentation placeholder "
+            f"{contract!r}; it cannot be verified. Rebind it once the PR exists: "
+            f"hermes kanban edit <task-id> --completion-contract <owner>/<repo> "
+            "(or the exact PR URL) --contract-reason '<why>'"
+        )
+        return receipt
     try:
-        profile_home = _assignee_profile_home(assignee)
+        profile_home = _assignee_profile_home(assignee)   # strict: unknown profile = auth
+        stamp_identity(receipt, assignee, profile_home=profile_home)
         declared = _PR.fullmatch(contract)
         url = contract if declared else published_pr
         match = _PR.fullmatch(url or "")
@@ -160,8 +283,22 @@ def collect_acceptance(contract: str, published_pr: str | None,
         pr = repository["pullRequest"]
         sha, branch = pr["headRefOid"], pr["baseRefName"]
         receipt["head_sha"] = sha
-        if not re.fullmatch(r"[0-9a-f]{40}", sha) or pr["state"] not in {"OPEN", "MERGED"}:
-            raise ValueError("PR is closed or current head is unavailable")
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("current head is unavailable")
+        if pr["state"] not in {"OPEN", "MERGED"}:
+            receipt["classification"] = "closed"
+            receipt["detail"] = (
+                f"The completion contract points at {url}, which is closed without merge; "
+                "its head will never satisfy acceptance. Close the card by declaring "
+                "metadata.published_pr = the PR that actually carries the deliverable in the "
+                "same repository: the gate replaces the dead contract once, and only with a PR "
+                "it measures green. Do not reopen the dead PR."
+            )
+            receipt["recovery"] = (
+                "Declare metadata.published_pr = the PR that carries the deliverable "
+                "(same repository) and retry completion; the gate rebinds the dead contract once."
+            )
+            return receipt
         protection = (pr.get("baseRef") or {}).get("branchProtectionRule") or {}
         required = {(r["context"], (r.get("app") or {}).get("databaseId")) for r in protection.get("requiredStatusChecks", [])}
         rules = _api(f"repos/{repo}/rules/branches/{quote(branch, safe='')}?per_page=100",
@@ -214,15 +351,39 @@ def collect_acceptance(contract: str, published_pr: str | None,
         receipt["ok"] = receipt["classification"] == "success"
         return receipt
     except _GateAuthError as exc:
-        login = f"assignee profile {assignee!r}'s gh login" if assignee else "the ambient gh login"
+        return fault_receipt(receipt, exc, assignee)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError,
+            RuntimeError, ImportError):
+        return fault_receipt(receipt, None, assignee)
+
+
+def _login_phrase(receipt: dict, assignee: str | None) -> str:
+    """Provenance phrase: only assert what the stamp measured."""
+    identity, login = receipt.get("gh_identity"), receipt.get("gh_login")
+    if identity == "profile" and login:
+        return f"assignee profile {assignee!r}'s own gh login ({login})"
+    if identity == "ambient" and login:
+        return f"the ambient gh login ({login})"
+    if identity == "no-login":
+        if assignee:
+            return f"assignee profile {assignee!r}'s gh login reports no authenticated user"
+        return "a gh login that reports no authenticated user"
+    if assignee:
+        return f"an unmeasured gh login for assignee profile {assignee!r}"
+    return "a gh login whose provenance could not be measured"
+
+
+def fault_receipt(receipt: dict, exc: BaseException | None, assignee: str | None) -> dict:
+    """Classify a failed acceptance read on the caller's receipt: auth vs infra."""
+    if isinstance(exc, _GateAuthError):
+        login = _login_phrase(receipt, assignee)
         receipt.update(classification="auth",
                        detail=f"GitHub refused the acceptance read ({exc}) as {login}; "
                               "fix that profile's GitHub credentials/access to the repository, then retry completion.")
-        return receipt
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError):
+    else:
         # Never persist gh stderr (credentials/host details); the failed phase is actionable.
         receipt.update(classification="infra", detail="GitHub acceptance evidence unavailable or incomplete; check gh authentication/API access and retry.")
-        return receipt
+    return receipt
 
 
 def _record_unverifiable_status(receipt: dict, status: dict, sha: str, app_id: int) -> str:

@@ -1,8 +1,10 @@
 """Two lifecycle invariants, using real SQLite and a local GitHub HTTP contract."""
 import json
 import os
+import re
 import sys
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -13,37 +15,88 @@ from hermes_cli.kanban_db_connect import connect
 
 @pytest.fixture
 def github(tmp_path, monkeypatch):
-    state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": []}
+    state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": [],
+             "state": "OPEN",
+             "required": [{"context": "required", "app": {"databaseId": 1}}],
+             "merge_commit": "c" * 40}
+
+    def graphql_state(entry):
+        raw = str(entry.get("state", "open")).lower()
+        if entry.get("merged") or raw == "merged":
+            return "MERGED"
+        return "OPEN" if raw == "open" else "CLOSED"
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             state["requests"].append(self.path)
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query).get("query", [""])[0]
+            prs = state.get("prs") or {}
             sha = state["head"]
-            if self.path == "/graphql":
-                value = {"data": {"repository": {"pullRequest": {
-                    "headRefOid": sha, "baseRefName": "main", "state": "OPEN",
-                    "baseRef": {"branchProtectionRule": {"requiredStatusChecks": [
-                        {"context": "required", "app": {"databaseId": 1}}]}}}}}}
-            elif "/rules/branches/" in self.path:
+            if path == "/graphql":
+                number_match = re.search(r"pullRequest\(number:(\d+)\)", query)
+                entry = prs.get(int(number_match[1])) if prs and number_match else None
+                if entry is not None:
+                    value = {"data": {"repository": {"pullRequest": {
+                        "headRefOid": entry["head"], "baseRefName": "main",
+                        "state": graphql_state(entry),
+                        "baseRef": {"branchProtectionRule": {
+                            "requiredStatusChecks": state["required"]}}}}}}
+                else:
+                    value = {"data": {"repository": {"pullRequest": {
+                        "headRefOid": sha, "baseRefName": "main", "state": state["state"],
+                        "baseRef": {"branchProtectionRule": {"requiredStatusChecks": state["required"]}}}}}}
+            elif "/rules/branches/" in path:
                 value = [[]]
-            elif "/check-runs" in self.path:
-                run = {"id": 42, "name": "required", "head_sha": sha,
-                       "app": {"id": 1}, "status": "in_progress" if state["conclusion"] == "pending" else "completed", "conclusion": state["conclusion"],
-                       "html_url": "https://github.com/acme/repo/actions/runs/42"}
-                if state.get("stale"):
-                    run["head_sha"] = "b" * 40
-                runs = [] if state.get("missing") else [run]
-                value = [{"total_count": 100 + len(runs), "check_runs": [
-                    {**run, "id": 1000 + i, "name": "optional", "conclusion": "skipped"}
-                    for i in range(100)]}, {"total_count": 100 + len(runs), "check_runs": runs}]
+            elif "/check-runs" in path:
+                head_match = re.search(r"/commits/([0-9a-f]{40})/check-runs", path)
+                run_sha = head_match[1] if head_match else sha
+                entry = next((e for e in prs.values() if e.get("head") == run_sha), None)
+                if entry is not None:
+                    conclusion = entry.get("conclusion", "success")
+                    run = {"id": 42, "name": "required", "head_sha": run_sha,
+                           "app": {"id": 1},
+                           "status": "in_progress" if conclusion == "pending" else "completed",
+                           "conclusion": conclusion,
+                           "html_url": "https://github.com/acme/repo/actions/runs/42"}
+                    runs = [run]
+                    value = [{"total_count": len(runs), "check_runs": runs}]
+                elif "pages" in state:
+                    value = [dict(page) for page in state["pages"]]
+                else:
+                    if "runs" in state:
+                        runs = [dict(run) for run in state["runs"]]
+                    else:
+                        run = {"id": 42, "name": "required", "head_sha": sha,
+                               "app": {"id": 1}, "status": "in_progress" if state["conclusion"] == "pending" else "completed", "conclusion": state["conclusion"],
+                               "html_url": "https://github.com/acme/repo/actions/runs/42"}
+                        if state.get("stale"):
+                            run["head_sha"] = "b" * 40
+                        body = [] if state.get("missing") else [run]
+                        runs = [{**run, "id": 1000 + i, "name": "optional", "conclusion": "skipped"}
+                                for i in range(100)] + body
+                    value = [{"total_count": len(runs), "check_runs": runs}]
                 if state.get("race"):
                     state["race"]()
                 if state.get("head_change"):
                     state["head"] = "b" * 40
-            elif "/statuses" in self.path:
+            elif "/statuses" in path:
                 value = [[]]
-            elif "/pulls/" in self.path:
-                value = {"head": {"sha": sha}, "base": {"ref": "main"}, "state": "open"}
+            elif "/pulls/" in path:
+                number_match = re.search(r"/pulls/(\d+)", path)
+                entry = prs.get(int(number_match[1])) if prs and number_match else None
+                if entry is not None:
+                    merged = bool(entry.get("merged")) or str(entry.get("state", "")).lower() == "merged"
+                    closed = merged or str(entry.get("state", "")).lower() == "closed"
+                    value = {"head": {"sha": entry["head"]}, "base": {"ref": "main"},
+                             "state": "closed" if closed else "open", "merged": merged,
+                             "merge_commit_sha": state.get("merge_commit") if merged else None}
+                else:
+                    merged = state["state"] == "MERGED"
+                    value = {"head": {"sha": sha}, "base": {"ref": "main"},
+                             "state": "closed" if merged else "open", "merged": merged,
+                             "merge_commit_sha": state.get("merge_commit") if merged else None}
             else:
                 self.send_error(404)
                 return
@@ -60,9 +113,14 @@ def github(tmp_path, monkeypatch):
     shim = tmp_path / "bin"
     shim.mkdir()
     gh = shim / "gh"
-    gh.write_text(f"#!{sys.executable}\nimport sys,urllib.request\n"
-                  f"u='http://127.0.0.1:{server.server_port}/'+sys.argv[2]\n"
-                  "print(urllib.request.urlopen(u).read().decode())\n")
+    gh.write_text(f"#!{sys.executable}\n"
+                  "import sys,urllib.parse,urllib.request\n"
+                  "endpoint=sys.argv[2]\n"
+                  f"url='http://127.0.0.1:{server.server_port}/'+endpoint\n"
+                  "query=[a[6:] for a in sys.argv if a.startswith('query=')]\n"
+                  "if query:\n"
+                  "    url += '?' + urllib.parse.urlencode({'query': query[0]})\n"
+                  "print(urllib.request.urlopen(url).read().decode())\n")
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", str(shim) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
@@ -347,3 +405,407 @@ def test_assigned_card_with_unresolvable_profile_is_auth_not_ambient(tmp_path, m
             "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,)).fetchone()[0])
     assert receipt["classification"] == "auth"
     assert "'ghost'" in receipt["detail"] and "cannot be resolved" in receipt["detail"]
+
+
+# --- KANBAN-CC-REBIND: the 'OWNER/REPO' placeholder contract and its sanctioned rebind ---
+
+PR_URL = "https://github.com/acme/repo/pull/7"
+
+
+@pytest.fixture
+def kanban_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    kb.init_db()
+
+
+def _seed_legacy_placeholder(conn, *, evidence=PR_URL):
+    """A row written before the placeholder guard existed: create defaults to
+    local-only and the UPDATE replays what older versions persisted — the
+    fixture reproduces the legacy row; the repair under test is the rebind."""
+    tid = kb.create_task(conn, title="legacy placeholder card")
+    conn.execute("UPDATE tasks SET completion_contract='OWNER/REPO' WHERE id = ?", (tid,))
+    if evidence is not None:
+        conn.execute(
+            "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'pr_acceptance', ?, ?)",
+            (tid, json.dumps({"pr_url": evidence}), 1700000000),
+        )
+    return tid
+
+
+@pytest.mark.platforms("linux")
+def test_placeholder_contract_is_rejected_at_creation(kanban_home):
+    with connect() as conn:
+        with pytest.raises(ValueError, match="OWNER/REPO"):
+            kb.create_task(conn, title="placeholder card", completion_contract="OWNER/REPO")
+        assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("variant", ["owner/repo", " Owner/Repo "])
+def test_placeholder_contract_rejection_is_case_and_space_insensitive(kanban_home, variant):
+    with connect() as conn:
+        with pytest.raises(ValueError, match="OWNER/REPO"):
+            kb.create_task(conn, title="placeholder card", completion_contract=variant)
+
+
+@pytest.mark.platforms("linux")
+def test_placeholder_contract_fails_fast_before_any_gh_spawn(github):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn, evidence=None)
+        assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = json.loads(conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance' "
+            "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()[0])
+        assert receipt["classification"] == "missing"
+        assert "hermes kanban edit" in receipt["detail"]
+        assert "--completion-contract" in receipt["detail"]
+        assert "--contract-reason" in receipt["detail"]
+        assert github["requests"] == []  # no gh call for a placeholder contract
+
+
+@pytest.mark.platforms("linux")
+def test_placeholder_receipt_names_the_repair():
+    # No HTTP fixture is active here: if the placeholder guard were missing, this unit
+    # call would be free to spawn gh; passing at all proves it never gets that far.
+    from hermes_cli.kanban_pr_acceptance import collect_acceptance
+
+    receipt = collect_acceptance("OWNER/REPO", PR_URL, assignee=None)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "missing"
+    assert "hermes kanban edit" in receipt["detail"]
+    assert "--completion-contract" in receipt["detail"]
+    assert "--contract-reason" in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_contract_to_the_recorded_pr_url(kanban_home):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn)
+        assert kb.edit_task(conn, tid, completion_contract=PR_URL,
+                            contract_reason="PR recorded by the gate")
+        assert kb.get_task(conn, tid).completion_contract == PR_URL
+        event = json.loads(conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+            (tid,)).fetchone()[0])
+    assert event == {"from": "OWNER/REPO", "to": PR_URL, "reason": "PR recorded by the gate",
+                     "evidence_pr_url": PR_URL}
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_contract_to_the_repo_of_recorded_evidence(kanban_home):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn)
+        assert kb.edit_task(conn, tid, completion_contract="acme/repo", contract_reason="repo only")
+        assert kb.get_task(conn, tid).completion_contract == "acme/repo"
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_refuses_a_card_that_is_already_executable(kanban_home):
+    with connect() as conn:
+        tid = kb.create_task(conn, title="real repo", completion_contract="acme/repo")
+        with pytest.raises(ValueError, match="already executable"):
+            kb.edit_task(conn, tid, completion_contract=PR_URL, contract_reason="why not")
+        assert kb.get_task(conn, tid).completion_contract == "acme/repo"
+        assert conn.execute(
+            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+            (tid,)).fetchone()[0] == 0
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_without_evidence_is_refused(kanban_home):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn, evidence=None)
+        with pytest.raises(ValueError, match="no pr_acceptance evidence"):
+            kb.edit_task(conn, tid, completion_contract=PR_URL, contract_reason="why not")
+        assert kb.get_task(conn, tid).completion_contract == "OWNER/REPO"
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("offender", ["other/repo", "https://github.com/other/repo/pull/9"])
+def test_rebind_refuses_evidence_from_a_different_repo(kanban_home, offender):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn)
+        with pytest.raises(ValueError, match="does not match the recorded evidence"):
+            kb.edit_task(conn, tid, completion_contract=offender, contract_reason="why not")
+        assert kb.get_task(conn, tid).completion_contract == "OWNER/REPO"
+
+
+@pytest.mark.platforms("linux")
+def test_placeholder_card_completes_after_rebind(github):
+    with connect() as conn:
+        tid = _seed_legacy_placeholder(conn)
+        assert kb.edit_task(conn, tid, completion_contract=PR_URL, contract_reason="PR recorded")
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": PR_URL})
+        task = kb.get_task(conn, tid)
+        assert task.status == "done"
+        assert task.completion_contract == PR_URL
+        receipt = json.loads(conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance' "
+            "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()[0])
+    assert receipt["ok"] is True and receipt["head_sha"] == "a" * 40
+
+
+# --- KANDEADPR1 P-04: a contract stuck on a closed-without-merge PR is rebound once ---
+
+CLOSED_PR_URL = "https://github.com/acme/repo/pull/861"
+GREEN_PR_URL = "https://github.com/acme/repo/pull/850"
+
+
+def _multi_pr_state(green_conclusion="success"):
+    return {
+        861: {"state": "closed", "merged": False, "head": "f" * 40, "conclusion": "success"},
+        850: {"state": "merged", "merged": True, "head": "a" * 40, "conclusion": green_conclusion},
+    }
+
+
+def _rebound_events(conn, tid):
+    return [json.loads(r[0]) for r in conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND kind='contract_rebound'",
+        (tid,))]
+
+
+@pytest.mark.platforms("linux")
+def test_closed_contract_rebinds_once_to_green_successor(github):
+    from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance
+
+    github["prs"] = _multi_pr_state()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="dead contract", completion_contract=CLOSED_PR_URL)
+        acceptance = prepare_acceptance(conn, tid, None, {"published_pr": GREEN_PR_URL})
+        assert acceptance is not False
+        assert acceptance[1]["ok"] is True
+        assert kb.get_task(conn, tid).completion_contract == GREEN_PR_URL
+        events = _rebound_events(conn, tid)
+        assert len(events) == 1
+        assert events[0]["from"] == CLOSED_PR_URL and events[0]["to"] == GREEN_PR_URL
+        assert events[0]["reason"]
+        assert kb.complete_task(conn, tid, result="done", metadata={"published_pr": GREEN_PR_URL})
+        task = kb.get_task(conn, tid)
+        assert task.status == "done"
+        assert task.completion_contract == GREEN_PR_URL
+        assert len(_rebound_events(conn, tid)) == 1
+
+
+@pytest.mark.platforms("linux")
+def test_closed_contract_rebind_refuses_a_successor_that_is_not_green(github):
+    with connect() as conn:
+        for conclusion in ("pending", "failure"):
+            github["prs"] = _multi_pr_state(green_conclusion=conclusion)
+            tid = kb.create_task(conn, title=f"dead {conclusion}",
+                                 completion_contract=CLOSED_PR_URL)
+            assert not kb.complete_task(conn, tid, result="done",
+                                        metadata={"published_pr": GREEN_PR_URL})
+            task = kb.get_task(conn, tid)
+            assert task.status != "done"
+            assert task.completion_contract == CLOSED_PR_URL
+            assert conclusion in (task.last_failure_error or "")
+            assert _rebound_events(conn, tid) == []
+
+
+@pytest.mark.platforms("linux")
+def test_closed_contract_rebind_refuses_a_different_repository(github):
+    from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance
+
+    other_pr = "https://github.com/other/repo/pull/9"
+    github["prs"] = {861: {"state": "closed", "merged": False, "head": "f" * 40,
+                           "conclusion": "success"}}
+    with connect() as conn:
+        tid = kb.create_task(conn, title="cross repo", completion_contract=CLOSED_PR_URL)
+        acceptance = prepare_acceptance(conn, tid, None, {"published_pr": other_pr})
+        assert acceptance is not False
+        assert acceptance[1]["ok"] is False
+        assert "different repository" in acceptance[1]["detail"]
+        assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
+        assert _rebound_events(conn, tid) == []
+    assert not any("other/repo" in path for path in github["requests"])
+
+
+@pytest.mark.platforms("linux")
+def test_closed_contract_rebind_happens_only_once(github):
+    from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance
+
+    github["prs"] = _multi_pr_state()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="already rebound", completion_contract=CLOSED_PR_URL)
+        conn.execute(
+            "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'contract_rebound', ?, ?)",
+            (tid, json.dumps({"from": "OWNER/REPO", "to": CLOSED_PR_URL, "reason": "earlier"}), 1700000000))
+        acceptance = prepare_acceptance(conn, tid, None, {"published_pr": GREEN_PR_URL})
+        assert acceptance is not False
+        assert acceptance[1]["ok"] is False
+        assert "contract_rebound" in acceptance[1]["detail"]
+        assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
+        assert len(_rebound_events(conn, tid)) == 1
+
+
+@pytest.mark.platforms("linux")
+def test_executable_contract_is_not_freely_repointed(github):
+    from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance
+
+    with connect() as conn:
+        for contract_state in ("open", "merged"):
+            github["prs"] = _multi_pr_state()
+            github["prs"][861] = {"state": contract_state,
+                                  "merged": contract_state == "merged",
+                                  "head": "f" * 40, "conclusion": "success"}
+            tid = kb.create_task(conn, title=f"{contract_state} contract",
+                                 completion_contract=CLOSED_PR_URL)
+            acceptance = prepare_acceptance(conn, tid, None, {"published_pr": GREEN_PR_URL})
+            assert acceptance is not False
+            assert acceptance[1]["ok"] is False
+            assert "not closed without merge" in acceptance[1]["detail"]
+            assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
+            assert _rebound_events(conn, tid) == []
+
+
+@pytest.mark.platforms("linux")
+def test_closed_pr_receipt_names_the_dead_contract_not_infra(github):
+    from hermes_cli.kanban_pr_acceptance import collect_acceptance
+
+    github["prs"] = _multi_pr_state()
+    receipt = collect_acceptance(CLOSED_PR_URL, CLOSED_PR_URL, assignee=None)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "closed"
+    assert receipt["classification"] != "infra"
+    assert "closed without merge" in receipt["detail"]
+    assert "published_pr" in receipt["detail"]
+    assert "rebind" in receipt["recovery"]
+
+
+# --- KANREBINDFAULT1: a failed rebind read becomes a classified receipt, never an exception ---
+
+def _last_receipt(conn, tid):
+    return json.loads(conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance' "
+        "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()[0])
+
+
+def _faulted_gh(monkeypatch, fault):
+    """Inject a read failure into ``gh`` for the contract PR (861) only; the successor
+    (850) is still measured by the fixture's real shim."""
+    import hermes_cli.kanban_pr_acceptance as acc
+
+    real = acc.subprocess.run
+
+    def fake(cmd, **kwargs):
+        endpoint = cmd[2]
+        if endpoint.startswith("repos/acme/repo/pulls/861"):
+            if fault == "auth":
+                raise acc.subprocess.CalledProcessError(1, cmd, output="",
+                                                        stderr="gh: HTTP 403: Forbidden")
+            if fault == "api":
+                raise acc.subprocess.CalledProcessError(1, cmd, output="",
+                                                        stderr="gh: HTTP 502: Bad Gateway")
+            if fault == "empty":
+                return acc.subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(acc.subprocess, "run", fake)
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("fault,classification", [
+    ("auth", "auth"),
+    ("api", "infra"),
+    ("empty", "infra"),
+])
+def test_rebind_fault_records_a_classified_receipt_without_raising(github, monkeypatch,
+                                                                   fault, classification):
+    github["prs"] = _multi_pr_state()
+    _faulted_gh(monkeypatch, fault)
+    with connect() as conn:
+        tid = kb.create_task(conn, title=f"rebind {fault}", completion_contract=CLOSED_PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": GREEN_PR_URL})
+        task = kb.get_task(conn, tid)
+        receipt = _last_receipt(conn, tid)
+        assert task.status != "done"
+        assert task.completion_contract == CLOSED_PR_URL
+        assert (task.last_failure_error or "").startswith(f"PR acceptance {classification}:")
+        assert _rebound_events(conn, tid) == []
+    assert receipt["classification"] == classification
+    assert receipt["ok"] is False
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_with_non_pr_published_pr_is_missing_not_typeerror(github):
+    github["prs"] = _multi_pr_state()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="rebind non-pr", completion_contract=CLOSED_PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": "acme/repo"})
+        task = kb.get_task(conn, tid)
+        receipt = _last_receipt(conn, tid)
+        assert task.status != "done"
+        assert task.completion_contract == CLOSED_PR_URL
+        assert _rebound_events(conn, tid) == []
+    assert receipt["classification"] == "missing"
+    assert {"head_sha", "assignee", "gh_login", "gh_identity"} <= set(receipt)
+    assert "published_pr" in receipt["detail"]
+
+
+# --- KANREBINDGUARD1: the non-PR guard and the rebind's try, proven by mutation ---
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_guard_refuses_non_pr_published_pr_before_any_read(github):
+    """The guard is only reachable by a direct call: the public path filters first.
+
+    Proves a non-PR ``published_pr`` becomes a ``missing`` refusal without any
+    ``gh`` read of the PR. The refusal receipt stamps identity (one ``GET /user``),
+    but no read touches the contract PR. Deleting the guard turns this test red: the
+    following comparison's ``TypeError`` falls into the ``except`` and the
+    classification becomes ``infra``.
+    """
+    from hermes_cli.kanban_pr_acceptance_store import _rebind_dead_contract, _snapshot
+
+    github["prs"] = _multi_pr_state()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="guard non-pr", completion_contract=CLOSED_PR_URL)
+        snapshot = _snapshot(conn, tid)
+        assert snapshot[2] == CLOSED_PR_URL
+        kept, receipt = _rebind_dead_contract(
+            conn, tid, snapshot, CLOSED_PR_URL, "acme/repo", None)
+        assert kept == snapshot
+        assert receipt["ok"] is False
+        assert receipt["classification"] == "missing"
+        assert "not a GitHub PR URL" in receipt["detail"]
+        assert {"head_sha", "assignee", "gh_login", "gh_identity"} <= set(receipt)
+        assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
+        assert _rebound_events(conn, tid) == []
+    assert github["requests"] == ["/user"]  # identity stamp only; the contract PR is never read
+
+
+@pytest.mark.platforms("linux")
+def test_rebind_write_failure_propagates_instead_of_becoming_a_github_receipt(github, monkeypatch):
+    """A local rebind write failure is not a GitHub receipt: it rolls back and rises.
+
+    In the previous code ``_append_event``'s ``OSError`` was swallowed by the ``try``
+    and became an ``infra`` receipt with ``complete_task`` returning False — this
+    test is the one that fails there and passes here. The fault targets only the
+    ``contract_rebound`` event: ``create_task`` and ``record_acceptance`` also append
+    events and must keep working.
+    """
+    real_append = kb._append_event
+
+    def broken_append(conn, task_id, kind, payload, *args, **kwargs):
+        if kind == "contract_rebound":
+            raise OSError("disk I/O error while appending the rebind event")
+        return real_append(conn, task_id, kind, payload, *args, **kwargs)
+
+    github["prs"] = _multi_pr_state()
+    monkeypatch.setattr(kb, "_append_event", broken_append)
+    with connect() as conn:
+        tid = kb.create_task(conn, title="rebind write fault", completion_contract=CLOSED_PR_URL)
+        with pytest.raises(OSError):
+            kb.complete_task(conn, tid, result="done", metadata={"published_pr": GREEN_PR_URL})
+        task = kb.get_task(conn, tid)
+        assert task.status != "done"
+        assert task.completion_contract == CLOSED_PR_URL
+        assert task.last_failure_error is None
+        assert _rebound_events(conn, tid) == []
+        assert conn.execute(
+            "SELECT count(*) FROM task_events WHERE task_id=? AND kind='pr_acceptance'",
+            (tid,),
+        ).fetchone()[0] == 0
