@@ -391,9 +391,14 @@ def _cmd_create(args: argparse.Namespace) -> int:
         except ValueError as exc:
             return _err(f"kanban: {exc}", 2)
         task = kb.get_task(conn, task_id)
-    # CARDTXT1 (D-065): advisory only — the card is created regardless; the
-    # warning rides along on stderr (text) or as `aviso_texto` (--json).
-    aviso = conferir_texto_do_card(args.title, body)
+        # CARDTXT1 (D-065): advisory only — the card is created regardless; the
+        # warning rides along on stderr (text) or as `aviso_texto` (--json).
+        try:
+            aviso = conferir_texto_do_card(args.title, body)
+        except Exception:
+            # The card is already created and the exit code cannot change:
+            # a detector failure means "no warning", never a failed creation.
+            aviso = None
     if getattr(args, "json", False):
         payload = _task_to_dict(task)
         if aviso:

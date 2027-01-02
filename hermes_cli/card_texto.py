@@ -19,7 +19,10 @@ _RE_CODIGO_CARD = re.compile(r"\bt_[0-9a-f]{8}\b")
 _RE_IP = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _RE_NUMERO_PR = re.compile(r"#\d{1,6}\b")
 _RE_HEX = re.compile(r"\b[0-9a-f]{7,40}\b")
-_RE_ENTREGA = re.compile(r"(?im)^[ \t>*-]*(?:o que fica pronto|entrega)\b")
+_RE_ENTREGA = re.compile(
+    r"(?im)^[ \t>*_-]{0,3}#{0,3}[ \t>*_-]*"
+    r"(?:o que fica pronto(?![a-z0-9])[ \t>*_:]*|entrega(?![a-z0-9])[ \t>*_]*[:.][ \t>*_:]*)"
+)
 
 ORDEM = (
     "nome_longo",
