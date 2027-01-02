@@ -48,11 +48,96 @@ import type {
 type Rest = <T>(path: string, opts?: PluginRestOptions) => Promise<T>
 type Socket = (path: string, onMessage: (data: unknown) => void) => () => void
 
+/** One board a bot's ongoing readout spanned. */
+export interface OngoingBoard {
+  name: string
+  slug: string
+}
+
+/** A live task plus the board it lives on — the pane merges every board. */
+export interface OngoingRow extends KanbanTask {
+  board: string
+  board_name: string
+  /** Unix seconds when the card was completed — only on the recent `done` group,
+   *  used to order it newest-first. Absent on every live row. */
+  completed_at?: null | number
+  /** `own` when the bot is the assignee; `delegated` when it only created the
+   *  card for someone else. Absent on older backends (treated as `own`). */
+  origin?: 'delegated' | 'own'
+  /** Assignee of the row (the delegated bot), null when nobody owns it. */
+  owner?: null | string
+  /** Written reason on the card's latest `blocked` event, or null when none was
+   *  recorded (the pane says so rather than inventing one). */
+  block_reason?: null | string
+  /** Unix seconds of that same `blocked` event — the age of the block. */
+  block_reason_at?: null | number
+  /** Server-side classification of what the block waits on: `operator` (a
+   *  person's input/capability), `work` (a dependency/other work), or
+   *  `unknown` (untyped stall, shown with work). */
+  while_waiting?: 'operator' | 'work' | 'unknown'
+  /** The row's subject: its title's first `[assunto]` prefix, brackets stripped
+   *  and trimmed to 40 chars, or null. Absent on backends before PAINELCONV4 —
+   *  the pane then derives it from the title. */
+  subject?: null | string
+  /** Originating HERMES_SESSION_ID (the conversation that created the card), or
+   *  null for cards created from the CLI/dashboard before card↔conversation
+   *  linking. Absent on older backends. */
+  session_id?: null | string
+}
+
+/** Per-subject counts — `done` is history and never decides the order. */
+export interface OngoingSubjectCounts {
+  blocked: number
+  done: number
+  queue: number
+  running: number
+}
+
+/** One subject bucket, already in the pane's render order. */
+export interface OngoingSubject {
+  counts: OngoingSubjectCounts
+  subject: null | string
+}
+
+/** `GET /ongoing` payload: one bot's work grouped by urgency, plus the cards it
+ *  completed in the last 24 h (`done`). */
+export interface OngoingPayload {
+  assignee: string
+  boards: OngoingBoard[]
+  counts: {
+    blocked: number
+    done: number
+    delegated: number
+    queue: number
+    running: number
+    waiting: number
+    waiting_operator: number
+    waiting_work: number
+    /** Present only when `session_id` scoped the read: rows of that conversation. */
+    in_conversation?: number
+    /** Present only when `session_id` scoped the read: rows with no conversation link. */
+    no_conversation?: number
+  }
+  groups: { blocked: OngoingRow[]; done: OngoingRow[]; queue: OngoingRow[]; running: OngoingRow[] }
+  now: number
+  /** `conversation` when the read was scoped to a focused session, else `profile`.
+   *  Absent on older backends. */
+  scope?: 'conversation' | 'profile'
+  /** Subject buckets in live-total order (name asc on a tie, null last). Absent
+   *  on older backends — the pane derives and orders them from the rows. */
+  subjects?: OngoingSubject[]
+}
+
 let rest: null | Rest = null
 let os: null | PluginOs = null
 
 /** Selected board slug ('' = the server's current board). Persisted. */
 export const $boardSlug = atom<string>('')
+
+/** "Open this card" request raised by the ongoing pane: it can show cards from
+ *  any board, so the click carries the board slug and the board page adopts it
+ *  before opening the drawer. Cleared by the page once consumed. */
+export const $pendingOpenTask = atom<null | { board: string; id: string }>(null)
 
 /** Pinned board slugs, in tab order, for the active connection. Persisted. */
 export const $pinnedBoards = atom<string[]>([])
@@ -508,6 +593,12 @@ export const boardKey = (scope: string, slug: string, archived: boolean) =>
 export const taskKey = (scope: string, slug: string, id: string) => ['kanban', 'task', scope, slug, id] as const
 export const logKey = (scope: string, slug: string, id: string) => ['kanban', 'log', scope, slug, id] as const
 export const boardsKey = (scope: string) => ['kanban', 'boards', scope] as const
+/** One bot's ongoing readout. `sessionId` (the focused conversation) scopes the
+ *  payload and splits legacy cards; `board` omitted = every board (`'all'` keeps
+ *  the segment distinct so a board-filtered read can never share the all-boards
+ *  cache, and `'all'` for the session keeps the unscoped read distinct too). */
+export const ongoingKey = (scope: string, profile: string, sessionId?: null | string, board?: string) =>
+  ['kanban', 'ongoing', scope, profile, sessionId || 'all', board ?? 'all'] as const
 export const profilesKey = (scope: string) => ['kanban', 'profiles', scope] as const
 export const projectsKey = (scope: string) => ['kanban', 'projects', scope] as const
 export const orchestrationKey = (scope: string) => ['kanban', 'orchestration', scope] as const
@@ -531,6 +622,24 @@ export const fetchBoard = (archived: boolean, slug = $boardSlug.get(), whole = f
 export const statsKey = (scope: string, slug: string) => [...boardKeyPrefix(scope), slug, 'stats'] as const
 export const fetchStats = (slug: string) =>
   call<KanbanStats>(slug ? `/stats?${new URLSearchParams({ board: slug })}` : '/stats')
+
+/** One bot's in-flight activities, summed over every board unless ``board`` is
+ *  given. Not routed through ``withBoard``: the pane's whole point is all boards.
+ *  ``sessionId`` scopes the read to the focused conversation; omitted, the read
+ *  stays profile-wide (older backends ignore neither the param nor the split). */
+export const fetchOngoing = (assignee: string, sessionId?: null | string, board?: string) => {
+  const params = new URLSearchParams({ assignee })
+
+  if (sessionId) {
+    params.set('session_id', sessionId)
+  }
+
+  if (board) {
+    params.set('board', board)
+  }
+
+  return call<OngoingPayload>(`/ongoing?${params.toString()}`)
+}
 
 export const fetchTask = async (id: string) => {
   const downloadAttachment = captureGatewayFileDownload()
