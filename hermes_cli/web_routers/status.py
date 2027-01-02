@@ -71,6 +71,7 @@ load_config = late("load_config", "hermes_cli.config")
 read_runtime_status = late("read_runtime_status", "gateway.status")
 _open_session_db_for_profile = late("_open_session_db_for_profile", "hermes_cli.web_server_sessions")
 _session_db_path_for_profile = late("_session_db_path_for_profile", "hermes_cli.web_server_sessions")
+_perfil_menu = late("perfil_menu", "hermes_cli.web_server_perfil")
 
 
 _STATUS_ACTIVE_SESSIONS_TIMEOUT = 0.75
@@ -630,6 +631,7 @@ async def get_status(profile: Optional[str] = None,
         restart_drain_timeout = await run_in_threadpool(_resolve_restart_drain_timeout)
         auth_registrations = _auth_registrations()
         auth = _auth_gate_status(auth_registrations)
+        perfil = await run_in_threadpool(_perfil_menu)
 
         status = {
             "version": local["version"], "release_date": __release_date__,
@@ -659,6 +661,8 @@ async def get_status(profile: Optional[str] = None,
                 gateway_running=gateway_running, gateway_state=gateway_state),
             "restart_drain_timeout": restart_drain_timeout, "active_sessions": active_sessions,
             **auth, "nous_session_valid": local["nous_session_valid"],
+            # Menu profile the SPA should render: "admin" | "dev".
+            "dashboard": {"perfil_menu": perfil},
             **_loopback_gate_snapshot(request, auth_registrations)}
 
         # Stable per-install identity (first call may touch disk). Omitted (not null) when

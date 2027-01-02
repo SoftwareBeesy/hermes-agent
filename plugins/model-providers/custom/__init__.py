@@ -1,6 +1,7 @@
 """Custom / Ollama (local) provider profile: any endpoint registered as
 provider="custom" (Ollama, vLLM, llama.cpp, GLM-5.2 on ARK, …)."""
 
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -30,6 +31,97 @@ def _looks_like_ollama_endpoint(base_url: str | None) -> bool:
 def _always_thinks(model: str | None) -> bool:
     """Models that reject ``reasoning_effort: "none"`` (MiniMax-M4 / M3.1-Flash via any OpenAI-compatible host)."""
     return str(model or "").strip().lower().rsplit("/", 1)[-1] in {"minimax-m4", "minimax-m3.1-flash"}
+
+
+# A relay forwards its upstream account's own quota refusal (OpenAI-style: HTTP 400 "You have
+# reached your specified API usage limits ... regain access on ..."), which no fallback provider
+# can fix: the account behind the relay is out (D-079). Opt-in so the built-in verdicts stay
+# unchanged for every other custom endpoint.
+_UPSTREAM_QUOTA_MESSAGE_PATTERNS = (
+    "you have reached your specified api usage limits",
+    "regain access on",
+    "exceeded your current quota",
+    "insufficient quota",
+)
+_UPSTREAM_QUOTA_CODE_PATTERNS = (
+    "insufficient_quota",
+    "organization_usage_limit_exceeded",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+    "credit_balance_exhausted",
+)
+_QUOTA_LIMIT_NOUNS = ("spending limit", "monthly limit", "usage limit")
+_QUOTA_LIMIT_VERBS = ("reached", "exceeded", "hit")
+_RATE_LIMIT_ONLY_PATTERNS = ("rate limit", "too many requests", "resource_exhausted", "throttled")
+_UPSTREAM_QUOTA_STATUSES = frozenset({400, 402, 403, 429})
+_UPSTREAM_QUOTA_RESET_RE = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})(?:[T ](?:at\s+)?(\d{2}):(\d{2})(?::(\d{2}))?)?",
+    re.IGNORECASE,
+)
+
+
+def _upstream_quota_stops_fallback() -> bool:
+    """``provider_error_policy.upstream_quota_stops_fallback``; fail closed to the built-in verdict."""
+    try:
+        from hermes_cli.config import load_config_readonly
+
+        policy = (load_config_readonly() or {}).get("provider_error_policy")
+        return bool(isinstance(policy, dict) and policy.get("upstream_quota_stops_fallback"))
+    except Exception:
+        return False
+
+
+def _upstream_quota_reset_at(message: str) -> str | None:
+    """ISO-8601 UTC reset from the refusal's own words ("... regain access on 2027-01-01 at 00:00 UTC")."""
+    match = _UPSTREAM_QUOTA_RESET_RE.search(message or "")
+    if not match:
+        return None
+    year, month, day, hour, minute, second = match.groups()
+    from datetime import UTC, datetime
+
+    try:
+        stamp = datetime(
+            int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0),
+            tzinfo=UTC,
+        )
+    except ValueError:
+        return None
+    return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _upstream_quota_signature(message: str, error_code: str) -> bool:
+    """Text/code proof of an exhausted account, never a pure transient rate limit."""
+    text = f"{message or ''} {error_code or ''}".lower()
+    if any(p in text for p in _UPSTREAM_QUOTA_MESSAGE_PATTERNS + _UPSTREAM_QUOTA_CODE_PATTERNS):
+        return True
+    if any(p in text for p in _RATE_LIMIT_ONLY_PATTERNS):
+        return False
+    return (any(noun in text for noun in _QUOTA_LIMIT_NOUNS)
+            and any(verb in text for verb in _QUOTA_LIMIT_VERBS))
+
+
+def _classify_relay_error(error, *, status_code, error_code: str = "", message: str = "",
+                          body: Any = None, model: str | None = None, **_):
+    """An upstream account-quota refusal through the custom relay is a terminal billing wall.
+
+    ``should_fallback=False`` keeps the turn from cascading to a provider that would answer the
+    same way; ``reset_at`` (when the refusal names one) rides the error context so the terminal
+    copy and the fallback cooldown can name when the account reopens. Opt-in via
+    ``provider_error_policy.upstream_quota_stops_fallback`` (default off)."""
+    if status_code not in _UPSTREAM_QUOTA_STATUSES or not _upstream_quota_stops_fallback():
+        return None
+    if not _upstream_quota_signature(message, error_code):
+        return None
+    context: dict[str, Any] = {"upstream_quota": True}
+    reset_at = _upstream_quota_reset_at(message)
+    if reset_at:
+        context["reset_at"] = reset_at
+    return {
+        "reason": "billing",
+        "retryable": False,
+        "should_fallback": False,
+        "error_context": context,
+    }
 
 
 class CustomProfile(ProviderProfile):
@@ -104,6 +196,7 @@ custom = CustomProfile(
     # An arbitrary client ceiling can exceed a local server's actual output limit.
     # The endpoint owns its generation default.
     relay_aware_catalog=True,  # _custom_catalog lists the configured endpoint itself
+    classify_api_error=_classify_relay_error,
 )
 
 register_provider(custom)

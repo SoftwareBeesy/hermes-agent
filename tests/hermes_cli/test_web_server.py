@@ -1026,6 +1026,32 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             (["update"], "hermes-update", {"HERMES_ACTION_ID": "a" * 32})
         ]
 
+    def test_update_hermes_refuses_packaged_webapp_without_spawning(self, monkeypatch, tmp_path):
+        from hermes_cli.web_routers import actions as _actions_mod
+
+        spawned = False
+
+        def fail_spawn(*_args, **_kwargs):
+            nonlocal spawned
+            spawned = True
+            raise AssertionError("packaged webapp must not spawn hermes update")
+
+        monkeypatch.setenv("HERMES_WEBAPP_DIST", str(tmp_path / "bundle"))
+        monkeypatch.setattr(_web_server_gateway, "_spawn_hermes_action", fail_spawn)
+        _web_server_gateway._ACTION_PROCS.pop("hermes-update", None)
+        _web_server_gateway._ACTION_RESULTS.pop("hermes-update", None)
+
+        resp = self.client.post("/api/hermes/update")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["ok"] is False
+        assert data["pid"] is None
+        assert data["error"] == "dashboard_update_managed_by_package"
+        assert data["message"] == _actions_mod._PACKAGED_WEBAPP_UPDATE_MESSAGE
+        assert data["update_command"] == ""
+        assert spawned is False
+
     def test_update_hermes_reuses_running_action(self, monkeypatch):
 
         class Proc:

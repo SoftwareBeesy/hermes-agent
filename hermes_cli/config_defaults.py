@@ -34,6 +34,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # than this threshold (0 = off), letting retry backoff ride out the window.
     # on_usage_window: opt in to fallback until a usage-window plan limit resets.
     "fallback": FallbackSection.defaults(),
+    # upstream_quota_stops_fallback: opt-in. When true, an upstream account-quota refusal arriving
+    # through the `custom` relay (HTTP 400/402/403/429 naming an exhausted plan, e.g. "You have
+    # reached your specified API usage limits ... regain access on ...") ends the turn naming the
+    # limit instead of cascading to another provider (D-079). Off by default.
+    "provider_error_policy": {"upstream_quota_stops_fallback": False},
     "credential_pool_strategies": {},
     "toolsets": ["hermes-cli"],
     # journal_mode: SQLite journal mode for every Hermes DB. "wal" default; use "delete" on
@@ -962,6 +967,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # auxiliary calls, retries, fallbacks and cache writes are missed, so the total can be
         # 10x-100x under the provider bill.
         "show_token_analytics": False,
+        "perfil_menu": "admin",  # "admin" | "dev" (production pages; HERMES_DASHBOARD_PERFIL_MENU overrides)
         # IPs / bounded CIDRs of reverse proxies trusted to supply X-Forwarded-Proto/-For. Loopback
         # always trusted; wildcards and /0 rejected (spoofing guard).
         "trusted_proxies": [],

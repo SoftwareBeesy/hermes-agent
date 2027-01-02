@@ -27,6 +27,7 @@ from hermes_cli.process_identity import is_desktop_owned_backend
 from hermes_cli.pty_session import run_reaper
 from hermes_cli import web_server_file_tickets as _file_tickets
 from hermes_cli.web_server_session_token import resolve_session_token
+from hermes_cli.web_server_perfil import PerfilGateMiddleware
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -556,6 +557,10 @@ async def _plugin_api_runtime_gate(request: Request, call_next):
 
 # The same gate for WebSocket upgrades: ``_http_middleware`` passes those through untouched.
 app.add_middleware(PluginApiWebSocketGate)
+
+# Menu profile (admin/dev): registered here, before the auth decorators, so auth
+# runs first (last-added is outermost) and a missing token still answers 401.
+app.add_middleware(PerfilGateMiddleware)
 
 
 @_http_middleware
