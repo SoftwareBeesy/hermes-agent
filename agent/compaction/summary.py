@@ -67,10 +67,11 @@ from agent.compaction.stubs import (
     unfinished_outcome,
 )
 from agent.compaction._scaffolding import is_user_role_scaffolding
+from agent.compaction.summary_ceiling import cap_summary_to_ceiling
 from agent.compaction.summary_input import TYPED_TURNS_POINTER, typed_summary_messages
 from agent.error_classifier import ClassifiedError, FailoverReason, classify_api_error
 from agent.message_metadata import data_use_requirement, typed_ask_text
-from agent.model_metadata import estimate_messages_tokens_rough
+from agent.model_metadata import estimate_messages_tokens_rough, estimate_tokens_rough
 from agent.redact import redact_sensitive_text
 from persistence.workers.vocabulary import PROACTIVE_PRUNE_COLD_CREDIT_MODEL_CONFIG_KEY, PROACTIVE_PRUNE_REARM_MODEL_CONFIG_KEY
 from session_rules import turns as _turns, voice_transcripts as _voice_transcripts
@@ -78,6 +79,7 @@ from session_rules.checkpoints import newest_checkpoint_carrier, without_checkpo
 from session_rules.turns import (
     COMPRESSED_SUMMARY_METADATA_KEY,
     HISTORICAL_TASK_HEADING,
+    SUMMARY_PREFIX,
     _DB_PERSISTED_MARKER,
     _HISTORICAL_TASK_SECTION_RE,
     _MERGED_PRIOR_CONTEXT_HEADER,
@@ -1218,6 +1220,12 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
             summary = self._ground_historical_task_snapshot(summary, [m for m in turns_to_summarize if not is_before_summary(m)])
             summary = _reinject_pruned_skill_markers(summary, _pruned_skill_names)
             summary = self._augment_summary_lean(summary, turns_to_summarize)
+            # The whole stored line (lead + summary + protected tail) must fit the ceiling the
+            # pre-assembly cut priced against; clamp the model text to leave room for the prefix.
+            from agent.context_compressor import _SUMMARY_TOKENS_CEILING
+            summary = cap_summary_to_ceiling(
+                summary, _SUMMARY_TOKENS_CEILING - estimate_tokens_rough(SUMMARY_PREFIX) - 1, _pruned_skill_names,
+            )
             self._validate_summary_user_provenance(summary, has_user_turn)
             # A detached stale attempt must not publish its late summary onto shared compressor state:
             # the fallback already advanced _previous_summary and owns the cooldown/error fields. The

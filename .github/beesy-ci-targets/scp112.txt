@@ -3,3 +3,6 @@
 # Cada frente cria o SEU proprio arquivo neste diretorio — nunca edite os outros.
 tests/tools/test_fleet_guard_path.py
 tests/tools/test_command_scope.py
+tests/tools/test_local_foreground_scope.py
+tests/tools/test_process_registry.py
+tests/tools/test_process_registry_escalation.py

@@ -1,0 +1,5 @@
+# CCT112 — teto da linha de resumo gravada e stub reproduzível na entrada do sumarizador.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/agent/test_compression_stored_ceiling.py
+tests/agent/test_compression_summary_ceiling.py
+tests/agent/test_compression_summary_stubs.py
