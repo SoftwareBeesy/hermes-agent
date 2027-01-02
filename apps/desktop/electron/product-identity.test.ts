@@ -175,7 +175,7 @@ test('nonstable runtime pins userData before the app name can change', async ():
 })
 
 test.each([
-  [undefined, 'Hermes', 'hermes', 'latest', 'canary'],
+  [undefined, 'bee.bot', 'hermes', 'latest', 'canary'],
   ['bundled', 'Hermes Agent', 'hermes', 'latest', 'canary'],
   ['light', 'Hermes Light', 'hermes-light', 'light', 'light-canary']
 ] as const)(
@@ -237,6 +237,20 @@ test.each([
     assert.deepEqual(await identityForVariant(variant), stable)
   }
 )
+
+test('only the default product variant carries the bee.bot brand; light and bundled keep the upstream Hermes identity', async (): Promise<void> => {
+  const product: ProductIdentity = await identityForVariant(undefined)
+  assert.equal(product.displayName, 'bee.bot')
+  assert.equal(product.appId, 'br.com.beesy.beebot')
+  assert.equal(product.windowsExecutableName, 'bee.bot')
+
+  for (const variant of ['bundled', 'light'] as const) {
+    const internal: ProductIdentity = await identityForVariant(variant)
+    assert.match(internal.displayName, /^Hermes/)
+    assert.equal(internal.displayName.includes('bee.bot'), false)
+    assert.match(internal.appId, /^com\.nousresearch\./)
+  }
+})
 
 test('light and bundled retain distinct OS markers from the full client', async (): Promise<void> => {
   const full: ProductIdentity = await identityForVariant(undefined)
@@ -377,7 +391,7 @@ test('store carries the Partner Center MSIX identity and no other variant does',
   assert.deepEqual(store.storeMsix, {
     identityName: 'NousResearchInc.HermesAgent',
     publisher: 'CN=EE6D86E4-606F-4E38-B940-AD7248C9D519',
-    publisherDisplayName: 'Nous Research Inc.'
+    publisherDisplayName: 'Beesy'
   })
 
   for (const v of [undefined, 'bundled', 'light'] as const) {
