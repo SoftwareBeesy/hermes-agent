@@ -1,0 +1,5 @@
+# Alvos do beesy-ci para a frente SCP112 (GHPATH1 + CMDSCOPE1).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada frente cria o SEU proprio arquivo neste diretorio — nunca edite os outros.
+tests/tools/test_fleet_guard_path.py
+tests/tools/test_command_scope.py
