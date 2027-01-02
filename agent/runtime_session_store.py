@@ -78,7 +78,12 @@ def apply_row_annotations(messages, annotations):
                 message[key] = value
 
 class WorkerPersistenceError(RuntimeError):
-    pass
+    # The discovery verdict the owner-unavailable paths record on the exception. Declared here so
+    # the store's assignment to them is a real attribute, not a dynamic one (ty missing-attribute).
+    state: str | None = None
+    reason_code: str | None = None
+    attempts: int | None = None
+    elapsed_s: float | None = None
 
 
 class WorkerRPCRefused(WorkerPersistenceError):
