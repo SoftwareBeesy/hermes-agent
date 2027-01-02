@@ -63,6 +63,8 @@ def github(tmp_path, monkeypatch):
                         "baseRef": {"branchProtectionRule": {"requiredStatusChecks": state["required"]}}}}}}
             elif "/rules/branches/" in path:
                 value = [[]]
+            elif path.endswith("/pulls"):
+                value = state.get("open_prs", [])
             elif "/check-runs" in path:
                 head_match = re.search(r"/commits/([0-9a-f]{40})/check-runs", path)
                 run_sha = head_match[1] if head_match else sha
@@ -140,7 +142,18 @@ def github(tmp_path, monkeypatch):
                              "state": "closed" if merged else "open", "merged": merged,
                              "merge_commit_sha": state.get("merge_commit") if merged else None}
             elif "/compare/" in path:
-                value = dict(state["compare"])
+                pair = path.split("/compare/", 1)[1]
+                start, _, end = pair.partition("...")
+                pairs = state.get("compare_by_pair") or {}
+                if (start, end) in pairs:
+                    value = dict(pairs[(start, end)])
+                elif (start == state.get("merge_commit") and end == "main"
+                      and state.get("downstream_commits") is not None):
+                    value = {**state["compare"],
+                             "commits": [{"sha": sha}
+                                         for sha in state["downstream_commits"]]}
+                else:
+                    value = dict(state["compare"])
             else:
                 self.send_error(404)
                 return
@@ -1544,6 +1557,145 @@ def test_skipped_on_the_same_tree_counts_as_proof(github):
                   if c["name"] == "image ${{ matrix.app }}")
     assert proven["proven_by"]["conclusion"] == "skipped"
     assert proven["proven_by"]["commit"] == candidate
+
+
+# --- ACCEPTCURE1: vermelho do head curado por descendente verde do merge ---
+
+CURED_HEAD = "1" * 40
+CURED_MERGE = "2" * 40
+CURED_CAND = "3" * 40
+
+
+@pytest.mark.platforms("linux")
+def test_merged_head_red_check_cured_by_a_green_descendant_is_accepted(github):
+    github.update(
+        state="MERGED", required=[], head=CURED_HEAD, merge_commit=CURED_MERGE,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 1},
+        compare_by_pair={(CURED_MERGE, CURED_CAND): {"status": "ahead", "behind_by": 0,
+                                                     "ahead_by": 1}},
+        open_prs=[{"number": 141, "head": {"sha": CURED_CAND}}],
+        runs=[_check_run("build", 1, head=CURED_HEAD),
+              _check_run("test-summary", 9, conclusion="failure", head=CURED_HEAD)],
+        runs_by_sha={CURED_CAND: [
+            _check_run("test-summary", 109, head=CURED_CAND, app_id=1)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="cured downstream", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        assert kb.get_task(conn, tid).status == "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    assert receipt["acceptance_mode"] == "merged_no_required_checks_cured_downstream"
+    assert receipt["cured_downstream"][0]["cured_by_sha"] == CURED_CAND
+    assert receipt["cured_downstream"][0]["source"] == "pr#141"
+    assert receipt["cured_downstream_inspected"] == 1
+    cured_check = next(c for c in receipt["non_blocking"] if c["name"] == "test-summary")
+    assert cured_check["conclusion"] == "cured_downstream"
+    assert cured_check["cured_by_sha"] == CURED_CAND
+
+
+@pytest.mark.platforms("linux")
+def test_merged_head_red_check_without_a_green_descendant_still_blocks(github):
+    github.update(
+        state="MERGED", required=[], head=CURED_HEAD, merge_commit=CURED_MERGE,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 1},
+        downstream_commits=[CURED_CAND],
+        compare_by_pair={(CURED_MERGE, CURED_CAND): {"status": "ahead", "behind_by": 0}},
+        runs=[_check_run("build", 1, head=CURED_HEAD),
+              _check_run("test-summary", 9, conclusion="failure", head=CURED_HEAD)],
+        runs_by_sha={CURED_CAND: [
+            _check_run("test-summary", 109, conclusion=None, status="in_progress",
+                       head=CURED_CAND)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="no green descendant", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "cured_downstream" not in receipt
+    assert "A check-run is accepted only once it completes green at the head." in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_downstream_green_of_a_different_check_does_not_cure_the_red(github):
+    # Primeiro caso: outro ``name`` verde. Segundo: mesmo ``name`` com ``app.id`` diferente.
+    candidates = [
+        _check_run("other-check", 109, head=CURED_CAND, app_id=1),
+        _check_run("test-summary", 109, head=CURED_CAND, app_id=2),
+    ]
+    with connect() as conn:
+        for i, candidate_run in enumerate(candidates):
+            github.update(
+                state="MERGED", required=[], head=CURED_HEAD, merge_commit=CURED_MERGE,
+                compare={"status": "ahead", "behind_by": 0, "ahead_by": 1},
+                downstream_commits=[CURED_CAND],
+                compare_by_pair={(CURED_MERGE, CURED_CAND): {"status": "ahead", "behind_by": 0}},
+                runs=[_check_run("build", 1, head=CURED_HEAD),
+                      _check_run("test-summary", 9, conclusion="failure", head=CURED_HEAD)],
+                runs_by_sha={CURED_CAND: [candidate_run]})
+            tid = kb.create_task(conn, title=f"different check {i}", completion_contract=PR_URL)
+            assert not kb.complete_task(conn, tid, result="done",
+                                        metadata={"published_pr": PR_URL})
+            assert kb.get_task(conn, tid).status != "done"
+            receipt = _last_receipt(conn, tid)
+            assert receipt["ok"] is False
+            assert receipt["classification"] == "failure"
+            assert "cured_downstream" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_downstream_skipped_run_does_not_cure_the_red(github):
+    # O descendente do merge tem run do mesmo check+App, mas concluído ``skipped``.
+    # Só ``success`` cura; neutral/skipped não provam nada aqui, então o vermelho do
+    # head continua bloqueante.
+    github.update(
+        state="MERGED", required=[], head=CURED_HEAD, merge_commit=CURED_MERGE,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 1},
+        downstream_commits=[CURED_CAND],
+        compare_by_pair={(CURED_MERGE, CURED_CAND): {"status": "ahead", "behind_by": 0}},
+        runs=[_check_run("build", 1, head=CURED_HEAD),
+              _check_run("test-summary", 9, conclusion="failure", head=CURED_HEAD)],
+        runs_by_sha={CURED_CAND: [
+            _check_run("test-summary", 109, conclusion="skipped",
+                       head=CURED_CAND, app_id=1)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="skipped downstream", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "cured_downstream" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_downstream_green_at_a_non_descendant_commit_does_not_cure_the_red(github):
+    # Run verde do mesmo check+App no head de um PR aberto, mas esse commit NÃO é
+    # descendente do merge (``diverged``/``behind``): a prova exige descendência, então
+    # não cura e o vermelho do head continua bloqueante.
+    github.update(
+        state="MERGED", required=[], head=CURED_HEAD, merge_commit=CURED_MERGE,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 1},
+        compare_by_pair={(CURED_MERGE, CURED_CAND): {"status": "diverged", "behind_by": 3,
+                                                     "ahead_by": 1}},
+        open_prs=[{"number": 142, "head": {"sha": CURED_CAND}}],
+        runs=[_check_run("build", 1, head=CURED_HEAD),
+              _check_run("test-summary", 9, conclusion="failure", head=CURED_HEAD)],
+        runs_by_sha={CURED_CAND: [
+            _check_run("test-summary", 109, head=CURED_CAND, app_id=1)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="non-descendant green", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "cured_downstream" not in receipt
 
 
 # --- WAIVCANCEL3: nominal waiver + proof measured at the merge commit ---
