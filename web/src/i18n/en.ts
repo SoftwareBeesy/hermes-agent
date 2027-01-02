@@ -54,6 +54,13 @@ export const en: Translations = {
       "The plugin’s script did not call register(), or the script errored. Open the browser console for details.",
   },
 
+  attention: {
+    waiting: "{count} pending, waiting for you",
+    failed: "{count} failure(s)",
+    waitingShort: "{count} waiting for you",
+    failedShort: "{count} failed",
+  },
+
   app: {
     brand: "Hermes Agent",
     brandShort: "HA",
@@ -82,7 +89,7 @@ export const en: Translations = {
       keys: "Keys",
       logs: "Logs",
       models: "Models",
-      profiles: "Profiles",
+      profiles: "Bots",
       plugins: "Plugins",
       sessions: "Sessions",
       skills: "Skills",
@@ -848,7 +855,7 @@ export const en: Translations = {
     hide: "Hide",
     show: "Show",
     attention: "Attention",
-    tasksNeedAttention: "tasks need attention",
+    tasksNeedAttention: "{n} tasks need attention",
     taskNeedsAttention: "1 task needs attention",
     diagnostic: "diagnostic",
     open: "Open",
