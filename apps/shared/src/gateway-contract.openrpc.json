@@ -14904,6 +14904,17 @@
             "title": "Plugin Commands",
             "type": "object"
           },
+          "menu": {
+            "default": [],
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Menu",
+            "type": "array"
+          },
           "plugin_busy_commands": {
             "items": {
               "type": "string"
