@@ -119,7 +119,27 @@ def test_owner_lost_is_not_a_card_failure(monkeypatch):
     assert dead.protocol_violation is False and dead.terminal_provider is False
     assert dead.run_outcome == "rate_limited"
     assert dead.event_payload.get("owner_lost") is True
-    assert dead.error_text.startswith("worker lost the gateway")
+    assert dead.error_text == "worker lost the gateway (exit 74); worker log unreadable"
+
+
+def test_owner_lost_quotes_the_worker_marker_when_the_log_is_readable():
+    from hermes_cli import kanban_db_dispatch as dispatch
+
+    path = kanban_db.worker_log_path("t9", board="test-board")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "some earlier line\n"
+        f"{kanban_db.KANBAN_OWNER_LOST_MARKER}: Kanban owner silent for 180s: "
+        "owner went away (drops=4, silencio=180s)\n",
+        encoding="utf-8",
+    )
+
+    dead = dispatch._classify_dead_worker_exit(999, "host:1", 74, task_id="t9", board="test-board")
+    assert dead.kind == "owner_lost"
+    assert dead.rate_limited is True
+    assert "drops=4" in dead.error_text
+    assert dead.error_text.startswith("worker lost the gateway: ")
+    assert "unreadable" not in dead.error_text
 
 
 def test_give_up_exits_with_owner_lost(monkeypatch, _worker_env, clock, capsys):
