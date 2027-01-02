@@ -323,6 +323,13 @@ def _credential_failure_meta(exc):
     return None, None
 
 
+def _interrupt_cause_for(result):
+    """The cause booked for a cut worker turn: ``engine_shutdown`` only when this gateway's own
+    stop/restart interrupted it (``owner_stopped``), never for a clean or operator-stopped turn."""
+    from gateway.session_bot_outcome import owner_stopped
+    return "engine_shutdown" if isinstance(result, dict) and owner_stopped(result) else None
+
+
 def _run_worker_turns(agent, frame, history):
     context = json.loads(frame['policy'].get('kanban_json') or 'null')
     if context is None:
@@ -344,12 +351,14 @@ def _run_worker_turns(agent, frame, history):
                                           **({'turn_author': author} if author is not None else {}))
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
     code, last_output, steer = 1, '', None
+    _interrupt_cause = None
     failure_reason, failure_resets_at = None, None
     provider = getattr(agent, 'provider', None)
     model = getattr(agent, 'model', None)
     try:
         result = _run_task_turns(agent, frame, history, context)
         code = turn_exit_code(result, kanban_worker=True)
+        _interrupt_cause = _interrupt_cause_for(result)
         provider = getattr(agent, 'provider', None) or provider
         model = getattr(agent, 'model', None) or model
         if isinstance(result, dict):
@@ -375,7 +384,7 @@ def _run_worker_turns(agent, frame, history):
         raise
     finally:
         _record_worker_result(
-            context, code, last_output, steer,
+            context, code, last_output, steer, interrupt_cause=_interrupt_cause,
             failure_reason=failure_reason, failure_resets_at=failure_resets_at,
             provider=provider, model=model,
         )
@@ -401,7 +410,7 @@ def record_start_failure(frame, exc):
 
 
 def _record_worker_result(
-    context, code, last_output, pending_steer=None, *,
+    context, code, last_output, pending_steer=None, *, interrupt_cause=None,
     failure_reason=None, failure_resets_at=None, provider=None, model=None,
 ):
     _TURNS_DONE.set()
@@ -415,6 +424,8 @@ def _record_worker_result(
     }
     if pending_steer:
         payload['pending_steer'] = pending_steer
+    if interrupt_cause is not None:
+        payload['interrupt_cause'] = interrupt_cause
     if isinstance(failure_reason, str) and failure_reason:
         payload['failure_reason'] = failure_reason
     if (isinstance(failure_resets_at, (int, float)) and not isinstance(failure_resets_at, bool)

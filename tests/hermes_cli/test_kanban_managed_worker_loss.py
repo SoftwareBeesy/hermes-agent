@@ -69,7 +69,8 @@ class _Board:
         self, tid: str = "t_lost", *, worker_pid=None, record_worker_pid: bool = True,
         claim_expires_in: int = 900, heartbeat_age=None, owner: bool = True,
         admission=("terminal", "interrupted"), worker_lost=None, dead_seconds: int = 120,
-        owner_pid=None,
+        owner_pid=None, worker_result_output=None,
+        worker_result_exit_code: int = 1, worker_result_interrupt_cause=None,
     ) -> int:
         """A ``running`` card whose managed worker was lost."""
         worker_pid = _absent_pid() if worker_pid is None else int(worker_pid)
@@ -103,6 +104,12 @@ class _Board:
             self.event(tid, run_id, "worker_lost",
                        {"reason": worker_lost, "claim_lock": lock, "run_id": run_id,
                         "pid": worker_pid, "bound": False}, started + 24)
+        if worker_result_output:
+            payload = {"pid": worker_pid, "claim_lock": lock, "run_id": run_id,
+                       "exit_code": worker_result_exit_code, "last_output": worker_result_output}
+            if worker_result_interrupt_cause is not None:
+                payload["interrupt_cause"] = worker_result_interrupt_cause
+            self.event(tid, run_id, "worker_result", payload, started + 30)
         self.conn.commit()
         return run_id
 
@@ -318,3 +325,78 @@ def test_a_loss_recorded_against_a_superseded_run_is_dropped(board):
     record_worker_loss(policy, "managed_worker_failed", pid=1234, bound=False)
     assert count() == 1
 
+
+
+# --- T1/T2/T3: corte por desligamento do motor não é falha da tarefa -----------------------
+
+def test_t1_engine_shutdown_cut_is_requeued_without_counting_a_failure(board):
+    run_id = board.running(
+        "t_engine_stopped", claim_expires_in=900, heartbeat_age=30,
+        worker_result_output="turn cut short", worker_result_exit_code=130,
+        worker_result_interrupt_cause="engine_shutdown",
+    )
+    board.conn.execute("UPDATE tasks SET consecutive_failures = ? WHERE id = 't_engine_stopped'",
+                       (kbd.DEFAULT_FAILURE_LIMIT - 1,))
+    board.conn.commit()
+    seeded = board.state("t_engine_stopped")["consecutive_failures"]
+    board.tick()
+    row, run = board.state("t_engine_stopped"), board.run(run_id)
+    assert row["status"] == "ready"
+    assert row["consecutive_failures"] == seeded
+    assert (row["claim_lock"], row["worker_pid"], row["current_run_id"]) == (None, None, None)
+    assert run["outcome"] == "engine_stopped"
+    assert not row["last_failure_error"]
+    last = board.conn.execute(
+        "SELECT kind FROM task_events WHERE task_id='t_engine_stopped' ORDER BY id DESC LIMIT 1").fetchone()
+    assert last["kind"] == "engine_stopped"
+
+
+def test_t2a_interrupted_without_cause_still_counts_and_blocks_at_limit(board):
+    run_id = board.running(
+        "t_interrupted_no_cause", claim_expires_in=900, heartbeat_age=30,
+        worker_result_output="turn cut short", worker_result_exit_code=130,
+    )
+    board.conn.execute("UPDATE tasks SET consecutive_failures = ? WHERE id = 't_interrupted_no_cause'",
+                       (kbd.DEFAULT_FAILURE_LIMIT - 1,))
+    board.conn.commit()
+    board.tick()
+    row, run = board.state("t_interrupted_no_cause"), board.run(run_id)
+    assert row["status"] == "blocked"
+    assert row["consecutive_failures"] == kbd.DEFAULT_FAILURE_LIMIT
+    assert run["outcome"] == "crashed"
+    assert "interrupted mid-turn (exit 130)" in run["error"]
+    assert "no engine-shutdown cause" in run["error"]
+    kinds = [r["kind"] for r in board.conn.execute(
+        "SELECT kind FROM task_events WHERE task_id = 't_interrupted_no_cause' ORDER BY id")]
+    assert "gave_up" in kinds
+
+
+def test_t2b_nonzero_exit_without_cause_still_counts(board):
+    board.running("t_nonzero", claim_expires_in=900, heartbeat_age=30,
+                  worker_result_output="boom", worker_result_exit_code=1)
+    board.tick(failure_limit=2)
+    row = board.state("t_nonzero")
+    assert row["status"] == "ready"
+    assert row["consecutive_failures"] == 1
+
+
+def test_t3_blocked_card_is_never_released_by_an_old_engine_shutdown_result(board):
+    quota_error = "rate limited: quota exhausted"
+    old_run = int(board.conn.execute(
+        "INSERT INTO task_runs (task_id, profile, status, started_at, ended_at, outcome, error) "
+        "VALUES ('t_blocked', 'fan', 'crashed', ?, ?, 'crashed', ?)",
+        (NOW - 86400, NOW - 86300, quota_error)).lastrowid)
+    board.conn.execute(
+        "INSERT INTO tasks (id, title, assignee, status, created_at, consecutive_failures, "
+        "last_failure_error, priority) VALUES ('t_blocked', 't_blocked', 'fan', 'blocked', ?, ?, ?, 5)",
+        (NOW - 86400, kbd.DEFAULT_FAILURE_LIMIT, quota_error))
+    board.event("t_blocked", old_run, "worker_result",
+                {"pid": 1234, "claim_lock": "lock", "exit_code": 130,
+                 "interrupt_cause": "engine_shutdown"}, NOW - 86300)
+    board.conn.commit()
+    board.tick()
+    board.tick()
+    row = board.state("t_blocked")
+    assert row["status"] == "blocked"
+    assert row["consecutive_failures"] == kbd.DEFAULT_FAILURE_LIMIT
+    assert row["last_failure_error"] == quota_error
