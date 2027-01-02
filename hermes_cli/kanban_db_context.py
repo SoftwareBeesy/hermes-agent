@@ -15,6 +15,15 @@ import time
 from typing import TYPE_CHECKING, Any, Optional
 
 import hermes_cli.kanban_db as _kb
+from hermes_cli.kanban_work_state import (
+    WORK_STATE_HEADING,
+    WorkState,
+    find_work_state,
+    missing_fields,
+    is_state_comment,
+    render_work_state,
+    strip_work_state,
+)
 
 if TYPE_CHECKING:
     from hermes_cli.kanban_db import Attachment, Comment, Task
@@ -26,6 +35,7 @@ _CTX_MAX_COMMENTS       = 30      # most recent N comments shown in full
 _CTX_MAX_FIELD_BYTES    = 4 * 1024   # per summary/error/metadata/result
 _CTX_MAX_BODY_BYTES     = 8 * 1024   # per task.body (opening post)
 _CTX_MAX_COMMENT_BYTES  = 2 * 1024   # per comment
+_CTX_MAX_WORK_STATE_BYTES = 2 * 1024  # per work-state field
 
 
 def _relative_age(ts: Optional[int], now: Optional[int] = None) -> str:
@@ -106,10 +116,58 @@ def _ctx_header(lines: list[str], task: Task, capped: bool) -> None:
     if task.branch_name:
         lines.append(f"Branch:   {task.branch_name}")
     lines.append("")
-    if task.body and task.body.strip():
+
+
+def _ctx_body(lines: list[str], task: Task, capped: bool) -> None:
+    # A body-carried work-state block is rendered by _ctx_work_state, not here, so
+    # the newest snapshot is not duplicated (or contradicted) under ## Body.
+    body = strip_work_state(task.body)
+    if body.strip():
         lines.append("## Body")
-        lines.append(_ctx_cap(task.body, task.id, capped, _CTX_MAX_BODY_BYTES))
+        lines.append(_ctx_cap(body, task.id, capped, _CTX_MAX_BODY_BYTES))
         lines.append("")
+
+
+def _ctx_work_state(lines: list[str], task: Task, comments: list[Comment], now: int,
+                    capped: bool) -> None:
+    """Render the card's own work state so a resuming worker reads it first.
+
+    Silent when the card carries no state (body or snapshot comment), so an old
+    card keeps exactly today's text. The newest snapshot wins; the caller filters
+    snapshot comments out of the comment thread so this section is their only
+    rendering.
+    """
+    state = find_work_state(task.body, comments)
+    if state is None:
+        return
+    missing = missing_fields(state.fields)
+    # The literal heading is what the protocol tells workers to write, so a
+    # worker that copies this section back as a comment is still parseable; the
+    # "read before any tool" hint and the source stamp live after the fields so
+    # they never sit between the heading and the block parser's fields.
+    lines.append(WORK_STATE_HEADING)
+    lines.append("")
+    rendered = WorkState(
+        fields={
+            key: (_ctx_cap(value, task.id, capped, _CTX_MAX_WORK_STATE_BYTES) if value else value)
+            for key, value in state.fields.items()
+        },
+        source=state.source,
+        author=state.author,
+        written_at=state.written_at,
+    )
+    lines.extend(render_work_state(rendered, missing))
+    lines.append("")
+    if state.source == "body":
+        lines.append("fonte: corpo do card")
+    else:
+        author = (state.author or "").replace("`", "")
+        age = _relative_age(state.written_at, now)
+        stamp = f" em {age}" if age else ""
+        lines.append(f"fonte: comentário de `{author}`{stamp}")
+    lines.append("")
+    lines.append("(leia antes de qualquer ferramenta)")
+    lines.append("")
 
 
 def _ctx_attachments(lines: list[str], attachments: list[Attachment]) -> None:
@@ -248,14 +306,21 @@ def render_worker_context(conn: sqlite3.Connection, task: Task, *, compact: bool
     # One clock reading so every relative age in this rendering agrees.
     now = int(time.time())
 
+    # Read the comments once: the work-state section picks the newest snapshot
+    # from them, and the thread renders the rest without repeating it.
+    comments = _kb.list_comments(conn, task.id)
+
     def render(capped: bool) -> str:
         lines: list[str] = []
         _ctx_header(lines, task, capped)
+        _ctx_work_state(lines, task, comments, now, capped)
+        _ctx_body(lines, task, capped)
         _ctx_attachments(lines, _kb.list_attachments(conn, task.id))
         _ctx_prior_attempts(lines, conn, task.id, now, capped)
         _ctx_parent_results(lines, conn, task.id, now, capped)
         _ctx_role_history(lines, conn, task, now)
-        _ctx_comments(lines, _kb.list_comments(conn, task.id), task.id, now, capped)
+        _ctx_comments(lines, [c for c in comments if not is_state_comment(c.body)],
+                      task.id, now, capped)
         return "\n".join(lines).rstrip() + "\n"
 
     whole = "" if compact else render(capped=False)

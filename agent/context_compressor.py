@@ -22,6 +22,7 @@ from agent.compaction.stubs import (
     unfinished_outcome, fallback_tool_action, tool_output_text,
 )
 from agent.compaction.anchors import _LEAN_ANCHOR_HEADING
+from agent.compaction.summary_ceiling import cap_stored_summaries, summary_input_tool_stub
 from agent.auxiliary_client import (
     CODEX_STREAM_STALL_MARKER,
     AuxiliaryExplicitCancellation,
@@ -1402,6 +1403,7 @@ class ContextCompressor(
         # Lazy import: agent_runtime_helpers pulls heavy transitive imports.
         from agent.agent_runtime_helpers import strip_think_blocks
         parts, call_index, call_count = [], {}, 0
+        call_id_to_tool = _tool_calls_by_id(turns)
         for msg in turns:
             role = msg.get("role", "unknown")
             content = _voice_transcripts.user_row_content(msg)
@@ -1412,6 +1414,13 @@ class ContextCompressor(
             # Strip inline <think>-style blocks: scratch work wastes summarizer context and risks being kept as fact.
             if role == "assistant" and content:
                 content = strip_think_blocks(None, content)
+            if role == "tool":
+                mapped_name, mapped_args = call_id_to_tool.get(str(msg.get("tool_call_id") or ""), ("", ""))
+                stub = summary_input_tool_stub(
+                    str(msg.get("tool_name") or msg.get("name") or mapped_name or ""), mapped_args or "", content,
+                )
+                if stub is not None:
+                    content = stub
             if len(content) > self._CONTENT_MAX:
                 content = elide_middle(content, self._CONTENT_HEAD, self._CONTENT_TAIL)
             if role == "tool":
@@ -1651,6 +1660,9 @@ class ContextCompressor(
             turn = None
         compressed = self._reappend_inflight_user_task(compressed, inflight)
         compressed = self._restate_inflight_turn_requests(compressed, turn)
+        # The ceiling binds the whole stored handoff line (lead + summary + protected tail + marker +
+        # preserved block), not just the model text the pre-assembly cut prices.
+        cap_stored_summaries(compressed, _SUMMARY_TOKENS_CEILING, log=logger.info if not self.quiet_mode else None)
         self.compression_count += 1
         # Replace image parts in all compressed messages before the newest image-bearing user turn with a
         # short text placeholder. Without this, tail messages keep their original multi-MB base-64 image

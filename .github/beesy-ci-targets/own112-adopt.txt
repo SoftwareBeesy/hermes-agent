@@ -1,0 +1,9 @@
+# OWN112 — worker.adopt espera o owner (não morre na primeira falha transitória) e um multiplexer
+# lento é "starting", não "absent". Guardas: paciência do persist/receipt e reuso de conexão.
+# Um caminho de teste por linha; '#' comenta.
+tests/agent/test_worker_adopt_startup_wait.py
+tests/hermes_cli/test_gateway_runtime_multiplexer_slow.py
+tests/agent/test_worker_rpc_patience.py
+tests/agent/test_worker_receipt_recovery.py
+tests/agent/test_worker_rpc_connection_reuse.py
+tests/agent/test_detached_worker_connect_retry.py
