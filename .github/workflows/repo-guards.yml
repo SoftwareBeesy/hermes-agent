@@ -93,6 +93,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_profile_archive_boundary.py
 
+      # `bee-run` writes its report at the root of the clone it works in. .gitignore keeps it out
+      # of `git add -A`, but an ignore rule cannot stop `git add -f`, and a tracked copy keeps
+      # overwriting the previous run's report in every PR that touches it (#101, MGRSEAT, #119).
+      - name: Reject bee-run work reports committed to the repo
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/check_run_artifacts.py
+
       # Two tracked paths that differ only by case live fine on Linux and break every clone on a
       # case-insensitive host (Windows, default macOS). Git only warns, client-side, at checkout
       # time; CI on Linux against the index is the only enforcement point.

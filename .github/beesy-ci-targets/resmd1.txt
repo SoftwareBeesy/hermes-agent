@@ -1,0 +1,6 @@
+# Alvos do beesy-ci para o RESMD1: `result.md` deixa de ser versionado e a guarda
+# scripts/ci/check_run_artifacts.py impede a volta.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada frente cria o SEU proprio arquivo neste diretorio — nunca edite os outros.
+tests/ci/test_repo_guard_checks.py
+tests/ci/test_combined_check_jobs.py

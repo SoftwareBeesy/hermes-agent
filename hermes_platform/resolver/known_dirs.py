@@ -32,6 +32,15 @@ def node_tool_dirs() -> tuple[str, ...]:
     return ("~/.npm-global/bin", "~/.bun/bin", "~/.volta/bin") if _POSIX else ("%APPDATA%/npm", "%USERPROFILE%/.bun/bin", "%LOCALAPPDATA%/Volta/bin")
 
 
+def github_cli_dirs() -> tuple[str, ...]:
+    """Where the GitHub CLI installs its real binary (a fleet wrapper lives elsewhere on PATH)."""
+    if _WIN:
+        return ()
+    if sys.platform == "darwin":
+        return ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
+    return ("~/.local/bin", "/usr/local/bin", "/usr/bin")
+
+
 def hermes_vendored_dirs() -> tuple[str, ...]:
     return ("~/.hermes/bin",) if _POSIX else ("%USERPROFILE%/.hermes/bin",)
 

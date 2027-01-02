@@ -9,6 +9,7 @@ covered in ``test_shell_hooks_consent.py``.
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -437,6 +438,17 @@ class TestFailClosedParsing:
         })
         assert specs[0].fail_closed is False
 
+    def test_fail_closed_on_pre_llm_call_is_accepted(self, caplog):
+        """pre_llm_call is blocking-capable: fail_closed survives parsing with no override warning."""
+        with caplog.at_level(logging.WARNING):
+            specs = shell_hooks.spec._parse_hooks_block({
+                "pre_llm_call": [
+                    {"command": "/tmp/h.sh", "fail_closed": True},
+                ],
+            })
+        assert specs[0].fail_closed is True
+        assert "will be ignored" not in caplog.text
+
 
 # ── _evaluate_result semantics ────────────────────────────────────────────
 
@@ -585,6 +597,77 @@ class TestEvaluateResult:
         r = shell_hooks.runner._evaluate_result(
             self._spec(event="on_session_start", fail_closed=True),
             _spawn_result(error="boom"),
+        )
+        assert r is None
+
+    def test_exit_2_on_pre_llm_call_blocks_with_default_message(self):
+        r = shell_hooks.runner._evaluate_result(
+            self._spec(event="pre_llm_call"),
+            _spawn_result(returncode=2),
+        )
+        assert r == {
+            "action": "block",
+            "message": shell_hooks.wire._DEFAULT_BLOCK_MESSAGE,
+        }
+
+    def test_exit_2_on_pre_llm_call_blocks_with_truncated_stderr(self):
+        from tools.results import DEFAULT_RESULT_SIZE_CHARS
+        r = shell_hooks.runner._evaluate_result(
+            self._spec(event="pre_llm_call"),
+            _spawn_result(returncode=2, stderr="x" * (DEFAULT_RESULT_SIZE_CHARS + 100)),
+        )
+        assert r["action"] == "block"
+        assert len(r["message"]) <= DEFAULT_RESULT_SIZE_CHARS
+        assert "chars omitted" in r["message"]
+
+
+class TestPreLlmCallFailClosed:
+    """``pre_llm_call`` is blocking-capable: fail_closed vetoes the turn on the same failures
+    as ``pre_tool_call`` (#PRELLMFC1)."""
+
+    def _spec(self, fail_closed=True):
+        return shell_hooks.ShellHookSpec(
+            event="pre_llm_call", command="/tmp/h.sh",
+            timeout=7, fail_closed=fail_closed,
+        )
+
+    def test_spawn_error_fail_closed_blocks(self):
+        r = shell_hooks.runner._evaluate_result(
+            self._spec(), _spawn_result(error="No such file"),
+        )
+        assert r == {"action": "block",
+                     "message": "hook /tmp/h.sh failed closed: No such file"}
+
+    def test_timeout_fail_closed_blocks(self):
+        r = shell_hooks.runner._evaluate_result(self._spec(), _spawn_result(timed_out=True))
+        assert r == {"action": "block",
+                     "message": "hook /tmp/h.sh failed closed: timed out after 7s"}
+
+    def test_nonzero_exit_without_directive_fail_closed_blocks(self):
+        r = shell_hooks.runner._evaluate_result(
+            self._spec(), _spawn_result(returncode=3, stderr="oops"),
+        )
+        assert r == {"action": "block",
+                     "message": "hook /tmp/h.sh failed closed: hook exited 3 with no directive"}
+
+    def test_unparseable_stdout_fail_closed_blocks(self):
+        r = shell_hooks.runner._evaluate_result(
+            self._spec(), _spawn_result(stdout="Traceback (most recent call last): ..."),
+        )
+        assert r == {"action": "block",
+                     "message": "hook /tmp/h.sh failed closed: unparseable stdout (expected a JSON object)"}
+
+    def test_valid_noop_json_passes_fail_closed(self):
+        r = shell_hooks.runner._evaluate_result(self._spec(), _spawn_result(stdout="{}"))
+        assert r is None
+
+    def test_empty_stdout_passes_fail_closed(self):
+        r = shell_hooks.runner._evaluate_result(self._spec(), _spawn_result(stdout=""))
+        assert r is None
+
+    def test_timeout_fails_open_when_not_fail_closed(self):
+        r = shell_hooks.runner._evaluate_result(
+            self._spec(fail_closed=False), _spawn_result(timed_out=True),
         )
         assert r is None
 

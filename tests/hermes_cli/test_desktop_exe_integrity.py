@@ -202,6 +202,22 @@ def test_expected_machines_prefers_user_runnable_api_over_arch_name(monkeypatch)
 
 
 
+def test_arquitetura_errada_nomeia_a_maquina(tmp_path, monkeypatch):
+    """Mismatch arm of the gate: the readable machine name comes from _PE_MACHINE_NAMES.
+
+    No ``platforms(...)``: it monkeypatches the two host probes
+    (``_expected_windows_pe_machines`` and ``_windows_native_machine``) and reads a
+    real PE from ``tmp_path``, so running on any host exercises the wrong-architecture
+    arm — which no ``platforms("windows")`` test reaches.
+    """
+    exe = make_pe(tmp_path / "Hermes.exe", machine=PE_I386)
+    monkeypatch.setattr(main_desktop, "_expected_windows_pe_machines", lambda: {PE_AMD64})
+    monkeypatch.setattr(main_desktop, "_windows_native_machine", lambda: "x64")
+    erro = main_desktop._desktop_exe_integrity_error(exe)
+    assert erro is not None
+    assert "x86 (32-bit)" in erro
+
+
 # ─── _desktop_packaged_executable arch preference (win32) ───────────────────
 
 

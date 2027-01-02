@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from hermes_cli import kanban_db as kb
+from hermes_cli import kanban_pr_acceptance as acceptance
 from hermes_cli.kanban_db_connect import connect
 
 
@@ -64,6 +65,7 @@ def github(tmp_path, monkeypatch):
                   f"u='http://127.0.0.1:{server.server_port}/'+sys.argv[2]\n"
                   "print(urllib.request.urlopen(u).read().decode())\n")
     gh.chmod(0o755)
+    monkeypatch.setattr(acceptance, "_gh_candidate_dirs", lambda: (str(shim),))
     monkeypatch.setenv("PATH", str(shim) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     kb.init_db()
@@ -159,6 +161,7 @@ def test_acceptance_runs_gh_as_the_assignee_profile(tmp_path, monkeypatch):
                   f"json.dump(dict(os.environ), open({str(env_dump)!r}, 'w'))\n"
                   "print(json.dumps({'data': {'repository': None}}))\n")
     gh.chmod(0o755)
+    monkeypatch.setattr(acceptance, "_gh_candidate_dirs", lambda: (str(shim),))
     monkeypatch.setenv("PATH", str(shim) + os.pathsep + os.environ["PATH"])
     kb.init_db()
     with connect() as conn:
@@ -204,6 +207,7 @@ def test_assignee_without_own_gh_login_never_falls_through_to_ambient_login(tmp_
                   "    sys.exit(4)\n"
                   "print(json.dumps({'data': {'repository': None}}))\n")
     gh.chmod(0o755)
+    monkeypatch.setattr(acceptance, "_gh_candidate_dirs", lambda: (str(shim),))
     monkeypatch.setenv("PATH", str(shim) + os.pathsep + os.environ["PATH"])
     kb.init_db()
     with connect() as conn:
