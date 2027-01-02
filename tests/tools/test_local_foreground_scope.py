@@ -27,6 +27,18 @@ from terminal_backends import local as local_env
 pytestmark = pytest.mark.platforms("linux")
 
 
+@pytest.fixture(autouse=True)
+def _no_bot_worker_scope(monkeypatch):
+    """These cases exercise the manufacturer's supervised-gateway foreground scope; keep
+    the CMDSCOPE1 bot-worker fallback (a shared gateway cgroup) off unless a test opts in."""
+    from tools import command_scope
+
+    command_scope.reset_cache()
+    monkeypatch.setattr(command_scope, "in_gateway_cgroup", lambda: False)
+    yield
+    command_scope.reset_cache()
+
+
 class _FakeProc:
     """Minimal Popen stand-in: bookkeeping attributes only, no reader thread."""
 
@@ -116,6 +128,45 @@ def test_gateway_command_is_wrapped_recorded_and_given_the_bus_env(monkeypatch, 
     assert local_env._foreground_scope_issued is True  # arms the host-exit sweep
     # A scope left over from an earlier gateway with the same PID must not collide.
     assert env._run_bash("true")._hermes_scope_unit != proc._hermes_scope_unit
+
+
+def test_bot_worker_foreground_command_gets_its_own_capped_scope(monkeypatch, caplog):
+    """A bot worker is not the supervised gateway PID owner, so the manufacturer's
+    foreground scope skips it; because it shares the gateway cgroup it still gets a
+    capped per-command scope (CMDSCOPE1), so an OOM kills only the command."""
+    from tools import command_scope
+
+    seen: dict = {}
+    monkeypatch.setattr(local_env.subprocess, "Popen",
+                        lambda args, **kw: (seen.update(argv=list(args), kwargs=kw), _FakeProc())[1])
+    monkeypatch.setattr(local_env, "_find_bash", lambda: "/bin/bash")
+    monkeypatch.setattr(systemd_scope, "_is_supervised_gateway_process", lambda: False)
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    monkeypatch.setattr(command_scope, "in_gateway_cgroup", lambda: True)
+    monkeypatch.setattr(command_scope, "gateway_unit_name", lambda: "hermes-gateway.service")
+    monkeypatch.setattr(systemd_scope, "_systemd_run_user_scope_available", lambda: True)
+    monkeypatch.setattr(shutil, "which",
+                        lambda name, *a, **k: "/usr/bin/systemd-run" if name == "systemd-run" else None)
+    monkeypatch.setattr(systemd_scope, "systemd_user_bus_env",
+                        lambda base: {**base, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1/bus"})
+    monkeypatch.setattr(local_env.LocalEnvironment, "init_session", lambda self: None)
+    monkeypatch.setattr(systemd_scope, "_stop_systemd_unit", lambda unit, **kw: True)
+    caplog.set_level("WARNING", logger=local_env.logger.name)
+    env = local_env.LocalEnvironment()
+
+    proc = env._run_bash("true")
+
+    argv = seen["argv"]
+    unit = next(value.split("=", 1)[1] for value in argv if value.startswith("--unit="))
+    assert argv[0].endswith("systemd-run")
+    assert unit.startswith(f"hermes-cmd-{env._session_id}-")
+    properties = [value[len("--property="):] for value in argv if value.startswith("--property=")]
+    assert "MemoryMax=4294967296" in properties
+    assert "MemorySwapMax=0" in properties
+    assert "BindsTo=hermes-gateway.service" in properties
+    assert proc._hermes_scope_unit is None
+    assert proc._hermes_command_scope_unit == unit
+    assert seen["kwargs"]["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1/bus"
 
 
 def test_scope_is_stopped_even_when_the_group_kill_raises_and_survives_adoption(monkeypatch, tmp_path):

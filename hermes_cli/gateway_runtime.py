@@ -295,8 +295,14 @@ def _served_by_multiplexer(home: Path, *, timeout: float) -> GatewayDiscovery | 
         if host_serves_named_profile(root, home) is False:
             return None
         return named
-    except (FileNotFoundError, ConnectionRefusedError, TimeoutError, DiscoveryError,
-            OSError, ValueError, TypeError):
+    except (TimeoutError, BlockingIOError) as exc:
+        # The multiplexer's socket exists but did not answer in time: it is slow, not absent. A
+        # slow multiplexer must never resolve to "no owner here" and start a second gateway.
+        return GatewayDiscovery("starting", reason_code="multiplexer_slow",
+                                detail=exc.__class__.__name__)
+    except (FileNotFoundError, ConnectionRefusedError):
+        return None
+    except (DiscoveryError, OSError, ValueError, TypeError):
         return None
     result = _endpoint(payload, home, control_home=root)
     if result.state == "inaccessible" and result.reason_code == "profile_mismatch":
@@ -390,6 +396,9 @@ def _discover_gateway_endpoint(profile_home: str | Path, *, timeout: float, repa
             return served
         return _missing_owner_verdict(home, repair=repair)
     except TimeoutError:
+        return GatewayDiscovery("inaccessible", reason_code="control_timeout")
+    except BlockingIOError:
+        # EAGAIN on a full control-socket backlog is the same temporary busy as a timeout.
         return GatewayDiscovery("inaccessible", reason_code="control_timeout")
     except DiscoveryError as exc:
         # The code stays bounded; the detail names the local node, its owner or mode, and the fix.

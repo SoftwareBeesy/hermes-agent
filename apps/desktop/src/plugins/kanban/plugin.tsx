@@ -5,8 +5,8 @@
  * through `ctx.rest` (namespace-scoped to `/api/plugins/kanban`). No new
  * backend, no core edits.
  *
- * Ships OFF by default (`defaultEnabled: false`): it inventories in
- * Capabilities ▸ Plugins and registers nothing until the user flips the switch.
+ * Ships ON by default (`defaultEnabled: true`): Bot Mode's "Em andamento" pane
+ * rides this plugin, so a fresh profile gets it without flipping a switch.
  */
 
 import './kanban.css'
@@ -33,6 +33,7 @@ import {
 import { $boardSlug, bindApi, fetchStats, statsKey, useKanbanScope } from './api'
 import { KanbanBoardPage } from './board'
 import { KANBAN_LOCALES } from './i18n'
+import { OngoingPane, OngoingTabTitle } from './ongoing'
 import { $newTaskLane, useKanban } from './ui'
 
 // Live "N running / ready" pill — one glance at fleet activity from anywhere,
@@ -83,8 +84,8 @@ function KanbanCount() {
 const plugin: HermesPlugin = {
   id: 'kanban',
   name: 'Kanban',
-  description: 'Multi-agent task board — board page, sidebar entry, and a live in-flight count in the status bar.',
-  defaultEnabled: false,
+  description: 'Multi-bot task board — board page, sidebar entry, and a live in-flight count in the status bar.',
+  defaultEnabled: true, // The "Em andamento" pane ships on; a stored `kanban=false` choice still wins.
   register(ctx) {
     ctx.i18n.register(KANBAN_LOCALES)
     ctx.onDispose(bindApi(ctx.rest, ctx.storage, ctx.socket, { os: ctx.os, t: ctx.i18n.t }))
@@ -168,6 +169,103 @@ const plugin: HermesPlugin = {
       disposeLabels()
       disposeLabels = registerLabels()
     })
+
+    // ── "Em andamento" pane ──────────────────────────────────────────────
+    // Rides the SAME tab strip as the hermes-bots "Scheduled jobs" pane: it
+    // docks center onto `hermes-bots:routines`, so the two are tabs of one
+    // group. Registered only while the Bots pane is on screen — the signal
+    // hermes-bots itself keys on — so the tab never appears outside Bot Mode.
+    // `paneVisibility` is feature-detected: an older desktop without it keeps
+    // the pane always on, docked to the workspace's right edge.
+    const ONGOING_ID = 'kanban:ongoing'
+
+    const registerOngoingPane = (dockPane: string, restoreDismissed: boolean) => {
+      const dispose = ctx.register({
+        id: 'ongoing',
+        area: 'panes',
+        // A pane title is read at registration, outside React.
+        title: ctx.i18n.t('ongoing.title'),
+        data: {
+          tabTitle: () => <OngoingTabTitle />,
+          tabTitleText: () => ctx.i18n.t('ongoing.title'),
+          placement: 'main',
+          dock: { pane: dockPane, pos: 'center', enforce: true },
+          width: '340px'
+        },
+        render: () => <OngoingPane />
+      })
+
+      // Entering Bot Mode is the user asking for this chrome: drop a
+      // remembered Close so the pane returns the way it first arrived, and
+      // front its tab beside "Scheduled jobs" (reveal also un-minimizes the
+      // zone). On ENTRY only — re-registering inside one Bots session must not
+      // revive a ✕ the user just clicked or steal focus back.
+      if (restoreDismissed) {
+        if (typeof host.undismissPane === 'function') {
+          host.undismissPane(ONGOING_ID)
+        }
+
+        if (typeof host.revealPane === 'function') {
+          host.revealPane(ONGOING_ID)
+        }
+      }
+
+      return dispose
+    }
+
+    if (typeof host.paneVisibility === 'function') {
+      const $botsVisible = host.paneVisibility('hermes-bots:pane')
+      let unregisterOngoing: null | (() => void) = null
+      let restoreDismissedOnRegister = true
+
+      const syncOngoingPane = () => {
+        if ($botsVisible.get()) {
+          if (!unregisterOngoing) {
+            unregisterOngoing = registerOngoingPane('hermes-bots:routines', restoreDismissedOnRegister)
+            restoreDismissedOnRegister = false
+          }
+
+          return
+        }
+
+        if (!unregisterOngoing) {
+          return
+        }
+
+        // Clicking into this tab moves focus onto it for a beat; a pane must
+        // never unregister itself out from under its own click.
+        const $self = host.paneVisibility(ONGOING_ID)
+
+        if ($self && typeof $self.get === 'function' && $self.get()) {
+          return
+        }
+
+        unregisterOngoing()
+        unregisterOngoing = null
+      }
+
+      const stopVisibilitySync = $botsVisible.listen(visible => {
+        if (visible) {
+          restoreDismissedOnRegister = true
+        }
+
+        syncOngoingPane()
+      })
+
+      // A persisted layout can boot straight into Bot Mode: reconcile now and
+      // once more after the layout mutation finishes.
+      syncOngoingPane()
+      const bootReconcile = setTimeout(syncOngoingPane, 0)
+
+      // The registration disposer is tracked by ctx.register; the listener and
+      // the deferred reconcile need explicit teardown or they survive a disable.
+      ctx.onDispose(() => {
+        clearTimeout(bootReconcile)
+        stopVisibilitySync()
+      })
+    } else {
+      registerOngoingPane('workspace', true)
+    }
   }
 }
 
