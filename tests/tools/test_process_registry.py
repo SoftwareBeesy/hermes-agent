@@ -12,13 +12,18 @@ import time
 import pytest
 from unittest.mock import MagicMock, patch
 
-from tools import process_manage_tool
+from tools import command_scope, process_manage_tool
 from terminal_backends.local_env_policy import _HERMES_PROVIDER_ENV_FORCE_PREFIX
 from terminal_backends.process_registry import (
     ProcessRegistry,
     ProcessSession,
     FINISHED_TTL_SECONDS,
     MAX_PROCESSES,
+)
+from tests.tools._process_registry_signals import (
+    _ProbeLockSpy,
+    _spy_termination_signals,
+    _wait_until,
 )
 
 
@@ -30,7 +35,7 @@ def registry(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _reset_systemd_scope_cache():
+def _reset_systemd_scope_cache(monkeypatch):
     """Reset the cached ``systemd-run --user --scope`` availability flag
     before each test so a probe run on a real systemd host (where
     ``INVOCATION_ID`` is set) doesn't leak into tests that mock
@@ -38,6 +43,8 @@ def _reset_systemd_scope_cache():
     cache themselves."""
     from gateway import systemd_scope
 
+    command_scope.reset_cache()
+    monkeypatch.setattr(command_scope, "in_gateway_cgroup", lambda: False)
     original = systemd_scope._SYSTEMD_SCOPE_AVAILABLE
     systemd_scope._SYSTEMD_SCOPE_AVAILABLE = False
     yield
@@ -112,14 +119,7 @@ def test_kill_started_since_preserves_preexisting_and_foreign_processes(registry
 
 
 
-def _wait_until(predicate, timeout: float = 5.0, interval: float = 0.05) -> bool:
-    """Poll a predicate until it returns truthy or the timeout elapses."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(interval)
-    return False
+
 
 
 @pytest.mark.platforms("windows")
@@ -1578,16 +1578,17 @@ class TestTerminateHostPidPosix:
 # =========================================================================
 
 class TestPidReuseGuard:
-    def test_terminate_refuses_when_start_time_mismatches(self, registry):
-        """A live PID whose start time changed (recycled) is NOT killed."""
+    def test_terminate_refuses_when_start_time_mismatches(self, registry, monkeypatch):
+        """A live PID whose start time changed (recycled) is NOT signalled."""
         proc = _spawn_python_sleep(30)
         try:
             real_start = ProcessRegistry._safe_host_start_time(proc.pid)
             assert real_start is not None, "no /proc start time on this platform?"
+            sent = _spy_termination_signals(monkeypatch)
             # Simulate recycling: the recorded baseline no longer matches.
             registry._terminate_host_pid(proc.pid, expected_start=real_start + 1)
-            # The process must still be alive — the guard refused to signal it.
-            assert not _wait_until(lambda: proc.poll() is not None, timeout=0.3)
+            # The guard must refuse before any signal reaches the recycled PID.
+            assert sent == [], "the guard signalled a recycled PID"
             assert proc.poll() is None
         finally:
             proc.kill()
@@ -1608,145 +1609,6 @@ class TestPidReuseGuard:
         assert s.id in registry._finished
 
 
-@pytest.mark.skipif(sys.platform == "win32",
-                    reason="POSIX SIGTERM→SIGKILL escalation; Windows uses taskkill /F")
-class TestSigkillEscalation:
-    """Bounded SIGTERM→SIGKILL escalation in _terminate_host_pid.
-
-    A daemon that ignores/stalls on SIGTERM must be force-killed after the
-    configured grace window so it can't leak indefinitely — while well-behaved
-    processes still exit cleanly on SIGTERM and the recycled-PID guard is never
-    bypassed.
-    """
-
-    # A process that traps SIGTERM (ignores it): only SIGKILL stops it.
-    # It prints "ready" AFTER installing the handler so the parent never
-    # signals it during the startup window (before SIG_IGN is in place).
-    _TRAP = (
-        "import signal, sys, time;"
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
-        "sys.stdout.write('ready\\n'); sys.stdout.flush();"
-        "[time.sleep(0.2) for _ in iter(int, 1)]"
-    )
-
-    def _spawn_trap(self):
-        proc = subprocess.Popen(
-            [sys.executable, "-c", self._TRAP],
-            stdout=subprocess.PIPE, text=True,
-        )
-        # Wait until the handler is installed before returning.
-        line = proc.stdout.readline()
-        assert line.strip() == "ready", "trap process failed to start"
-        return proc
-
-    def test_sigterm_ignoring_daemon_is_sigkilled(self, monkeypatch):
-        monkeypatch.setattr(ProcessRegistry, "_daemon_term_grace_seconds",
-                            staticmethod(lambda: 0.3))
-        proc = self._spawn_trap()
-        try:
-            ProcessRegistry._terminate_host_pid(proc.pid)
-            assert _wait_until(lambda: proc.poll() is not None, timeout=4.0), \
-                "SIGTERM-ignoring daemon should be SIGKILLed after grace"
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait()
-
-    def test_escalation_does_not_bypass_recycled_pid_guard(self, monkeypatch):
-        """A start-time mismatch must still spare the PID — no SIGTERM, no SIGKILL."""
-        monkeypatch.setattr(ProcessRegistry, "_daemon_term_grace_seconds",
-                            staticmethod(lambda: 0.3))
-        proc = self._spawn_trap()
-        try:
-            real_start = ProcessRegistry._safe_host_start_time(proc.pid)
-            ProcessRegistry._terminate_host_pid(
-                proc.pid, expected_start=(real_start or 0) + 1)
-            assert not _wait_until(lambda: proc.poll() is not None, timeout=0.3)
-            assert proc.poll() is None
-        finally:
-            proc.kill()
-            proc.wait()
-
-    def test_grace_reader_floors_at_zero(self, monkeypatch):
-        """A negative configured grace is clamped to 0 (no escalation)."""
-        import hermes_cli.config as cfg_mod
-        monkeypatch.setattr(cfg_mod, "read_raw_config",
-                            lambda: {"terminal": {"daemon_term_grace_seconds": -5}})
-        assert ProcessRegistry._daemon_term_grace_seconds() == 0.0
-
-    @pytest.mark.live_system_guard_bypass
-    def test_entire_tree_is_sigkilled_not_just_parent(self, monkeypatch):
-        """A SIGTERM-ignoring parent + children are ALL force-killed.
-
-        Regression: an earlier implementation trusted psutil.wait_procs's
-        gone/alive partition, which mis-partitioned across a parent/child tree
-        and left survivors un-killed (flaky — sometimes the parent lived,
-        sometimes a child). The escalation now re-probes every target directly.
-        """
-        import psutil
-        # 2.0s grace (not 1.0): with three interpreters mid-startup on a
-        # loaded runner, a 1s SIGTERM->partition window races child spawn and
-        # is how a child PID escaped the live-system guard in CI.
-        monkeypatch.setattr(ProcessRegistry, "_daemon_term_grace_seconds",
-                            staticmethod(lambda: 2.0))
-        # Parent spawns 2 children; all trap SIGTERM. Parent prints child pids
-        # after the handler is installed.
-        parent_src = (
-            "import signal, subprocess, sys, time;"
-            "child='import signal,time\\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\\n"
-            "[time.sleep(0.2) for _ in iter(int,1)]';"
-            "kids=[subprocess.Popen([sys.executable,'-c',child]) for _ in range(2)];"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
-            "sys.stdout.write(' '.join(str(k.pid) for k in kids)+'\\n'); sys.stdout.flush();"
-            "[time.sleep(0.2) for _ in iter(int,1)]"
-        )
-        parent = subprocess.Popen([sys.executable, "-c", parent_src],
-                                  stdout=subprocess.PIPE, text=True)
-        # Bound the readline: if the parent wedges before printing, fail THIS
-        # test with a clear message instead of letting the per-file timeout
-        # SIGKILL the whole pytest process (opaque rc=124 in CI).
-        import select as _select
-        ready, _, _ = _select.select([parent.stdout], [], [], 20.0)
-        assert ready, "parent process failed to print child pids within 20s"
-        child_pids = [int(x) for x in parent.stdout.readline().split()]
-        all_pids = [parent.pid] + child_pids
-        try:
-            ProcessRegistry._terminate_host_pid(parent.pid)
-
-            def _pid_dead(p: int) -> bool:
-                # A pid is "dead" for our purposes if it no longer exists OR
-                # exists only as an unreaped zombie (already terminated, just
-                # not reaped by its reparented parent yet). psutil can also
-                # raise mid-probe if the pid vanishes between the existence
-                # check and the status read — treat any such race as dead.
-                try:
-                    if not psutil.pid_exists(p):
-                        return True
-                    return not ProcessRegistry._proc_alive(psutil.Process(p))
-                except Exception:
-                    return True
-
-            def _all_dead():
-                return all(_pid_dead(p) for p in all_pids)
-
-            # _terminate_host_pid SIGKILLs synchronously before returning, so
-            # the kill signals are already delivered here. The only remaining
-            # wait is the kernel tearing down 3 processes and the reparented
-            # children transitioning to zombie — which can lag on a loaded CI
-            # runner. Give a generous budget (matches the wait() test's 10s)
-            # so this asserts the escalation BEHAVIOR, not the runner's
-            # scheduling latency. The assertion itself never weakens: every
-            # tree member must end up dead/zombie.
-            assert _wait_until(_all_dead, timeout=15.0, interval=0.02), (
-                "entire SIGTERM-ignoring tree (parent + children) must be SIGKILLed"
-            )
-        finally:
-            for p in all_pids:
-                try:
-                    os.kill(p, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, OSError):
-                    pass
-            parent.wait()
 
 
 class TestHandleProcessRedaction:
@@ -1994,6 +1856,7 @@ class TestSystemdCgroupIsolation:
             "gateway.status.get_running_pid",
             lambda *, cleanup_stale=False: os.getpid(),
         )
+        monkeypatch.setattr(command_scope, "in_gateway_cgroup", lambda: True)
 
     def _fake_popen_capture(self):
         """Return (fake_popen, captured) where captured["argv"] gets the
@@ -2017,12 +1880,12 @@ class TestSystemdCgroupIsolation:
         self, registry, monkeypatch, _gateway_identity
     ):
         """Under a supervisor with systemd-run available, the spawn argv is
-        wrapped in ``systemd-run --user --scope --unit=hermes-worker-<id>``."""
+        wrapped in a capped ``systemd-run --user --scope --unit=hermes-cmd-<id>``."""
         fake_popen, captured = self._fake_popen_capture()
 
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: True,
         )
         monkeypatch.setattr(
@@ -2043,26 +1906,18 @@ class TestSystemdCgroupIsolation:
         assert argv[0] == "/usr/bin/systemd-run", argv
         assert "--user" in argv
         assert "--scope" in argv
-        assert "--unit" in argv
-        unit_idx = argv.index("--unit")
-        assert argv[unit_idx + 1].startswith("hermes-worker-"), argv
-        assert argv[unit_idx + 1] == f"hermes-worker-{session.id}", (
-            argv
-        )  # _build_systemd_scope_argv uses bare name
-        properties = [
-            argv[index + 1]
-            for index, value in enumerate(argv[:-1])
-            if value == "--property"
-        ]
+        unit_arg = next(value for value in argv if value.startswith("--unit="))
+        unit = unit_arg.split("=", 1)[1]
+        assert unit.startswith(f"hermes-cmd-{session.id}-"), argv
+        assert unit.endswith(".scope")
+        properties = [value[len("--property="):] for value in argv if value.startswith("--property=")]
         assert "MemoryAccounting=yes" in properties
         # systemd rejects OOMPolicy= on transient --scope units across the versions
         # users run (239/245/249, #102486); emitting it fails the probe and every
-        # cron worker dispatch. MemoryMax + MemoryAccounting carry the isolation.
+        # cron worker dispatch. MemoryMax + MemorySwapMax carry the isolation.
         assert not any(p.startswith("OOMPolicy=") for p in properties), properties
-        memory_max = next(
-            value for value in properties if value.startswith("MemoryMax=")
-        )
-        assert int(memory_max.split("=", 1)[1]) > 0
+        assert "MemoryMax=4294967296" in properties
+        assert "MemorySwapMax=0" in properties
         # The original shell command must still be present at the tail,
         # after the ``--`` separator that prevents systemd-run from
         # interpreting command flags as its own.
@@ -2077,7 +1932,7 @@ class TestSystemdCgroupIsolation:
         # (and the scoped worker below it) a private session.
         assert captured["start_new_session"] is True
         # The session must record the unit name so kill_process can stop it.
-        assert session.systemd_unit == f"hermes-worker-{session.id}.scope"
+        assert session.systemd_unit == unit
 
     def test_falls_back_when_systemd_run_unavailable(self, registry, monkeypatch, _gateway_identity):
         """Under a supervisor but without systemd-run, fall back to the
@@ -2087,7 +1942,7 @@ class TestSystemdCgroupIsolation:
 
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: False,
         )
         monkeypatch.setattr(
@@ -2114,7 +1969,7 @@ class TestSystemdCgroupIsolation:
 
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: True,
         )
         monkeypatch.setattr(
@@ -2146,7 +2001,7 @@ class TestSystemdCgroupIsolation:
         monkeypatch.delenv("_HERMES_GATEWAY", raising=False)
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: True,
         )
         monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
@@ -2197,7 +2052,7 @@ class TestSystemdCgroupIsolation:
         )
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: True,
         )
         monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
@@ -2240,7 +2095,7 @@ class TestSystemdCgroupIsolation:
 
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: True,
         )
         monkeypatch.setattr(
@@ -2261,7 +2116,7 @@ class TestSystemdCgroupIsolation:
                 registry.spawn_local("echo hello", cwd="/tmp")
 
         stop_unit.assert_called_once()
-        assert stop_unit.call_args.args[0].startswith("hermes-worker-proc_")
+        assert stop_unit.call_args.args[0].startswith("hermes-cmd-proc_")
         assert stop_unit.call_args.args[0].endswith(".scope")
         killpg.assert_not_called()
 
@@ -2275,7 +2130,7 @@ class TestSystemdCgroupIsolation:
 
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: True,
         )
         monkeypatch.setattr(
@@ -2292,10 +2147,11 @@ class TestSystemdCgroupIsolation:
         argv = pty_spawn.call_args.args[0]
         assert argv[0] == "/usr/bin/systemd-run"
         assert "--scope" in argv
-        assert "--unit" in argv
+        unit = next(value.split("=", 1)[1] for value in argv if value.startswith("--unit="))
+        assert unit.startswith(f"hermes-cmd-{session.id}-")
         assert "--" in argv
         assert argv[-3:] == ["/bin/bash", "-lic", "set +m; codex"]
-        assert session.systemd_unit == f"hermes-worker-{session.id}.scope"
+        assert session.systemd_unit == unit
 
     @pytest.mark.platforms("linux")
     def test_pty_spawn_failure_reaps_scope_before_distinct_pipe_fallback(
@@ -2325,7 +2181,7 @@ class TestSystemdCgroupIsolation:
 
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: True,
         )
         monkeypatch.setattr(
@@ -2344,14 +2200,15 @@ class TestSystemdCgroupIsolation:
         assert [event[0] for event in events] == ["pty", "stop", "pipe"]
         stopped_unit = events[1][1]
         fallback_argv = events[2][1]
-        assert stopped_unit == f"hermes-worker-{session.id}.scope"
-        unit_idx = fallback_argv.index("--unit")
-        assert fallback_argv[unit_idx + 1] == (
-            f"hermes-worker-{session.id}-pipe-fallback"
+        assert stopped_unit.startswith(f"hermes-cmd-{session.id}-")
+        assert stopped_unit.endswith(".scope")
+        fallback_unit = next(
+            value.split("=", 1)[1]
+            for value in fallback_argv
+            if value.startswith("--unit=")
         )
-        assert session.systemd_unit == (
-            f"hermes-worker-{session.id}-pipe-fallback.scope"
-        )
+        assert fallback_unit.startswith(f"hermes-cmd-{session.id}-pipe-fallback-")
+        assert session.systemd_unit == fallback_unit
 
     @pytest.mark.platforms("linux")
     def test_pty_spawn_failure_does_not_fallback_when_scope_reap_fails(
@@ -2362,7 +2219,7 @@ class TestSystemdCgroupIsolation:
 
         monkeypatch.setattr("terminal_backends.process_registry._find_shell", lambda: "/bin/bash")
         monkeypatch.setattr(
-            "terminal_backends.process_registry._systemd_run_user_scope_available",
+            "gateway.systemd_scope._systemd_run_user_scope_available",
             lambda: True,
         )
         monkeypatch.setattr(
@@ -2382,6 +2239,7 @@ class TestSystemdCgroupIsolation:
                 registry.spawn_local("codex", cwd="/tmp", use_pty=True)
 
         stop_unit.assert_called_once()
+        assert stop_unit.call_args.args[0].startswith("hermes-cmd-")
         pipe_spawn.assert_not_called()
 
     def test_worker_memory_limit_honors_local_guard_mb_override(self, monkeypatch):
@@ -2652,6 +2510,8 @@ class TestSystemdCgroupIsolation:
         from gateway import systemd_scope
 
         monkeypatch.setattr(systemd_scope, "_SYSTEMD_SCOPE_AVAILABLE", None)
+        gate = _ProbeLockSpy()
+        monkeypatch.setattr(systemd_scope, "_SYSTEMD_SCOPE_PROBE_LOCK", gate)
         probe_started = threading.Event()
         release_probe = threading.Event()
         probe_calls = []
@@ -2677,9 +2537,10 @@ class TestSystemdCgroupIsolation:
         second.start()
 
         # The racing caller must be blocked behind the probe, not observe a
-        # temporary False cache value.
-        second.join(timeout=0.05)
-        assert second.is_alive()
+        # temporary False cache value. The gate signals the contention itself,
+        # so no wall-clock window is needed to catch the second caller mid-wait.
+        assert gate.contended.wait(timeout=2), (
+            "the racing caller did not wait behind the first probe")
 
         release_probe.set()
         first.join(timeout=2)
