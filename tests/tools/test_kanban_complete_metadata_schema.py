@@ -71,11 +71,16 @@ def test_published_pr_binds_the_contract(monkeypatch, tmp_path):
         kb.claim_task(conn, tid)
         run_id = kb._current_run_id(conn, tid)
         # Não exercita a rede: só prova que a URL sai do metadata e chega ao contrato.
-        monkeypatch.setattr(store, "collect_acceptance",
-                            lambda contract, published_pr, assignee=None: {
-                                "ok": True, "classification": "accepted",
-                                "head_sha": None, "pr_url": published_pr,
-                                "checks": [], "detail": ""})
+        seen = {}
+
+        def _stub(contract, published_pr, assignee=None, **kwargs):
+            seen.update({"contract": contract, "published_pr": published_pr,
+                         "assignee": assignee, **kwargs})
+            return {"ok": True, "classification": "accepted",
+                    "head_sha": None, "pr_url": published_pr,
+                    "checks": [], "detail": ""}
+
+        monkeypatch.setattr(store, "collect_acceptance", _stub)
         snapshot, receipt = store.prepare_acceptance(
             conn, tid, run_id, {"published_pr": PUBLISHED_PR})
         assert receipt["ok"] is True
@@ -83,5 +88,6 @@ def test_published_pr_binds_the_contract(monkeypatch, tmp_path):
         contract = conn.execute(
             "SELECT completion_contract FROM tasks WHERE id=?", (tid,)).fetchone()[0]
         assert contract == PUBLISHED_PR
+        assert "waiver" in seen and seen["waiver"] is None
     finally:
         conn.close()
