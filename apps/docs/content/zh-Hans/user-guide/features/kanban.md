@@ -393,6 +393,10 @@ kanban_complete(
 
 为获得最佳效果，将其与工具集限制为看板操作（`kanban`、`gateway`、`memory`）的智能体配对，这样编排器即使尝试也无法执行实现任务。
 
+## 工作状态
+
+卡片在 `## Estado de trabalho` 块中携带自己的工作状态，包含七个字段：`objetivo`、`aceite`、`feito`、`próximo passo`、`decisões aplicáveis`、`evidências` 和 `bloqueio`。最新的快照胜出：卡片正文是开篇内容，任何后续以该标题**开头**的评论都是 worker 写入的更新快照。worker 上下文会在头部之后、正文、附件、先前尝试和评论线程之前立即渲染胜出的快照，因此没有历史记录的 worker 可以从卡片恢复；快照评论不会作为普通线程评论重复出现。使用英文标签的 `## Work state` 解析方式相同。
+
 ## 仪表盘（GUI）
 
 `/kanban` CLI 和斜杠命令足以无头运行看板，但可视化看板通常是人工介入的正确界面：分诊、跨智能体监督、阅读评论线程以及在列之间拖动卡片。Hermes 将此作为**内置仪表盘插件**在 `plugins/kanban/` 中提供 —— 不是核心功能，不是单独的服务 —— 遵循[扩展仪表盘](./extending-the-dashboard)中描述的模型。
