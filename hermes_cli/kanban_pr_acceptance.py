@@ -209,9 +209,15 @@ def _gh_login_identity(profile_home: str | None) -> tuple[str | None, str]:
         return None, "no-login"
     proven = False
     if profile_home:
-        from agent.secret_scope import build_profile_secret_scope
-        scope = build_profile_secret_scope(Path(profile_home))
-        proven = any(scope.get(key) for key in _GH_GITHUB_LOGIN_KEYS)
+        # Provenance is a label, not a measurement: if the profile scope cannot be read
+        # (broken import, vault RuntimeError), identity degrades to "unknown" — never
+        # "ambient", which would assert an unmeasured origin — and the gate does not fall.
+        try:
+            from agent.secret_scope import build_profile_secret_scope
+            scope = build_profile_secret_scope(Path(profile_home))
+            proven = any(scope.get(key) for key in _GH_GITHUB_LOGIN_KEYS)
+        except Exception:  # health: allow BLE001 -- a receipt label must never fail the gate
+            return str(login), "unknown"
     return str(login), "profile" if proven else "ambient"
 
 
@@ -319,7 +325,8 @@ def collect_acceptance(contract: str, published_pr: str | None,
         return receipt
     except _GateAuthError as exc:
         return fault_receipt(receipt, exc, assignee)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError):
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError,
+            RuntimeError, ImportError):
         return fault_receipt(receipt, None, assignee)
 
 

@@ -1,0 +1,4 @@
+# KANPROV1 — a proveniência do recibo nunca derruba o portão de aceitação (M4c).
+tests/hermes_cli/test_kanban_pr_acceptance_provenance.py
+tests/hermes_cli/test_kanban_pr_acceptance.py
+tests/hermes_cli/test_kanban_pr_acceptance_identity.py
