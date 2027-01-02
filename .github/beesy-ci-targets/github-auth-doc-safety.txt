@@ -1,0 +1,2 @@
+# AUTH102 — o guia de auth do GitHub não ensina credencial bot-unsafe.
+tests/skills/test_github_auth_doc_safety.py
