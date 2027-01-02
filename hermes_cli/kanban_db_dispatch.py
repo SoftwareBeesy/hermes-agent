@@ -157,12 +157,20 @@ def _reset_pr_state_cache() -> None:
 def _pr_state_for_guard(url: str, assignee: Optional[str]) -> Optional[str]:
     """ESTADO do PR citado no comentário: ``"OPEN"``, ``"MERGED"``, ``"CLOSED"`` ou ``None`` (não medido).
 
-    Fail closed: dúvida (rede, cota, login do perfil, URL estranha, resposta incompleta) devolve
-    ``None`` e o guard segue segurando o card — exatamente o comportamento anterior a esta mudança.
-    A função NUNCA levanta: qualquer exceção de ``pr_state`` (``_GateAuthError``,
-    ``subprocess.CalledProcessError``/``HTTPError``, ``KeyError``, ``ValueError``, timeout)
-    e qualquer falha do import tardio do módulo de aceite (``ImportError``,
-    ``ModuleNotFoundError`` — nome renomeado/removido ou erro no import do módulo) viram ``None``.
+    O PR é medido primeiro com a identidade do perfil dono (``_assignee_profile_home``), como o
+    aceite usa. Se o perfil NÃO tem login próprio no GitHub (``gh`` sai 4 / 401-403-404 →
+    ``_GateAuthError``, e ``_GateGhRefusedError`` é subclasse), a leitura — que é só de estado —
+    cai UMA única vez para a identidade de leitura do próprio processo (``profile_home=None``, o
+    login ambiente do host). Nenhuma credencial é copiada para o perfil e nenhum token é criado.
+
+    Fail closed: dúvida (rede/5xx, cota, timeout, URL estranha, resposta incompleta) devolve
+    ``None`` e o guard segue segurando o card. A função NUNCA levanta: qualquer exceção de
+    ``pr_state`` que não seja uma falha de identidade (``subprocess.CalledProcessError``/
+    ``HTTPError``, ``KeyError``, ``ValueError``, timeout) e qualquer falha do import tardio do
+    módulo de aceite (``ImportError``, ``ModuleNotFoundError``) viram ``None`` — sem segunda
+    chamada, porque retentar transporte com outra identidade não muda o resultado e só gasta
+    ``gh``. Um ``_assignee_profile_home`` que levanta (perfil não resolvível) também vira ``None``
+    sem fallback.
     """
     key = (url, assignee)
     now = time.monotonic()
@@ -173,8 +181,20 @@ def _pr_state_for_guard(url: str, assignee: Optional[str]) -> Optional[str]:
         # Late import: keeps the dispatcher's import light and avoids an import cycle;
         # ``_assignee_profile_home`` is the same resolver the acceptance gate uses, so
         # ``gh`` runs as the card owner's profile, never the dispatcher's ambient login.
-        from hermes_cli.kanban_pr_acceptance import _assignee_profile_home, pr_state
-        measured = pr_state(url, profile_home=_assignee_profile_home(assignee))
+        from hermes_cli.kanban_pr_acceptance import (
+            _GateAuthError,
+            _assignee_profile_home,
+            pr_state,
+        )
+        profile_home = _assignee_profile_home(assignee)
+        try:
+            measured = pr_state(url, profile_home=profile_home)
+        except _GateAuthError:
+            # Owner profile has no GitHub login of its own (gh exits 4 / 401-403-404). This
+            # is a state READ, so retry exactly once with the process's own read identity
+            # (``profile_home=None`` -> the host's ambient login). No credential is copied
+            # into the profile and no token is minted for this.
+            measured = pr_state(url, profile_home=None)
         state = measured.get("state") if isinstance(measured, dict) else None
         repo = measured.get("repo") if isinstance(measured, dict) else None
         if state not in ("OPEN", "MERGED", "CLOSED") or not repo:
@@ -1810,9 +1830,14 @@ def check_respawn_guard(
     PR). The ``active_pr`` step *measures* each cited PR's state on GitHub: a
     live ``OPEN`` PR holds the card (a duplicate implementation must not run),
     while a terminal ``MERGED``/``CLOSED`` PR frees it — the delivery already
-    exists, so there is nothing left to duplicate. The probe fails closed: an
-    unmeasured PR (network, quota, profile login, odd URL, incomplete answer)
-    holds the card, exactly the pre-measurement behaviour. The review lane
+    exists, so there is nothing left to duplicate. The measurement runs as the
+    card owner's profile; when that profile has no GitHub login of its own the
+    state is measured once more with the process's own read identity (the host's
+    ambient login) — no credential is ever copied into the profile. The probe
+    fails closed: a PR it could not measure (network, quota, transport, odd URL,
+    incomplete answer) holds the card, but under its own reason
+    ``"active_pr_nao_medido"`` (the card still holds; the reason says
+    "unmeasured" rather than "PR open"). The review lane
     skips the last two: they are the *inputs* to a review handoff. Stale / dead
     claim locks are NOT a guard reason — the reclaim passes own those.
     """
@@ -1923,7 +1948,7 @@ def check_respawn_guard(
                     seen.add(url)
                     pr_urls.append(url)
         if len(pr_urls) > _RESPAWN_GUARD_PR_PROBE_LIMIT:
-            return "active_pr"
+            return "active_pr_nao_medido"  # nothing was measured: holds, reason says "unmeasured"
         # A URL the card DECLARES it is operating (``opera_pr:``) is the target
         # of its own work, not another worker's delivery: holding it would
         # deadlock the only worker that could merge it. Not probed, just dropped.
@@ -1933,9 +1958,11 @@ def check_respawn_guard(
         if not pr_urls:  # every cited PR is this card's declared target
             return None
         states = [_pr_state_for_guard(url, row["assignee"]) for url in pr_urls]
+        if any(state == "OPEN" for state in states):
+            return "active_pr"  # a live PR: a duplicate implementation must not run
         if all(state in ("MERGED", "CLOSED") for state in states):  # nothing left to duplicate
             return None
-        return "active_pr"
+        return "active_pr_nao_medido"  # holds, but the reason says "unmeasured", not "PR open"
 
     return None
 
