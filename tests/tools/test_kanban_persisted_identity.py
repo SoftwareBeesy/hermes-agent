@@ -23,6 +23,9 @@ def board_env(tmp_path, monkeypatch):
     for name in ("alpha", "beta"):
         (root / "profiles" / name).mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(root))
+    from hermes_cli import profiles_run_elsewhere
+
+    monkeypatch.setattr(profiles_run_elsewhere, "profile_exists_here", lambda name: True)
     for var in ("HERMES_PROFILE", "HERMES_PROFILE_NAME", "HERMES_SESSION_ID", "HERMES_KANBAN_DB",
                 "HERMES_KANBAN_HOME", "HERMES_KANBAN_BOARD", "HERMES_KANBAN_WORKSPACES_ROOT"):
         monkeypatch.delenv(var, raising=False)

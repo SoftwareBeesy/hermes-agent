@@ -55,6 +55,13 @@ def worker_env(monkeypatch, tmp_path):
     monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
     from pathlib import Path as _Path
     monkeypatch.setattr(_Path, "home", lambda: tmp_path)
+    # Synthetic assignees ("peer", "qa") stand in for installed profiles here;
+    # the create handler's write-boundary validation must not reject them.
+    # Patch only "spawnable from this host", the dispatcher/validator criterion.
+    from hermes_cli import profiles_run_elsewhere
+    monkeypatch.setattr(
+        profiles_run_elsewhere, "profile_exists_here", lambda name: True,
+    )
 
     from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_db_connect as kbc

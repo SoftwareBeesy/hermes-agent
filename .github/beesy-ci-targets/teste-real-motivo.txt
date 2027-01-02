@@ -1,0 +1,3 @@
+# TESTEREAL5B — motivo decidido no diário do teste real + aviso de módulo ausente
+# em máquina recém-ligada. Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_teste_real_gate.py

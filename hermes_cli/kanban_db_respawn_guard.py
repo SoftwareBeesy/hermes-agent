@@ -49,16 +49,36 @@ _TEMPORARY_TEXT_RE = re.compile(
 # instead. The auth family is a curated list, not an open `auth\w*` stem: that
 # stem also matched ordinary English words like "author"/"authored"/
 # "authoring"/"authoritative" in worker progress prose, parking a healthy card
-# forever (#117009).
+# forever (#117009). A bare `auth` is not enough either: required-check names such as
+# "spike auth probe" carry the word without a failure qualifier.
 _RESPAWN_BLOCKER_RE = re.compile(
     r"\b(quota|rate[\s_\-]?limit|429|403|"
-    r"auth|authenticat(?:e|es|ed|ing|ion)|authoriz(?:e|es|ed|ing|ation)|"
+    r"auth[\s_\-]*(?:failed|failure|error|required|denied|expired|invalid|login|token)|"
+    r"authenticat(?:e|es|ed|ing|ion)|authoriz(?:e|es|ed|ing|ation)|"
     r"authoris(?:e|es|ed|ing|ation)|authz|"
     r"unauthorized|forbidden|billing|subscription|"
     r"access[\s_]denied|permission[\s_]denied|"
     r"invalid[\s_]api[\s_]key)\b",
     re.IGNORECASE,
 )
+
+# A failed completion stores the PR-acceptance receipt in ``last_failure_error``
+# verbatim (``record_acceptance``): "PR acceptance <classification>: <detail>
+# <recovery>". The detail quotes required-check names as GitHub reports them,
+# and a check named "spike auth probe" made the prose blocker regex park a
+# healthy card (#117009, card t_a1f71a80). The receipt prefix is machine-
+# generated and stable, so classify it before scanning the quoted checks; only
+# a receipt whose own classification is ``auth`` is a credential wall.
+_ACCEPTANCE_RECEIPT_RE = re.compile(
+    r"^\s*PR acceptance\s+(?P<classification>[a-z_]+)\s*:",
+    re.IGNORECASE,
+)
+
+
+def _acceptance_receipt_class(text: str) -> Optional[str]:
+    """The receipt's own classification (``"infra"``, ``"auth"``, ...) or ``None``."""
+    match = _ACCEPTANCE_RECEIPT_RE.match(text or "")
+    return match.group("classification").lower() if match else None
 
 # Within this window a completed run counts as "recent proof"; don't re-spawn.
 _RESPAWN_GUARD_SUCCESS_WINDOW = 3600  # 1 hour
@@ -564,8 +584,12 @@ def check_respawn_guard(
     #    as ``claude auth status`` (#117097).
     err = _blocker_evidence(row["last_failure_error"], latest_run)
     latest_outcome = latest_run["outcome"] if latest_run is not None else None
-    if err and latest_outcome != "crashed" and not infrastructure and _RESPAWN_BLOCKER_RE.search(err):
-        return "blocker_auth"
+    receipt_class = _acceptance_receipt_class(err)
+    if err and latest_outcome != "crashed" and not infrastructure:
+        if receipt_class == "auth":
+            return "blocker_auth"
+        if receipt_class is None and _RESPAWN_BLOCKER_RE.search(err):
+            return "blocker_auth"
 
     # Review-lane spawns stop here: a recent completed run and a fresh PR URL
     # are the canonical *inputs* to a review handoff, not duplicate-work signals.

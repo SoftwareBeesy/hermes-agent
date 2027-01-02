@@ -188,6 +188,36 @@ def _ctx_attachments(lines: list[str], attachments: list[Attachment]) -> None:
     lines.append("")
 
 
+def _ctx_death_age(ts: Optional[int], now: int) -> str:
+    """``há 2 h 47`` / ``há 47 min`` — how long ago the attempt died."""
+    try:
+        seconds = max(0, int(now) - int(ts))
+    except (TypeError, ValueError):
+        return ""
+    hours, remainder = divmod(seconds, 3600)
+    minutes = remainder // 60
+    return f"há {hours} h {minutes}" if hours else f"há {minutes} min"
+
+
+def _ctx_death_line(run, now: int) -> Optional[str]:
+    """``- morreu antes por: … (exit N, first error) — há …`` for a dead attempt.
+
+    The next worker must know the previous attempt did not finish normally; the
+    cause is what keeps it from repeating the same path."""
+    cause = getattr(run, "death_cause", None)
+    if not cause:
+        return None
+    meta = run.metadata if isinstance(run.metadata, dict) else {}
+    detail = f"exit {meta['exit_code']}, " if meta.get("exit_code") is not None else ""
+    first_error = (run.error or "").strip().splitlines()
+    if first_error:
+        detail += first_error[0][:160]
+    detail = detail.rstrip(", ")
+    line = f"- morreu antes por: {cause}" + (f" ({detail})" if detail else "")
+    age = _ctx_death_age(run.ended_at or run.started_at, now)
+    return f"{line} — {age}" if age else line
+
+
 def _ctx_prior_attempts(lines: list[str], conn: sqlite3.Connection, task_id: str, now: int, capped: bool) -> None:
     """Closed runs on this task (the active run is this worker), newest
     ``_CTX_MAX_PRIOR_ATTEMPTS`` in full, older ones as a one-line marker."""
@@ -209,6 +239,9 @@ def _ctx_prior_attempts(lines: list[str], conn: sqlite3.Connection, task_id: str
             lines.append(_ctx_cap(run.summary, task_id, capped))
         if run.error and run.error.strip():
             lines.append(f"_error_: {_ctx_cap(run.error, task_id, capped)}")
+        death_line = _ctx_death_line(run, now)
+        if death_line:
+            lines.append(death_line)
         meta_line = _ctx_metadata_line(run.metadata, task_id, capped)
         if meta_line:
             lines.append(meta_line)

@@ -1,0 +1,121 @@
+[
+ {
+  "card": "t_7ca4ae91",
+  "title": "[isolamento] Teste de leitura cruzada entre as contas Algar: conta em uso x 98658 na mesma VM de PABX",
+  "body": "# Teste de leitura cruzada entre as duas contas da Algar na mesma VM de PABX\n\n## Por que agora\nA mesma VM do PABX Fusion atende duas contas da Algar: a conta em uso (BI servido em ccbi-algar.beesy.ia.",
+  "achados": [
+   "nome_longo",
+   "nome_com_etiqueta",
+   "sem_entrega"
+  ],
+  "corpo_inteiro_len": 1814,
+  "corte": 200
+ },
+ {
+  "card": "t_e0c336ca",
+  "title": "[medicao] BI da Algar: build em prod, aba Agentes x supervisor, Visao Geral sem dado no CDR",
+  "body": "# Pedido: três medições de leitura no BI da Algar (para comparar com defeitos já diagnosticados em outra conta)\n\n## Autorização (operador Carlos, 10/12/2026)\n\n- Pergunta, verbatim: \"Primeira coisa pra",
+  "achados": [
+   "nome_longo",
+   "nome_com_etiqueta",
+   "sem_entrega"
+  ],
+  "corpo_inteiro_len": 3565,
+  "corte": 200
+ },
+ {
+  "card": "t_8655b1fa",
+  "title": "[revisão] Parados do bee.ide e bee bot: juntar iguais, fechar vencidos e recomendar",
+  "body": "PEDIDO DO CARLOS (28/12, literal): \"seria bom ter uma revisão pois é uma quantidade absurda, é impossível que tudo aquilo ainda seja pendencias que não tenham coisas sobrepostas ou iguais, ou que alguma já não faça mais sentido. Ideal também seria vir com a recomendação dos itens\"\n\nO QUE FICA PRONTO",
+  "achados": [
+   "nome_longo",
+   "nome_com_etiqueta"
+  ],
+  "corpo_inteiro_len": 1843,
+  "corte": 300
+ },
+ {
+  "card": "t_684232cf",
+  "title": "[hello-paco] decisão — t_01ede5b5 travou por crash de admissão às 17:14; falta rearmar o park até 28/12 19:40Z (rodada 27/12 17:14)",
+  "body": "## Caso 1 — t_01ede5b5 (quadro mework360, assignee hellopaco-dev): travou por crash, não por espera\n\n**O que o card esperava (comentário de abertura, hellopaco-dev, 27/12 16:28):** medir 24 h depois d",
+  "achados": [
+   "nome_longo",
+   "nome_com_etiqueta",
+   "nome_com_codigo",
+   "sem_entrega"
+  ],
+  "corpo_inteiro_len": 2703,
+  "corte": 200
+ },
+ {
+  "card": "t_b1bf5799",
+  "title": "[nc-customers] Levar o fix do KEEPINST (#397) ao bundle do prod-tenant-1 (.144) pelo runbook",
+  "body": "## Contexto\n\nO `apps disable --keep-installed` era ignorado pelo worker do `nextcloud-manage`: `scripts/worker.sh:657` usava `(.remove_after_disable // true | tostring)`, e em `jq` o `//` trata `false",
+  "achados": [
+   "nome_longo",
+   "nome_com_etiqueta",
+   "nome_com_numero_de_pr",
+   "sem_entrega"
+  ],
+  "corpo_inteiro_len": 2803,
+  "corte": 200
+ },
+ {
+  "card": "t_d0ddb894",
+  "title": "Blueprint v5 do Discador: planejamento completo em site estático",
+  "body": "Objetivo: refazer o planejamento do Discador no modelo blueprint (marca.json, blueprint.json, conteudo/, gerado por scripts/cli/blueprint.py), cobrindo todos os itens do projeto para a execução não gerar perguntas.\n\nDecisões já tomadas (não perguntar):\n1. Tipo ferramenta. Migrar o site atual (content_operador.py e content_tecnico.py, 17 páginas) com blueprint.py --migrar; conteúdo existente é preservado.\n2. Roadmap: 59/63 sprints, 4 restantes (F17, N2, N3, F18) e as cinco ondas de 05/12, com entrega validável no LAB por onda e estado atual medido sobre o master aa83045.\n3. Toda dúvida aberta vira item em falhas.itens (falha, porque, dono, status) com recomendação padrão; a execução segue a recomendação, salvo veto.\n4. Motor de discagem no LAB: item do plano com etapa obrigatória de listar os números em fila antes de subir; segue só se forem todos ramal de teste.\n5. Fontes: ROADMAP, REQUIREMENTS, BACKLOG, DECISION-BRIEF, FINDINGS, OPERATIONS, INFRASTRUCTURE, ARCHITECTURE. Frase sem fonte vira [a confirmar].\n6. Rodapé: Medido em AAAA-MM-DD sobre o master aa83045.\n\nEntrega: PR por front",
+  "achados": [],
+  "corpo_inteiro_len": 1388,
+  "corte": 1100
+ },
+ {
+  "card": "t_00ca915a",
+  "title": "Faturamento por mês faturado, separado por empresa",
+  "body": "Faturamento por mês faturado, separado por empresa, dos 12 meses fechados (2025-12 a 2026-11), e depois série contínua.\n\nRecorte declarado: \"faturado\" = cobranças com `data_vencimento` no mês, `status <> 'canceled'`, `valor > 0`; sem `data_vencimento` em 0000-00-00; contas de teste e fraude fora. Recebido é outro recorte (card separado): não somar um com o outro.\n\nBase por empresa:\n- FalePaco: `easy.cobrancas_cliente` (+ `easy.organizacoes` por `id_cliente`).\n- VC1: `easy.cobrancas_clientes_vc1`.\n- Demais: a tabela identificada no card de mapa de empresas.\n\nEntrega:\n1. CSV por empresa e consol",
+  "achados": [],
+  "corpo_inteiro_len": 1166,
+  "corte": 600
+ },
+ {
+  "card": "t_26cc3406",
+  "title": "Recebido x faturado e carteira em aberto por empresa",
+  "body": "Recebido x faturado e carteira em aberto, por empresa e por mês.\n\nDois recortes que não se misturam:\n- Faturado: `data_vencimento` no mês, `status <> 'canceled'`.\n- Recebido: `data_pagamento` no mês, `status IN ('paid','manual_pay')` (conferir quais status o ERP daquela empresa usa; VC1 tem outros: processing, waiting_payment, unpaid, pending, manual_pay, gateway_error).\n\nEntrega:\n1. Por empresa e",
+  "achados": [],
+  "corpo_inteiro_len": 1030,
+  "corte": 400
+ },
+ {
+  "card": "t_30dc0642",
+  "title": "escuta de reunião do mework360 por link, com transcrição por falante (fase 1)",
+  "body": "**Objetivo.** Fase 1 do plano da escuta de reunião: colar o link da reunião e a assistente entrar com nome próprio, só ouvindo, devolvendo transcrição separada por falante. Falar na sala é fase 2, fora de escopo.\n\n**Por que agora.** O serviço da VM 2000 está provado: criação de bot sai de pedida para ativa em 15 s numa sala de teste, processo vivo, log sem `Unsupported CPU`, 18 containers de pé. A CPU da VM 2000 já está em `x86-64-v2-AES`.\n\n**Incremento deste card.** Ler o link, criar escuta com `modo=anotadora` e `aviso_gravacao=true`, conversar com o serviço da VM 2000 por cliente HTTP, sincronizar trechos por falante em sqlite, encerrar de forma idempotente, com `--dry-run` sem rede e testes com dublê. Repo da assistente, pacote Python.\n\n**Entrega.** Run ESCUTA1 no runner, dev `fb-deeps",
+  "achados": [],
+  "corpo_inteiro_len": 1803,
+  "corte": 800
+ },
+ {
+  "card": "t_ca425bd4",
+  "title": "Comando único: consertar itens 3 e 5 (falharam no --aplicar das 19:40)",
+  "body": "Saída do Carlos 19:40 (cu-8285699e, 8285699e): item 3 portao-producao FALHOU 'pendente=20'; item 5 excecao-admin-github FALHOU '9 sondas de allow-escrita ainda bloqueadas'. Medido pelo conselho-opus:\n(3) instalar-prod-barreira.py não é idempotente: _avalia() só aceita OK se achar o MARKER (linha 214), mas _insere_evento() (config com hooks: já existente) não grava o MARKER. Resultado: cada --aplicar soma mais 1 entrada. Hoje 19 perfis têm prod-barreira.py 6x no config.yaml e ops-cloud-02 5x (ops-lab: 3 em pre_tool_call, 3 em post_tool_call); backups .bak-prod-20261204-010130, -015150, -20261205-194039. Consertar: considerar OK quando _hook_registrado() for verdadeiro, gravar o MARKER na inserção, e no --aplicar tirar as duplicatas (backup + restaurar se o YAML não abrir). Teste em test_instalar_prod_barreira.py: rodar 2x não pode duplicar.\n(5) As sondas usam o placeholder repos/O/R, que o lei-git.py nega por não ser repo SoftwareBeesy. Medido com itens.classificar no perfil ops-github: PATCH repos/O/R archived → deny; PATCH repos/SoftwareBeesy/me360-mepay archived → allow; POST .../rulesets → allow. Sonda trocada por SoftwareBeesy/<repo-teste>. Conferir as outras 7 sondas com repo real antes de dar como falha do hook.\nEntrega: PR por front/* pelo bee-run, revisão de outra família",
+  "achados": [],
+  "corpo_inteiro_len": 1467,
+  "corte": 1300
+ },
+ {
+  "card": "cardtxt3-bom-titulo-markdown",
+  "title": "Relatorio do quadro em CSV assinado",
+  "body": "## O que fica pronto: o relatorio do quadro sai em CSV assinado",
+  "achados": [],
+  "corpo_inteiro_len": 63,
+  "corte": 63
+ },
+ {
+  "card": "cardtxt3-ruim-entrega-solta",
+  "title": "Envio do lote de retorno para o banco",
+  "body": "Entrega em 3 dias depois da aprovacao do desenho.",
+  "achados": [
+   "sem_entrega"
+  ],
+  "corpo_inteiro_len": 49,
+  "corte": 49
+ }
+]

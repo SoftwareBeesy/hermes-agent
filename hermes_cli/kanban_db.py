@@ -15,6 +15,8 @@ locks). Schema: tasks, task_links, task_comments, task_events, task_runs, attach
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -22,12 +24,13 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+import threading
 import logging
 import time
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Literal, Optional
 
 from hermes_cli import kanban_death_cause as _death_cause
 from hermes_cli.kanban_constants import (
@@ -37,6 +40,7 @@ from hermes_cli.kanban_constants import (
     VALID_SORT_ORDERS,
     VALID_STATUSES,
 )
+from hermes_cli.kanban_block_policy import require_block_reason, validate_block_requirements
 from hermes_cli.kanban_db_project_link import board_project_link, lookup_project, project_from_source_task
 from tools.toolsets import get_toolset_names
 from utils import unlink_files_older_than
@@ -314,6 +318,14 @@ KANBAN_RATE_LIMIT_EXIT_CODE = 75
 # (404), TLS chain broken — a retry cannot fix it, so the dispatcher parks the card blocked on
 # the FIRST occurrence instead of spending ``failure_limit`` identical spawns. 78 == BSD EX_CONFIG.
 KANBAN_TERMINAL_PROVIDER_EXIT_CODE = 78
+
+# Worker exit "lost the profile owner": the gateway socket kept dropping (or stayed silent) past
+# the worker's owner wait, so the attempt never got an answer — a host fault, not the card's. The
+# worker writes ``KANBAN_OWNER_LOST_MARKER`` plus the reason to its own log before exiting 74, so
+# the compiler/director can book the host failure from the log as well. The dispatcher treats it
+# like a rate-limited requeue (never a card failure, never the breaker). 74 == BSD EX_IOERR.
+KANBAN_OWNER_LOST_EXIT_CODE = 74
+KANBAN_OWNER_LOST_MARKER = "KANBAN_OWNER_LOST"
 
 
 def _resolve_crash_grace_seconds() -> int:
@@ -700,6 +712,7 @@ class Run:
     summary: Optional[str]
     metadata: Optional[dict]
     error: Optional[str]
+    death_cause: Optional[str]
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Run:
@@ -708,6 +721,7 @@ class Run:
                 col: _lossy_text(row[col]) for col in (
                     "task_id", "profile", "step_key", "status", "claim_lock",
                     "worker_pid", "max_runtime_seconds", "outcome", "summary", "error",
+                    "death_cause",
                 )
             },
             **{col: _to_epoch(row[col]) for col in ("claim_expires", "last_heartbeat_at", "ended_at")},
@@ -984,6 +998,7 @@ CREATE INDEX IF NOT EXISTS idx_links_child           ON task_links(child_id);
 CREATE INDEX IF NOT EXISTS idx_links_parent          ON task_links(parent_id);
 CREATE INDEX IF NOT EXISTS idx_comments_task         ON task_comments(task_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_events_task           ON task_events(task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_events_blocked        ON task_events(task_id, created_at) WHERE kind = 'blocked';
 CREATE INDEX IF NOT EXISTS idx_runs_task             ON task_runs(task_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_runs_status           ON task_runs(status);
 CREATE INDEX IF NOT EXISTS idx_attachments_task      ON task_attachments(task_id, created_at);
@@ -1130,11 +1145,12 @@ def create_task(
     project_source_task_id: Optional[str] = None,
     creator_task_id: Optional[str] = None,
     completion_contract: Optional[str] = None,
+    block_kind: Optional[str] = None, block_reason: Optional[str] = None,
 ) -> str:
     """Create a task (optionally under ``parents``); returns its id.
 
     Status: ``ready`` unless a parent is not ``done`` (``todo``); ``triage=True``
-    forces ``triage``; ``initial_status="blocked"`` parks it for human ops.
+    forces ``triage``; ``initial_status="blocked"`` needs ``block_kind`` + ``block_reason``.
     ``idempotency_key``: an existing non-archived task with the key is returned
     instead of a duplicate. ``max_runtime_seconds``: cap before the dispatcher
     SIGTERMs and re-queues. ``model_override``/``provider_override`` pin the
@@ -1158,6 +1174,7 @@ def create_task(
         raise ValueError("title is required")
     if initial_status not in VALID_INITIAL_STATUSES:
         raise ValueError(f"initial_status must be one of {sorted(VALID_INITIAL_STATUSES)}")
+    validate_block_requirements(initial_status, block_kind, block_reason)
     # A project-scoped board anchors every new task to its project's repo
     # (deterministic worktree + branch) without each surface repeating it.
     # An explicit ``scratch`` (or ``project_id=""``) is a request for no project:
@@ -1228,8 +1245,8 @@ def create_task(
                         max_runtime_seconds,
                         skills, max_retries, model_override, provider_override,
                         reasoning_effort,
-                        goal_mode, goal_max_turns, session_id, completion_contract
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        goal_mode, goal_max_turns, session_id, completion_contract, block_kind, block_recurrences
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         task_id, title.strip(), body, assignee, task_status, priority,
@@ -1239,6 +1256,7 @@ def create_task(
                         json.dumps(skills_list) if skills_list is not None else None,
                         _opt_int(max_retries), model_override, provider_override, reasoning_effort,
                         1 if goal_mode else 0, _opt_int(goal_max_turns), session_id, completion_contract,
+                        block_kind, 1 if block_kind else 0,
                     ),
                 )
                 for pid in parents:
@@ -1268,7 +1286,7 @@ def create_task(
                         conn,
                         task_id,
                         "blocked",
-                        {"reason": "initial_status", "status": "blocked", "actor": created_by or "user"},
+                        {"reason": block_reason, "kind": block_kind, "status": "blocked", "actor": created_by or "user"},
                     )
                 if task_status == "todo":
                     # Parked behind an open parent: record why, exactly as
@@ -1805,13 +1823,14 @@ def _append_event(
 
 def _death_cause_for_run(
     conn: sqlite3.Connection, run_id: int, *, outcome: str, error: Optional[str],
-    metadata: Optional[dict], died_at: int,
+    metadata: Optional[dict], exit_code=None, exit_kind: Optional[str] = None,
+    interrupt_cause: Optional[str] = None, died_at: int,
 ) -> Optional[str]:
     """The run's death label; ``None`` for an outcome that is not a death.
 
-    Reads the run's ``started_at``/``last_heartbeat_at`` and the exit facts the
-    close path recorded in ``metadata`` (``exit_code``, ``exit_kind``,
-    ``interrupt_cause``)."""
+    Reads the run's ``started_at``/``last_heartbeat_at`` and the exit facts: the
+    caller's exact values win over what the close path recorded in ``metadata``
+    (``exit_code``, ``exit_kind``, ``interrupt_cause``)."""
     if not _death_cause.is_death_outcome(outcome):
         return None
     meta = metadata if isinstance(metadata, dict) else {}
@@ -1820,12 +1839,16 @@ def _death_cause_for_run(
     ).fetchone()
     started_at = _to_epoch(row["started_at"]) if row else None
     last_alive_at = _to_epoch(row["last_heartbeat_at"]) if row else None
+
+    def _given_or_meta(given, key):
+        return given if given is not None else meta.get(key)
+
     return _death_cause.derive_death_cause(
         outcome=outcome,
         error=error,
-        exit_code=meta.get("exit_code"),
-        exit_kind=meta.get("exit_kind"),
-        interrupt_cause=meta.get("interrupt_cause"),
+        exit_code=_given_or_meta(exit_code, "exit_code"),
+        exit_kind=_given_or_meta(exit_kind, "exit_kind"),
+        interrupt_cause=_given_or_meta(interrupt_cause, "interrupt_cause"),
         started_at=started_at,
         died_at=died_at,
         last_alive_at=last_alive_at,
@@ -1836,6 +1859,7 @@ def _death_cause_for_run(
 def _end_run(
     conn: sqlite3.Connection, task_id: str, *, outcome: str, summary: Optional[str] = None,
     error: Optional[str] = None, metadata: Optional[dict] = None, status: Optional[str] = None,
+    exit_code=None, exit_kind: Optional[str] = None, interrupt_cause: Optional[str] = None,
 ) -> Optional[int]:
     """Close the active run (``status`` defaults to ``outcome``) and clear
     ``current_run_id``; None when no run was active (never-claimed task).
@@ -1852,7 +1876,9 @@ def _end_run(
     if run_id is None:
         return None
     death_cause = _death_cause_for_run(
-        conn, run_id, outcome=outcome, error=error, metadata=metadata, died_at=now,
+        conn, run_id, outcome=outcome, error=error, metadata=metadata,
+        exit_code=exit_code, exit_kind=exit_kind, interrupt_cause=interrupt_cause,
+        died_at=now,
     )
     conn.execute(
         """
@@ -2659,6 +2685,12 @@ def complete_task(
     acceptance = prepare_acceptance(conn, task_id, expected_run_id, metadata)
     if acceptance is False:
         return False
+    # Shadow gate of the teste real (TR2): journal only, never refuses. It
+    # analyzes here (cheap, outside write_txn) but only PREPARES the diário
+    # line — the single write point below records it after the commit, so a
+    # completion that is refused (LiveClaimError, evidence, parents) leaves
+    # zero lines behind.
+    linha_teste_real = _gate_teste_real_sombra(conn, task_id)
     with write_txn(conn):
         # Hard invariant even for human review approval: a parent may have
         # reopened while this task waited.
@@ -2718,6 +2750,7 @@ def complete_task(
             _completed_event_payload(result, event_summary, verified_cards, metadata),
             run_id=run_id,
         )
+    _teste_real_gravar(linha_teste_real)  # only reached when the txn committed
     _flag_phantom_prose_refs(conn, task_id, run_id, summary, result, verified_cards)
     # Success wipes the breaker counter (history stays on the event log).
     _clear_failure_counter(conn, task_id)
@@ -2791,6 +2824,560 @@ def _gate_empty_completion(
             },
         )
     raise EmptyCompletionError(task_id)
+
+
+# --- Shadow gate: teste real (observe-only, never refuses) ---
+
+# Valid modes; an unknown value reported by the library falls back to "sombra".
+_TESTE_REAL_MODOS = frozenset({"off", "sombra", "bloqueio"})
+# Shadow verdict -> diário motivo (anything else -> "indeterminado").
+_TESTE_REAL_MOTIVOS = {
+    "passa": "passa",
+    "aponta": "recusaria",
+    # Encerramento sem nenhuma ação de produção: motivo decidido, não
+    # "indeterminado" — a contagem por motivo precisa deste caso na conta.
+    "passa_sem_producao": "passa_sem_producao",
+}
+# Key the library reads in politica.json to pick the gate mode.
+_TESTE_REAL_POLITICA_CHAVE = "R-TESTE-REAL"
+# Per-process cache: framework library loaded by resolved path (one load per
+# process), the last "modulo_ausente" diário line per path (in-process fast
+# path of the hourly throttle; across processes the diário's last line decides)
+# and the last failed load per path with its timestamp — a broken library is
+# not re-executed within the same window; the "erro" line follows the same
+# once-per-window rule (diário's last line).
+_TESTE_REAL_MODULOS: dict[str, Any] = {}
+_TESTE_REAL_AUSENCIA: dict[str, float] = {}
+_TESTE_REAL_FALHAS: dict[str, tuple[float, Exception]] = {}
+_TESTE_REAL_AUSENCIA_JANELA_S = 3600.0
+# How much of the diário tail the last-event read scans (lines are small; the
+# worst case is a huge pre-redaction field, where missing the true last line
+# just re-admits one throttled line).
+_DIARIO_CAUDA_BYTES = 65536
+# Closed list for the library fields (F6): a tampered (or future) library
+# cannot spill command or credential text into the diário.
+_TESTE_REAL_LISTA_MAX = 8
+_TESTE_REAL_FALTANDO_MAX_CHARS = 120
+# Executor profile: short hostname-like token, no spaces or separators beyond
+# ``_.: -``; anything else is dropped, not fixed.
+_TESTE_REAL_EXECUTOR_PADRAO = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_TESTE_REAL_COBERTURAS = frozenset({"total", "parcial", "indeterminado"})
+# Secret-bearing constructs (Authorization header, bearer token, ``key=``-style
+# parameter, URL userinfo, sshpass password): each match becomes ``[redigido]``.
+# The value alternative also eats quoted values (``token="abc"``), and the
+# plain tail runs to the next delimiter so multi-token header values
+# (``Authorization: Bearer x``) leave whole.
+_TESTE_REAL_REDACT_PADROES = tuple(
+    re.compile(padrao, re.IGNORECASE) for padrao in (
+        r"authorization\s*:\s*(?:'[^']*'|\"[^\"]*\"|[^,'\"]*)",
+        r"bearer\s+[^,'\"]*",
+        r"(?:token|password|senha|key)\s*=\s*(?:'[^']*'|\"[^\"]*\"|[^,'\"]*)",
+        r"sshpass\s+-p\s*(?:'[^']*'|\"[^\"]*\"|[^,'\"]*)",
+        r"://[^@\s]*@",
+    )
+)
+
+
+@dataclass(frozen=True)
+class _TesteRealExecucao:
+    """What the budget thread reported back to the gate, one per execution.
+
+    ``situacao`` is why no verdict was journaled inline: the module is gone
+    (``ausente``), the mode said ``off`` (``off``), the analysis raised
+    (``excecao``, with ``excecao`` set) or it finished (``resultado``, with
+    ``modo`` and ``resultado`` set).
+    """
+    situacao: Literal["ausente", "off", "resultado", "excecao"]
+    resultado: Optional[dict] = None
+    modo: str = "sombra"
+    excecao: Optional[BaseException] = None
+
+
+def _teste_real_executar_com_orcamento(
+    board: str, task_id: str, orcamento: float,
+) -> Optional[_TesteRealExecucao]:
+    """Run the library load + ``analisar`` in a daemon thread under a real deadline.
+
+    The deadline is a real waiting limit, not a post-hoc comparison: a library
+    that hangs (socket read, lock) cannot stall :func:`complete_task` beyond
+    ``orcamento`` seconds — the main thread joins with that timeout, and on
+    expiry returns ``None`` immediately without waiting for the thread. The
+    worker catches everything (its exception becomes ``situacao="excecao"``,
+    journaled as ``erro``, never re-raised in the main thread); ``join``
+    itself propagates nothing. ``orcamento <= 0`` means no limit: join forever.
+    """
+    caixa: list[_TesteRealExecucao] = []
+
+    def _rodar() -> None:
+        try:
+            modulo = _teste_real_modulo()
+            if modulo is None:
+                caixa.append(_TesteRealExecucao("ausente"))
+                return
+            modo = _teste_real_modo(modulo.modo())
+            if modo == "off":
+                caixa.append(_TesteRealExecucao("off"))
+                return
+            resultado = modulo.analisar(board, task_id)
+            if not isinstance(resultado, dict):
+                resultado = {}
+            caixa.append(
+                _TesteRealExecucao("resultado", resultado=resultado, modo=modo))
+        except BaseException as exc:  # health: allow BLE001 -- shadow worker: its exception becomes motivo=erro, never crosses the join
+            caixa.append(_TesteRealExecucao("excecao", excecao=exc))
+
+    thread = threading.Thread(
+        target=_rodar, name="teste-real-analise", daemon=True)
+    thread.start()
+    thread.join(timeout=orcamento if orcamento > 0 else None)
+    if thread.is_alive():
+        return None
+    return caixa[0]
+
+
+def _gate_teste_real_sombra(
+    conn, task_id: str, *, prior_status: Optional[str] = None,
+) -> Optional[dict]:
+    """Shadow gate of the fleet's teste real: analyzes the completion and BUILDS
+    the diário line.
+
+    Loads the framework library (``TESTE_REAL_MODULO``, default
+    ``~/framework-ro/scripts/lib/teste_real.py``), runs ``analisar(board, task)``
+    (``board`` = the board's sqlite path, ``task`` = the task id) and prepares
+    the line that records at ``TESTE_REAL_LOG`` whether this completion touches
+    production without a review from another bot. **Never refuses, never raises
+    and never alters** the outcome of :func:`complete_task`: even in "bloqueio"
+    mode the only effect is motivo ``bloqueio_pendente_de_autorizacao`` —
+    refusing is a separate step, not this gate's job. Waiting budget
+    ``TESTE_REAL_ORCAMENTO_S`` (default 3s; ``<= 0`` waits forever): the
+    analysis runs in a daemon thread the gate joins with that timeout — a
+    library that hangs cannot stall :func:`complete_task` beyond it, and an
+    expired run is discarded as ``lento``.
+
+    Returns the prepared line for the caller's single write point
+    (:func:`_teste_real_gravar`, after the completion commits), or ``None``
+    when there is nothing to record — the gate itself never touches the diário.
+
+    Env vectors (observar): ``TESTE_REAL_DESLIGADO``, ``TESTE_REAL_MODO``,
+    ``TESTE_REAL_MODULO``, ``TESTE_REAL_LOG`` and ``TESTE_REAL_ORCAMENTO_S``
+    deixam quem executa silenciar ou falsificar esta sombra — aceitável na
+    fase de observar, mas na promoção a `bloqueio`, estes env saem ou passam
+    a exigir assinatura.
+    """
+    started = time.monotonic()
+    board = ""
+    caminho = "encerramento"
+    run_id = None
+    try:
+        if os.environ.get("TESTE_REAL_DESLIGADO") == "1":
+            return None
+        # Modo decidível sem a biblioteca (env > politica.json): um "off" da
+        # política vale mesmo com a biblioteca ausente — sai antes de resolver
+        # e carregar o módulo, sem preparar linha nenhuma.
+        if _teste_real_modo_antes_do_modulo() == "off":
+            return None
+        board = _main_db_file(conn) or ""
+        row = conn.execute(
+            "SELECT status, current_run_id FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()
+        if row is not None:
+            if prior_status is None:
+                prior_status = _row_get(row, "status")
+            run_id = _row_get(row, "current_run_id")
+        caminho = "revisao" if prior_status == "review" else "encerramento"
+        # A análise roda em uma thread com um limite de espera real: estourou
+        # o orçamento, o encerramento segue sem ela — a thread daemon é
+        # abandonada, sem esperar.
+        execucao = _teste_real_executar_com_orcamento(
+            board, task_id, _teste_real_orcamento())
+        if execucao is None:
+            return _teste_real_linha(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                veredito=None, motivo="lento", custo_ms=_teste_real_ms(started),
+            )
+        if execucao.situacao == "ausente":
+            chave = _teste_real_modulo_log_key()
+            agora = time.monotonic()
+            # Sem registro não é registro antigo: monotonic() conta desde o
+            # boot, então uma máquina ligada há menos que a janela engoliria o
+            # primeiro aviso se "nunca avisei" fosse 0.0.
+            ultima = _TESTE_REAL_AUSENCIA.get(chave)
+            if ultima is not None and agora - ultima < _TESTE_REAL_AUSENCIA_JANELA_S:
+                return None
+            # Cada `hermes kanban complete` é um processo novo; a memória de
+            # processo não basta — a última linha do próprio diário diz se o
+            # aviso desta janela já foi dado por outro processo.
+            if _teste_real_aviso_diario_na_janela("modulo_ausente"):
+                return None
+            _TESTE_REAL_AUSENCIA[chave] = agora
+            return _teste_real_linha(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                veredito=None, motivo="modulo_ausente",
+                custo_ms=_teste_real_ms(started),
+            )
+        if execucao.situacao == "off":
+            return None
+        if execucao.situacao == "excecao":
+            exc = execucao.excecao
+            assert exc is not None
+            return _teste_real_linha_erro(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                started=started, excecao=exc,
+                mensagem="teste real: library analysis failed; completion proceeds (shadow)",
+            )
+        resultado = execucao.resultado or {}
+        veredito = resultado.get("veredito")
+        return _teste_real_linha(
+            board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+            veredito=veredito, motivo=_teste_real_motivo(execucao.modo, veredito),
+            faltando=resultado.get("faltando"),
+            acoes=resultado.get("acoes"),
+            executores=resultado.get("executores"),
+            cobertura=resultado.get("cobertura"),
+            custo_ms=_teste_real_ms(started),
+        )
+    except Exception as exc:  # health: allow BLE001 -- shadow boundary: gate must never raise; logged and journaled
+        # Double fault: even a failure while building the ``erro`` line must
+        # not cross the join — the completion proceeds either way.
+        try:
+            return _teste_real_linha_erro(
+                board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+                started=started, excecao=exc,
+                mensagem="teste real: gate failed; completion proceeds (shadow)",
+            )
+        except Exception:  # health: allow BLE001 -- shadow double-fault: logged; completion unaffected
+            _log.exception("teste real: diário line for the gate failure also failed")
+            return None
+
+
+def _teste_real_motivo(modo: str, veredito: Any) -> str:
+    """Diário motivo for the verdict: ``bloqueio`` keeps liberating for now."""
+    if modo == "bloqueio":
+        return "bloqueio_pendente_de_autorizacao"
+    if isinstance(veredito, str) and veredito in _TESTE_REAL_MOTIVOS:
+        return _TESTE_REAL_MOTIVOS[veredito]
+    return "indeterminado"
+
+
+def _teste_real_modo(valor: Any) -> str:
+    """Gate mode: env override ``TESTE_REAL_MODO`` wins; unknown -> ``sombra``."""
+    override = os.environ.get("TESTE_REAL_MODO", "").strip()
+    if override in _TESTE_REAL_MODOS:
+        return override
+    modo = str(valor) if valor is not None else "sombra"
+    return modo if modo in _TESTE_REAL_MODOS else "sombra"
+
+
+def _teste_real_modo_antes_do_modulo() -> Optional[str]:
+    """Modo decidível sem carregar a biblioteca: env vence, depois a política.
+
+    ``None`` quando só a biblioteca pode decidir (política ausente/ilegível ou
+    valor fora do conjunto) — o chamador segue para ``modulo.modo()``.
+    """
+    override = os.environ.get("TESTE_REAL_MODO", "").strip()
+    if override in _TESTE_REAL_MODOS:
+        return override
+    valor = _teste_real_politica_valor()
+    if isinstance(valor, str) and valor in _TESTE_REAL_MODOS:
+        return valor
+    return None
+
+
+def _teste_real_politica_path() -> Path:
+    """Política lida pela biblioteca: ``~/.hermes/frota/guardrails/politica.json``.
+
+    Override: env ``TESTE_REAL_POLITICA``. Per-user fleet path, same family as
+    the diário — not profile-scoped on purpose.
+    """
+    raw = os.environ.get("TESTE_REAL_POLITICA", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    # Fleet policy: per-user path outside the profile root, mirroring the diário.
+    return Path.home() / ".hermes" / "frota" / "guardrails" / "politica.json"  # health: allow HX001 -- fleet policy is per-user, outside get_hermes_home(), mirroring barreira.jsonl
+
+
+def _teste_real_politica_valor() -> Any:
+    """Valor da chave ``R-TESTE-REAL`` na política; ``None`` se ausente/ilegível."""
+    try:
+        dados = json.loads(_teste_real_politica_path().read_text(encoding="utf-8"))
+    except Exception:  # health: allow BLE001 -- política ausente/ilegível = sem decisão sem a biblioteca
+        return None
+    if not isinstance(dados, dict):
+        return None
+    return dados.get(_TESTE_REAL_POLITICA_CHAVE)
+
+
+def _teste_real_modulo() -> Any:
+    """Framework library loaded by path (one load per resolved path per process).
+
+    ``None`` when the file does not exist; absence is not cached, so recreating
+    the library takes effect on the next completion. A load that raised is
+    remembered with a timestamp for the same window as ``modulo_ausente``
+    (circuit breaker: the broken library is not re-executed until the window
+    closes, and the ``erro`` diário line follows the same once-per-window rule).
+    """
+    caminho = _teste_real_modulo_path()
+    try:
+        resolved = str(caminho.resolve())
+    except OSError:
+        resolved = str(caminho)
+    cached = _TESTE_REAL_MODULOS.get(resolved)
+    if cached is not None:
+        return cached
+    if not caminho.is_file():
+        return None
+    falha = _TESTE_REAL_FALHAS.get(resolved)
+    if falha is not None:
+        ts, exc = falha
+        if time.monotonic() - ts < _TESTE_REAL_AUSENCIA_JANELA_S:
+            raise exc
+        del _TESTE_REAL_FALHAS[resolved]
+    spec = importlib.util.spec_from_file_location(
+        f"hermes_teste_real_{hashlib.sha256(resolved.encode('utf-8')).hexdigest()[:10]}",
+        resolved,
+    )
+    if spec is None or spec.loader is None:
+        return None
+    modulo = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(modulo)
+    except Exception as exc:
+        _TESTE_REAL_FALHAS[resolved] = (time.monotonic(), exc)
+        raise
+    _TESTE_REAL_MODULOS[resolved] = modulo
+    return modulo
+
+
+def _teste_real_modulo_path() -> Path:
+    """Library path: ``TESTE_REAL_MODULO`` > ``~/framework-ro/scripts/lib/teste_real.py``."""
+    raw = os.environ.get("TESTE_REAL_MODULO", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / "framework-ro" / "scripts" / "lib" / "teste_real.py"
+
+
+def _teste_real_modulo_log_key() -> str:
+    """Resolved library path, the per-process throttle key for ``modulo_ausente``."""
+    caminho = _teste_real_modulo_path()
+    try:
+        return str(caminho.resolve())
+    except OSError:
+        return str(caminho)
+
+
+def _teste_real_ms(started: float) -> int:
+    """The shadow gate's own elapsed time in ms (the diário's ``custo_ms``)."""
+    return int((time.monotonic() - started) * 1000)
+
+
+def _teste_real_orcamento() -> float:
+    """Waiting budget in seconds (``TESTE_REAL_ORCAMENTO_S``, default 3.0).
+
+    ``<= 0`` means no limit: the gate joins the analysis thread forever.
+    """
+    bruto = os.environ.get("TESTE_REAL_ORCAMENTO_S", "").strip()
+    if bruto:
+        try:
+            return float(bruto)
+        except ValueError:
+            pass
+    return 3.0
+
+
+def _teste_real_redigir(texto: str) -> str:
+    """Redacts secret-bearing constructs, THEN truncates at the cap — in this
+    order, so no truncation can ever cut a secret in half and let it through."""
+    for padrao in _TESTE_REAL_REDACT_PADROES:
+        texto = padrao.sub("[redigido]", texto)
+    return texto[:_TESTE_REAL_FALTANDO_MAX_CHARS]
+
+
+def _teste_real_acoes(valor: Any) -> Optional[int]:
+    """``acoes``: a real ``int`` (``bool`` is not one), a numeric string
+    coerced; anything else — float, junk, ``bool`` — is ``None``."""
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return valor
+    if isinstance(valor, str) and re.fullmatch(r"[+-]?[0-9]+", valor.strip()):
+        return int(valor.strip())
+    return None
+
+
+def _teste_real_executores(valor: Any) -> Optional[list[str]]:
+    """``executores``: at most 8 strings matching the executor pattern;
+    invalid entries are dropped, not fixed; a non-list is ``None``."""
+    if not isinstance(valor, (list, tuple)):
+        return None
+    validos = [
+        item for item in valor
+        if isinstance(item, str) and _TESTE_REAL_EXECUTOR_PADRAO.fullmatch(item)
+    ]
+    return validos[:_TESTE_REAL_LISTA_MAX]
+
+
+def _teste_real_cobertura(valor: Any) -> Optional[str]:
+    """``cobertura``: only the three declared levels; anything else is ``None``."""
+    if isinstance(valor, str) and valor in _TESTE_REAL_COBERTURAS:
+        return valor
+    return None
+
+
+def _teste_real_faltando(valor: Any) -> Optional[list[str]]:
+    """``faltando``: at most 8 string items, each redacted then truncated at
+    120 chars; non-string items and non-lists are dropped."""
+    if not isinstance(valor, (list, tuple)):
+        return None
+    return [_teste_real_redigir(item) for item in valor if isinstance(item, str)][
+        :_TESTE_REAL_LISTA_MAX
+    ]
+
+
+def _teste_real_linha(
+    *,
+    board: str,
+    task_id: str,
+    run_id: Any,
+    caminho: str,
+    veredito: Any,
+    motivo: str,
+    faltando: Any = None,
+    acoes: Any = None,
+    executores: Any = None,
+    cobertura: Any = None,
+    custo_ms: int = 0,
+    erro: Optional[str] = None,
+) -> dict:
+    """The diário line for one analysis — BUILT here, never written.
+
+    Closed list: only these keys exist, and the four fields that come straight
+    from the library (``faltando``, ``acoes``, ``executores``, ``cobertura``)
+    are sanitized, so a tampered (or future) library cannot spill command or
+    credential text into the diário. Writing belongs to the caller's single
+    point (:func:`_teste_real_gravar`), after the completion commits.
+    """
+    return {
+        "ts": time.time(),
+        "board": board,
+        "task_id": task_id,
+        "run_id": run_id,
+        "caminho": caminho,
+        "veredito": veredito,
+        "motivo": motivo,
+        "faltando": _teste_real_faltando(faltando),
+        "acoes": _teste_real_acoes(acoes),
+        "executores": _teste_real_executores(executores),
+        "cobertura": _teste_real_cobertura(cobertura),
+        "custo_ms": custo_ms,
+        "sombra": True,
+        "erro": erro,
+    }
+
+
+def _teste_real_gravar(linha: Optional[dict]) -> None:
+    """The single write point of the diário: appends one prepared line.
+
+    Called by :func:`complete_task` AFTER ``write_txn`` commits, so a refused
+    completion (``LiveClaimError``, evidence, parents) leaves zero lines — the
+    diário records only encerramentos that happened. ``None`` writes nothing.
+    O_APPEND + 0o600, mirroring the other fleet journals; any I/O failure is
+    swallowed — the diário is an observation, never a dependency of the
+    completion.
+    """
+    if linha is None:
+        return
+    try:
+        destino = _teste_real_diario_path()
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        encoded = (json.dumps(linha, ensure_ascii=False) + "\n").encode("utf-8")
+        fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, encoded)
+        finally:
+            os.close(fd)
+    except Exception:  # health: allow BLE001 -- diário is best-effort: logged above; completion unaffected
+        _log.exception("teste real: failed to append the diário line")
+
+
+def _teste_real_linha_erro(
+    *,
+    board: str,
+    task_id: str,
+    run_id: Any,
+    caminho: str,
+    started: float,
+    excecao: BaseException,
+    mensagem: str,
+) -> Optional[dict]:
+    """Log a gate/worker failure and BUILD the ``erro`` diário line.
+
+    Um caminho só para as duas origens de ``erro`` — a falha do próprio
+    portão e a exceção capturada pela thread do orçamento — para que a regra
+    de uma vez por janela (:func:`_teste_real_aviso_diario_na_janela`) valha
+    para ambas. ``None`` quando o aviso desta janela já foi dado (a última
+    linha do diário já é um ``erro``); a linha só vira registro se o
+    encerramento commitar (:func:`_teste_real_gravar`).
+    """
+    _log.error(mensagem, exc_info=excecao)
+    # A falha segue a regra de "uma vez por janela": se o último evento do
+    # diário já é um `erro`, o aviso desta janela foi dado (talvez por
+    # outro processo) e este é suprimido.
+    if _teste_real_aviso_diario_na_janela("erro"):
+        return None
+    return _teste_real_linha(
+        board=board, task_id=task_id, run_id=run_id, caminho=caminho,
+        veredito=None, motivo="erro", erro=type(excecao).__name__,
+        custo_ms=_teste_real_ms(started),
+    )
+
+
+def _teste_real_diario_path() -> Path:
+    """Diário path: env ``TESTE_REAL_LOG`` > fleet path outside the profile root."""
+    raw = os.environ.get("TESTE_REAL_LOG", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    # Fleet diário: per-user path outside the profile root, like barreira.jsonl.
+    return Path.home() / ".hermes" / "frota" / "guardrails" / "teste-real.jsonl"  # health: allow HX001 -- fleet diário is per-user, outside get_hermes_home(), mirroring barreira.jsonl
+
+
+def _teste_real_ultimo_evento() -> Optional[dict]:
+    """Última linha do diário, lida do fim do arquivo (best-effort).
+
+    ``None`` quando o diário está ausente, vazio ou a última linha não parseia
+    — o chamador trata a janela como aberta e grava o aviso. Nunca levanta.
+    """
+    try:
+        destino = _teste_real_diario_path()
+        if not destino.is_file():
+            return None
+        with open(destino, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            tamanho = fh.tell()
+            fh.seek(max(tamanho - _DIARIO_CAUDA_BYTES, 0))
+            cauda = fh.read().decode("utf-8", errors="replace")
+        linhas = [linha for linha in cauda.splitlines() if linha.strip()]
+        if not linhas:
+            return None
+        evento = json.loads(linhas[-1])
+    except Exception:  # health: allow BLE001 -- o diário é observação, nunca dependência
+        return None
+    return evento if isinstance(evento, dict) else None
+
+
+def _teste_real_aviso_diario_na_janela(motivo: str) -> bool:
+    """``True`` se o último evento do diário é ``motivo`` dentro da janela.
+
+    O throttle entre processos: cada encerramento pode ser um processo novo,
+    e a última linha do diário é o registro persistente do último aviso.
+    """
+    ultimo = _teste_real_ultimo_evento()
+    if ultimo is None or ultimo.get("motivo") != motivo:
+        return False
+    ts = ultimo.get("ts")
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return False
+    return (time.time() - ts) < _TESTE_REAL_AUSENCIA_JANELA_S
+
 
 
 def _stage_completion_artifacts(
@@ -3127,6 +3714,7 @@ def block_task(
     """
     if kind is not None and kind not in VALID_BLOCK_KINDS:
         raise ValueError(f"block kind must be one of {sorted(VALID_BLOCK_KINDS)} or None")
+    require_block_reason(reason)
     with write_txn(conn):
         cur_row = conn.execute(
             "SELECT status, block_kind, block_recurrences FROM tasks WHERE id = ?", (task_id,),
@@ -4152,6 +4740,7 @@ from hermes_cli.kanban_db_boards import (
 )
 from hermes_cli.kanban_db_connect import (
     _INITIALIZED_PATHS,
+    _main_db_file,
     init_db,
     write_txn,
 )

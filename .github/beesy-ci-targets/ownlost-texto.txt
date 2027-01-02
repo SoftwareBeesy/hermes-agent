@@ -1,0 +1,4 @@
+# Alvos do beesy-ci para o PR OWNLOSTTXT1 (texto do fallback owner-lost + âncora da medição).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite os outros.
+tests/hermes_cli/test_kanban_worker_transport_drop.py

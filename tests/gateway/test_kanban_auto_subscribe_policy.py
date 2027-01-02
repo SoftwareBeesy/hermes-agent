@@ -52,7 +52,7 @@ async def test_slash_create_respects_profile_auto_subscribe_policy(tmp_path, mon
     secret_scope.set_multiplex_active(True)
     for index, name in enumerate(("disabled", "enabled", "disabled", "default")):
         with _profile_runtime_scope(homes[name]):
-            event = MessageEvent(text=f'/kanban create "task-{index}" --assignee alice', source=source)
+            event = MessageEvent(text=f'/kanban create "task-{index}" --assignee default', source=source)
             reply = await runner._handle_kanban_command(event)
             with kbc.connect() as conn:
                 task = next(task for task in kb.list_tasks(conn) if task.title == f"task-{index}")
@@ -85,7 +85,7 @@ async def test_idempotent_create_preserves_explicit_delivery_mode(tmp_path, monk
 
     runner = GatewayRunner.__new__(GatewayRunner)
     source = _source()
-    command = '/kanban create "idem" --assignee alice --idempotency-key K1'
+    command = '/kanban create "idem" --assignee default --idempotency-key K1'
     with _profile_runtime_scope(home):
         await runner._handle_kanban_command(MessageEvent(text=command, source=source))
         with kbc.connect() as conn:
@@ -138,7 +138,7 @@ async def test_unavailable_config_backend_does_not_stop_gateway(tmp_path, monkey
             else:
                 backend.setattr(runner, "_kanban_auto_subscribe", unavailable_during_subscription)
             reply = await runner._handle_kanban_command(
-                MessageEvent(text='/kanban create "survives" --assignee alice', source=source)
+                MessageEvent(text='/kanban create "survives" --assignee default', source=source)
             )
 
         with kbc.connect() as conn:

@@ -116,30 +116,52 @@ class DispatchResult:
     Reclaim/promotion bookkeeping still ran; deferred tasks stay queued."""
 
 
+_SUPPRESSION_IDS_PER_REASON = 5
+
+
 def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
     """One line naming why the tick(s) held ready work back, or ``""``.
 
-    ``active_pr=1, recent_success=2, rate_limited=1, skipped_locked=1,
-    memory_pressure=critical`` — the respawn-guard reasons counted per task
-    plus the tick-level holds. Feeds the "dispatcher stuck" warnings of the
-    CLI daemon and the embedded gateway dispatcher, which otherwise report a
-    bare zero-spawn count while ``hermes kanban tail`` is the only place the
-    guard reason is written (#111910).
+    ``active_pr=2 (t_a1, t_b2), recent_success=1 (t_c3), rate_limited=1
+    (t_d4), nonspawnable=1 (t_e5), skipped_locked=1,
+    memory_pressure=critical`` — the respawn-guard reasons and the task they
+    held, plus the tick-level holds. Each reason keeps its ``k=v`` prefix and
+    names up to five card ids in queue order, then ``+N`` for the rest, so
+    ``hermes kanban list --status ready`` is not the only way to find the
+    stranded cards. Feeds the "dispatcher stuck" warnings of the CLI daemon and
+    the embedded gateway dispatcher, which otherwise report a bare zero-spawn
+    count (#111910).
     """
     counts: dict[str, int] = {}
+    ids: dict[str, list[str]] = {}
     pressure: Optional[str] = None
+
+    def _hold(reason: str, task_ids: Iterable[str]) -> None:
+        for task_id in task_ids:
+            ids.setdefault(reason, []).append(task_id)
+            counts[reason] = counts.get(reason, 0) + 1
+
     for res in results:
         if res is None:
             continue
-        for _task_id, reason in res.respawn_guarded:
-            counts[reason] = counts.get(reason, 0) + 1
-        if res.rate_limited:
-            counts["rate_limited"] = counts.get("rate_limited", 0) + len(res.rate_limited)
+        for task_id, reason in res.respawn_guarded:
+            _hold(reason, [task_id])
+        _hold("rate_limited", res.rate_limited)
+        _hold("nonspawnable", res.skipped_nonspawnable)
         if res.skipped_locked:
             counts["skipped_locked"] = counts.get("skipped_locked", 0) + 1
         if res.memory_pressure:
             pressure = res.memory_pressure
-    parts = [f"{k}={v}" for k, v in sorted(counts.items())]
+
+    parts = []
+    for reason in sorted(counts):
+        part = f"{reason}={counts[reason]}"
+        held = ids.get(reason) or []
+        if held:
+            shown = ", ".join(held[:_SUPPRESSION_IDS_PER_REASON])
+            extra = len(held) - _SUPPRESSION_IDS_PER_REASON
+            part += f" ({shown}{f', +{extra}' if extra > 0 else ''})"
+        parts.append(part)
     if pressure:
         parts.append(f"memory_pressure={pressure}")
     return ", ".join(parts)
@@ -214,6 +236,8 @@ def _exit_code_kind(code: int) -> tuple[str, int]:
         return ("clean_exit", 0)
     if code == _kb.KANBAN_RATE_LIMIT_EXIT_CODE:
         return ("rate_limited", code)
+    if code == _kb.KANBAN_OWNER_LOST_EXIT_CODE:
+        return ("owner_lost", code)
     if code == _kb.KANBAN_TERMINAL_PROVIDER_EXIT_CODE:
         return ("terminal_provider", code)
     return ("nonzero_exit", code)
@@ -238,6 +262,21 @@ def _worker_log_exit_code(task_id: str, board: Optional[str] = None) -> Optional
         return None
     matches = _EXIT_TRAILER_RE.findall(raw or "")
     return int(matches[-1]) if matches else None
+
+
+def _owner_lost_reason(task_id: str, board: Optional[str] = None) -> str:
+    """The worker's own ``KANBAN_OWNER_LOST`` line (reason + drops), or "" when unreadable.
+
+    The worker writes it to its log right before exiting 74; the exit code alone already
+    books the host fault, this is what names the drops in the board diagnostic.
+    """
+    try:
+        raw = _kb.read_worker_log(task_id, tail_bytes=4000, board=board)
+    except Exception:
+        return ""
+    pattern = re.compile(r"^.*" + re.escape(_kb.KANBAN_OWNER_LOST_MARKER) + r":.*$", re.MULTILINE)
+    matches = pattern.findall(raw or "")
+    return matches[-1].strip() if matches else ""
 
 
 def reap_worker_zombies() -> list[int]:
@@ -1090,6 +1129,22 @@ def _classify_dead_worker_exit(
             {"pid": pid, "claimer": claimer, "exit_code": code},
             rate_limited=True,
         )
+    if kind == "owner_lost":
+        # The owner/gateway fault outlived the worker's wait: requeue like rate_limited — never
+        # the breaker, never the card's failure budget. The worker's own log line (with ``drops=``)
+        # names the host condition for the board and the next attempt; the exit code is enough
+        # when the log is gone, and the drop count is unknown when the log is unreadable.
+        reason = _owner_lost_reason(task_id, board=board) if task_id else ""
+        error_text = (
+            f"worker lost the gateway: {reason}"
+            if reason else
+            f"worker lost the gateway (exit {code}); worker log unreadable"
+        )
+        return _DeadWorker(
+            kind, code, error_text, "rate_limited",
+            {"pid": pid, "claimer": claimer, "exit_kind": kind, "exit_code": code, "owner_lost": True},
+            rate_limited=True,
+        )
     if kind == "terminal_provider":
         # The worker classified its own provider failure as unhealable (credential
         # revoked, model gone): every further spawn would hit the same wall, so
@@ -1177,6 +1232,7 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 outcome=dead.run_outcome, status=dead.run_outcome,
                 error=dead.error_text,
                 metadata=dict(dead.event_payload),
+                exit_code=dead.code, exit_kind=dead.kind,
             )
             _kb._append_event(conn, row["id"], dead.event_kind, dead.event_payload, run_id=run_id)
             sweep.exited_hook_payloads.append({
@@ -1421,7 +1477,7 @@ def _record_task_failure(
         # Spawn path (release_claim) is still running and also clears claim
         # state; the timeout/crash path already did.
         conn.execute(
-            "UPDATE tasks SET status = 'blocked', "
+                "UPDATE tasks SET status = 'blocked', block_kind = 'needs_input', "
             + ("claim_lock = NULL, claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL, "
                if release_claim else "")
             + "consecutive_failures = ?, last_failure_error = ? "

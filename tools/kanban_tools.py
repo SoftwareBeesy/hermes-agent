@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 from agent.delegation_context import owned_kanban_task
 from agent.redact import redact_sensitive_text
 from hermes_cli.goals import judge_goal
+from hermes_cli.kanban_assignee import validate_assignee
 from tools.registry import no_cache_check_fn, registry, tool_error
 from tools.results import DEFAULT_RESULT_SIZE_CHARS
 from hermes_cli import kanban_db as _kdb
@@ -1246,6 +1247,21 @@ def _persisted_session_id(session_id: Optional[str]) -> Optional[str]:
         return session_id if state.sessions.get(session_id) else None
 
 
+def _aviso_texto_do_card(title: str, body: Any) -> Optional[dict[str, Any]]:
+    """CARDTXT1 (D-065): NOME/ENTREGA text check for a freshly created card.
+
+    Advisory only and fail-open twice over: the detector itself never raises,
+    and this helper swallows anything else (a broken import included) so the
+    create path never depends on it — the result just omits ``aviso_texto``.
+    """
+    try:
+        from hermes_cli.card_texto import conferir_texto_do_card
+
+        return conferir_texto_do_card(title, body)
+    except Exception:
+        return None
+
+
 @_kanban_handler("kanban_create")
 def _handle_create(args: dict, **kw) -> str:
     """Create a (child) task; orchestrator workers use this to fan out."""
@@ -1254,6 +1270,8 @@ def _handle_create(args: dict, **kw) -> str:
     assignee = args.get("assignee")
     _check(assignee, "assignee is required — name the profile that should execute this "
                      "task (the dispatcher will only spawn tasks with an assignee)")
+    _assignee_refusal = validate_assignee(assignee)
+    _check(_assignee_refusal is None, _assignee_refusal or "")
     # Workspace sharing is always explicit: omitted fields mean a fresh scratch workspace
     # even for a dispatcher-spawned creator (reusing the parent's path would let a child
     # mutate review evidence or race its checkout). Project identity is the one safe thing
@@ -1307,12 +1325,16 @@ def _handle_create(args: dict, **kw) -> str:
             goal_mode=goal_mode, goal_max_turns=_opt_int(args.get("goal_max_turns")),
             completion_contract=args.get("completion_contract"),
             initial_status=str(args.get("initial_status") or "running"),
+            block_kind=args.get("block_kind"),
+            block_reason=_redact_opt(args.get("block_reason")),
             created_by=_persisted_identity(), session_id=session_id)
         landed = _fields(kb.get_task(conn, new_tid), _CREATED_FIELDS)
         wait = [e for e in kb.list_events(conn, new_tid) if e.kind == "dependency_wait"]
         gate = {"gated": True, "gated_by": wait[-1].payload["parent"]} if wait else {"gated": False}
+        aviso_texto = _aviso_texto_do_card(str(title).strip(), args.get("body"))
         return _ok(task_id=new_tid, **landed, **gate,
-                   subscribed=_maybe_auto_subscribe(conn, new_tid))
+                   subscribed=_maybe_auto_subscribe(conn, new_tid),
+                   **({"aviso_texto": aviso_texto} if aviso_texto else {}))
 
 
 def _live_tui_session_key(session_key: str, profile: Optional[str]) -> str:

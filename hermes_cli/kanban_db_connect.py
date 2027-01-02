@@ -1029,6 +1029,9 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
     # Build after the legacy event-table rebuild so upgrades keep this index too.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_events_non_heartbeat "
                  "ON task_events(task_id, id) WHERE kind != 'heartbeat'")
+    # Block age is read per board: a partial index keeps that read off the log.
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_blocked "
+                 "ON task_events(task_id, created_at) WHERE kind = 'blocked'")
 
 
 def _backfill_legacy_inflight_runs(conn: sqlite3.Connection) -> None:
@@ -1102,6 +1105,7 @@ _REBUILD_SPECS = {
         (
             "CREATE INDEX idx_events_task ON task_events(task_id, created_at)",
             "CREATE INDEX idx_events_run ON task_events(run_id, id)",
+            "CREATE INDEX idx_events_blocked ON task_events(task_id, created_at) WHERE kind = 'blocked'",
         ),
     ),
     "task_comments": (
