@@ -28,6 +28,22 @@ def validate_contract(value: str | None) -> str:
     return value
 
 
+def pr_state(url: str, *, profile_home: str | None = None) -> dict:
+    """REST read of one PR: state OPEN|CLOSED|MERGED, the merged flag and the head sha."""
+    match = _PR.fullmatch(url) if isinstance(url, str) else None
+    if not match:
+        raise ValueError("not a GitHub PR URL")
+    repo, number = match.group(1), int(match.group(2))
+    data = _api(f"repos/{repo}/pulls/{number}", profile_home=profile_home)
+    return {
+        "repo": repo,
+        "number": number,
+        "state": "MERGED" if data.get("merged") else str(data["state"]).upper(),
+        "merged": bool(data.get("merged")),
+        "head_sha": (data.get("head") or {}).get("sha"),
+    }
+
+
 def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
          profile_home: str | None = None):
     command = ["gh", "api", endpoint, "--hostname", "github.com"]
