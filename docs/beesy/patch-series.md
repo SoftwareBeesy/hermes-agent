@@ -39,8 +39,12 @@ Regras da série:
 
 ## BASE112FIX (1.1.2)
 
-Ramo `front/v1.1.2` (base upstream `d8778557d325`, HEAD `a7a7c5eefe`). Adaptação mínima das
-duas unidades kanban que vinham do lado v0.23.5 e saída dos arquivos de caminho legado.
+Ramo `front/v1.1.2` (base upstream `d8778557d325`), HEAD `front/v1.1.2` @ `dfe07e73c1`. Adaptação
+mínima das duas unidades kanban que vinham do lado v0.23.5 e saída dos arquivos de caminho legado.
+
+O ramo tem dois commits: `a7a7c5eefe` (os 64 arquivos do porte sem conflito, BASE112BOOT) e
+`dfe07e73c1` (a adaptação de death_cause/drain e a remoção dos caminhos legado, BASE112FIX) — o HEAD
+real é `dfe07e73c1b8071f92ebb11c23e3d20e479f8f5d`.
 
 Adaptado (A):
 
@@ -67,7 +71,32 @@ Removido (B) — duplicado por caminho legado ou que não fecha verde contra a 1
   asserções falham contra o servidor web da 1.1.2; o middleware `PerfilGateMiddleware` não tem
   ponto de encaixe em `hermes_cli/web_server.py` sem mexer no fabricante. Vão no lote.
 
-Resultado do pytest (critério do brief): `164 passed`.
+Mudanças com sobreposição parcial (veredito medido na árvore da 1.1.2):
+
+| commit | veredito | o que já existia na base |
+|---|---|---|
+| `20efc2a05` | **portar** | só o menu por linha (`rowMenu`/`<ContextMenu>` do `profile-switcher.tsx`); `remoteOverrides`, `connectionLabelOf`, `ContextMenu` e `ProfileLaunchContextMenu` já existem na base |
+| `7bea868f0` | **portar** | `kanban_pr_acceptance.py` só cobre `closed and not merged`; o caso "merged sem required checks" não existe na 1.1.2 |
+| `9a4a514a2` | **adaptar** | a base já tem `MEMORY_GUARD_MB_PER_WORKER = 512` e swap-thrash; falta só o piso de RAM livre (`ADMISSION_MIN_FREE_MIB`) e a leitura de swap |
+| `5b7cf6d8e` | **adaptar** | a base já tem `packaged_webapp_dist()` em `hermes_cli/webapp.py:34`; falta o predicado `dashboard_serves_packaged_webapp` e o caminho do dashboard |
+| `7fb42a0e5` | **portar** | `owner_absent_infrastructure`/`infra_failures` não existem na 1.1.2 |
+
+Fora da base — exigem lote (não podem sumir em silêncio):
+
+- **Gate de perfil do painel, lado servidor** — `hermes_cli/web_server_perfil.py` + o registro em
+  `hermes_cli/web_server.py` (~232/308/463) + `tests/hermes_cli/test_web_perfil_menu.py` adaptado.
+  Medido: com o módulo restaurado, `23 failed, 4 passed`; o middleware não é registrado no `app` da
+  1.1.2 e o ponto de registro fica em arquivo do fabricante, então não há adaptação só nos nossos
+  arquivos. A metade frontend (`web/src/lib/perfil.ts`) está no ramo; sem o servidor, o perfil `dev`
+  não é imposto.
+- **CMDSCOPE1 (escopo systemd por comando)** — `tools/command_scope` + o teste adaptado para
+  `terminal_backends.process_registry`; `tools.command_scope` não existe na 1.1.2.
+
+Parecer da revisão — família `fb-glm`: **APROVADO COM RESSALVAS** (2027-01-02), com as três
+ressalvas: o gate de perfil do painel (lado servidor), o CMDSCOPE1 e o HEAD. O parecer completo está
+no card `t_8d52f001`.
+
+Resultado do pytest (critério do brief): `164 passed`. O CI `beesy-ci` do HEAD está verde.
 
 ```sh
 .venv/bin/python -m pytest -q \
