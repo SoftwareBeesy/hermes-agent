@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
+_NON_BLOCKING = frozenset({"success", "neutral", "skipped"})
 
 
 def validate_contract(value: str | None) -> str:
@@ -259,8 +260,23 @@ def collect_acceptance(contract: str, published_pr: str | None,
             if contained:
                 outcomes = [x for x in outcomes if x != "missing"] or ["success"]
                 receipt["contained_commit"] = contained
-        receipt["classification"] = next((x for x in outcomes if x != "success"), "missing" if not outcomes else "success")
-        receipt["ok"] = receipt["classification"] == "success"
+        blocking = [x for x in outcomes if x not in _NON_BLOCKING]
+        if not outcomes:
+            receipt["classification"], receipt["ok"] = "missing", False
+        else:
+            receipt["classification"] = blocking[0] if blocking else "success"
+            receipt["ok"] = not blocking
+            non_blocking = [{"name": c.get("name"), "conclusion": c.get("conclusion")}
+                            for c in receipt["checks"]
+                            if c.get("classification") in _NON_BLOCKING - {"success"}]
+            if non_blocking:
+                receipt["non_blocking"] = non_blocking
+                receipt["detail"] = (
+                    "Required checks satisfied; %d required check(s) concluded skipped/neutral, which "
+                    "GitHub counts as passing: %s" % (
+                        len(non_blocking),
+                        ", ".join(sorted({f"{c['name']}={c['conclusion']}" for c in non_blocking})))
+                )
         return receipt
     except _GateAuthError as exc:
         login = f"assignee profile {assignee!r}'s gh login" if assignee else "the ambient gh login"
@@ -287,7 +303,7 @@ def _merged_absent_required_acceptance(pr, current, repo, branch, sha, runs, out
         return None
     missing = sorted({check["name"] for check in receipt["checks"]
                       if check.get("classification") == "missing"})
-    if not outcomes or not missing or any(x not in {"success", "missing"} for x in outcomes):
+    if not outcomes or not missing or any(x not in _NON_BLOCKING | {"missing"} for x in outcomes):
         return None
     if not runs or any(run.get("status") != "completed" or
                        run.get("conclusion") not in {"success", "neutral", "skipped"}
@@ -343,4 +359,5 @@ def _classify(check: dict, sha: str, outcome: str | None, is_run: bool) -> str:
         return "pending"
     if outcome is None:
         return "infra"
-    return {"success": "success", "failure": "failure", "error": "infra", "pending": "pending"}.get(outcome, "infra")
+    return {"success": "success", "failure": "failure", "error": "infra", "pending": "pending",
+            "neutral": "neutral", "skipped": "skipped"}.get(outcome, "infra")
