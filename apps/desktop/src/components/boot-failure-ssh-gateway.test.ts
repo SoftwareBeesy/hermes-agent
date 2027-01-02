@@ -138,7 +138,7 @@ describe('a gateway socket failure on an SSH connection', () => {
     vi.useFakeTimers()
     const message = await readinessFailure(() => vi.advanceTimersByTime(15_000))
 
-    expect(message).toBe('Hermes gateway protocol readiness timed out')
+    expect(message).toBe('bee.bot gateway protocol readiness timed out')
     expect(sshFailureMessage(ssh, message, copy)).toBe(message)
     expect(sshBootFailureHeadline(ssh, message, copy)).toBe(message)
   })
@@ -151,14 +151,14 @@ describe('a gateway socket failure on an SSH connection', () => {
   ])('a relay close before readiness (%s) keeps the gateway reason', async (_label, detail) => {
     const message = await readinessFailure(closedBeforeReady(detail))
 
-    expect(message).toBe(`Hermes gateway connection closed before protocol readiness (${detail})`)
+    expect(message).toBe(`bee.bot gateway connection closed before protocol readiness (${detail})`)
     expect(sshFailureMessage(ssh, message, copy)).toBe(message)
     expect(sshBootFailureHeadline(ssh, message, copy)).toBe(message)
   })
 
   it.each([
-    'Hermes gateway is not connected',
-    'Could not connect to Hermes gateway (no WebSocket open within 15000 ms)',
+    'bee.bot gateway is not connected',
+    'Could not connect to bee.bot gateway (no WebSocket open within 15000 ms)',
     'Timed out minting the gateway WebSocket URL'
   ])('%s: keeps its own words', message => {
     expect(sshFailureMessage(ssh, message, copy)).toBe(message)
@@ -168,7 +168,7 @@ describe('a gateway socket failure on an SSH connection', () => {
   it('a dial that never opened fails as not connected, kept as is', async () => {
     const message = await readinessFailure(gate => gate.fail())
 
-    expect(sshBootFailureHeadline(ssh, message, copy)).toBe('Hermes gateway is not connected')
+    expect(sshBootFailureHeadline(ssh, message, copy)).toBe('bee.bot gateway is not connected')
   })
 
   it.each([

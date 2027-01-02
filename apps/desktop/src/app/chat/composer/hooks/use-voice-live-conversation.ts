@@ -1141,7 +1141,7 @@ export function useVoiceLiveConversation({
 
                 if (stillOwns(session, entry)) {
                   leave()
-                  session.speak(delegationId, 'Sorry, I could not reach Hermes for that request.')
+                  session.speak(delegationId, 'Sorry, I could not reach bee.bot for that request.')
                 }
               }
             )
@@ -1194,7 +1194,7 @@ export function useVoiceLiveConversation({
             notifyError(error, voiceCopy.liveDelegationFailed)
 
             if (stillOwns(session, own)) {
-              session.speak(delegationId, 'Sorry, I could not reach Hermes for that request.')
+              session.speak(delegationId, 'Sorry, I could not reach bee.bot for that request.')
               setDelegation(null)
               refreshStatus()
             }
