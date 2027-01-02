@@ -523,11 +523,14 @@ def execute(frame, channel, controls_in=None):
     from hermes_scope import LOCAL_OWNER, LOCAL_TENANT, Fence, Scope, push_state
     push_state(scope=Scope(LOCAL_TENANT, frame['home'], LOCAL_OWNER).for_turn(
         scope['session_id'], scope['execution_id'], Fence(scope['epoch'], scope['generation'])))
-    rpc = WorkerRPC(frame['home'])
     detachable = 'detach_v1' in frame
-    # A detachable worker must notice owner EOF from adoption on (and while MCP discovery blocks):
-    # that EOF is what lets a successor reattach a worker whose owner stopped mid-adoption.
-    controls = WorkerControls(channel, frame['route'], controls_in) if detachable else None
+    # The controls reader starts before adoption so a Stop (or the owner's EOF) ends a startup wait
+    # immediately; a detachable worker must notice owner EOF from adoption on (and while MCP
+    # discovery blocks), which is what lets a successor reattach a worker whose owner stopped
+    # mid-adoption. Approval registration still happens after the worker's policy is restored.
+    controls = WorkerControls(channel, frame['route'], controls_in)
+    rpc = WorkerRPC(frame['home'])
+    rpc.should_stop = controls.stopped.is_set
     if detachable:
         from agent.managed_worker_detach.channel import DetachedRPC
         rpc = DetachedRPC(rpc, channel)
@@ -558,8 +561,6 @@ def execute(frame, channel, controls_in=None):
     os.environ['HERMES_GATEWAY_SESSION'] = '1'
     from gateway.session_worker_construct import checkpoint_agent_kwargs, construct_kwargs, routing_agent_kwargs
     construct = {'ephemeral_system_prompt': policy.skills_prompt, **construct_kwargs(frame)}
-    if controls is None:
-        controls = WorkerControls(channel, frame['route'], controls_in)
     register_gateway_notify(frame['route'], controls.approval)
     agent = None
     turn_done = threading.Event()  # ends forward_activity
