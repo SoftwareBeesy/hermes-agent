@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 from agent.runtime_cwd import process_cwd
 from agent.runtime_scope import bind_state, scope_for_profile
@@ -26,6 +27,8 @@ from agent.terminal_env_provider import HostLaunch
 from agent.turn_lineage import mark_turn_child_env
 from hermes_constants import get_hermes_home_override, get_process_hermes_home
 from hermes_constants_scratch import subtree_touched_since, written_since
+from terminal_backends import fleet_guard_path
+from tools import command_scope
 from terminal_backends.environment import BaseEnvironment, _SHELL_ENV_NAME_RE
 from terminal_backends.environment_output import _pipe_stdin
 from hermes_cli._subprocess_compat import agent_job_prefix, windows_hide_flags
@@ -379,7 +382,13 @@ def _finalize_child_env(env: dict) -> dict:
     strip_supervised_process_identity(env)
     _apply_windows_msys_bash_env_defaults(env)
     from agent.delegation_context import delegated_child_subprocess_env
-    return delegated_child_subprocess_env(env)
+    finalized = delegated_child_subprocess_env(env)
+    path_key = _path_env_key(finalized)
+    if path_key is not None and path_key in finalized:
+        # Also applied in _user_tools_first (idempotent): the background-process
+        # path re-sorts PATH after this scrub, so both ordering points need it.
+        finalized[path_key] = fleet_guard_path.guard_first(finalized[path_key])
+    return finalized
 
 
 def _scrubbed_env(parts, plugin_strip: frozenset, fix_path) -> dict:
@@ -798,7 +807,10 @@ def _user_tools_first(existing_path: str) -> str:
     bash_dirs = _git_bash_bin_dirs()
     keys = {os.path.normcase(d) for d in bash_dirs}
     rest = [p for p in path.split(os.pathsep) if p and os.path.normcase(p) not in keys]
-    return os.pathsep.join([*bash_dirs, *rest]) if bash_dirs else path
+    ordered = os.pathsep.join([*bash_dirs, *rest]) if bash_dirs else path
+    # Also applied in _finalize_child_env (idempotent): this function owns tool
+    # order and runs after the background-process path re-sorts the child env.
+    return fleet_guard_path.guard_first(ordered)
 
 
 def _terminal_path(existing_path: str) -> str:
@@ -1707,6 +1719,18 @@ class LocalEnvironment(HostEnvShell):
             # command must not take the gateway cgroup (and the messaging control plane)
             # down with it. See #70716.
             scoped_args, scope_unit, run_env = _foreground_scope_argv(args, run_env)
+            # A bot worker is not the gateway PID owner, so the supervised-gateway check above
+            # leaves it unwrapped; it still shares the gateway cgroup (CMDSCOPE1), so give it
+            # its own capped scope here. The gateway itself keeps the uncapped foreground scope.
+            command_scope_unit = None
+            if scope_unit is None and not _IS_WINDOWS and command_scope.in_gateway_cgroup():
+                suffix = getattr(self, "_session_id", "") or getattr(self, "_scope_fallback_token", "")
+                if not suffix:
+                    suffix = self._scope_fallback_token = uuid.uuid4().hex[:12]
+                scoped = command_scope.prepare_command_scope(scoped_args, suffix)
+                scoped_args, command_scope_unit = scoped.argv, scoped.unit
+                if command_scope_unit:
+                    run_env = command_scope.scope_env(run_env)
             proc = subprocess.Popen(
                 scoped_args, text=True, env=run_env, encoding="utf-8", errors="replace",
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1741,6 +1765,7 @@ class LocalEnvironment(HostEnvShell):
             proc._hermes_pgid_start = get_process_start_time(proc.pid)
         if scope_unit:
             proc._hermes_scope_unit = scope_unit
+        cast(Any, proc)._hermes_command_scope_unit = command_scope_unit
         if stdin_data is not None:
             _pipe_stdin(proc, stdin_data)
         return proc
@@ -1750,9 +1775,11 @@ class LocalEnvironment(HostEnvShell):
         command returned, what it left running in the background (`server &`) is not ours to kill,
         exactly as on a graceful exit. A command that yielded to background took the group with it
         (``ProcessRegistry.adopt_local`` clears ``_hermes_owned_pgid``). The secret hand-off reader
-        is joined first, so the next command sees what this one exported."""
+        is joined first, so the next command sees what this one exported. A scoped command's unit
+        is asked for its ``Result`` after a non-zero exit, so an OOM reads as memory death, not
+        just ``137`` (CMDSCOPE1)."""
         try:
-            return super()._wait_for_process(proc, *args, **kwargs)
+            result = super()._wait_for_process(proc, *args, **kwargs)
         finally:
             # A failed shell startup may never have evaluated its unlink prefix.
             command_file = getattr(proc, "_hermes_command_file", None)
@@ -1764,6 +1791,10 @@ class LocalEnvironment(HostEnvShell):
             if (owned_pgid := getattr(proc, "_hermes_owned_pgid", None)) is not None:
                 proc._hermes_owned_pgid = None
                 release_process_groups([owned_pgid])
+        unit = getattr(proc, "_hermes_command_scope_unit", None)
+        if isinstance(unit, str) and unit:
+            command_scope.annotate_memory_kill(result, unit)
+        return result
 
     def _spawn_long_lived(self, argv: list[str], child_env: dict | None) -> subprocess.Popen:
         """A long-lived process on this host: the same run environment as a command, owned so it and
@@ -1803,6 +1834,19 @@ class LocalEnvironment(HostEnvShell):
             _stop_foreground_scope_unit(proc)
         return pending
 
+    @staticmethod
+    def _stop_command_scope(proc, *, no_block: bool = False) -> None:
+        """Stop the command's capped transient scope (kills setsid/double-fork escapees the
+        group kill misses); best-effort and never part of the caller's result."""
+        unit = getattr(proc, "_hermes_command_scope_unit", None)
+        if not isinstance(unit, str) or not unit:
+            return
+        proc._hermes_command_scope_unit = None
+        try:
+            systemd_scope._stop_systemd_unit(unit, no_block=no_block)
+        except Exception:  # scope teardown can never fail the caller
+            logger.debug("Could not stop command scope %s", unit, exc_info=True)
+
     def _kill_process(self, proc):
         """Kill the entire process group (all children), then the transient scope that
         held them: a double-forked descendant reparented to init still dies with its
@@ -1819,6 +1863,7 @@ class LocalEnvironment(HostEnvShell):
                 raise
         finally:
             _stop_foreground_scope_unit(proc)
+            self._stop_command_scope(proc)
 
     def _force_kill_process(self, proc):
         """SIGKILL the whole group with no TERM grace or wait: the caller os._exit()s next."""
@@ -1835,6 +1880,7 @@ class LocalEnvironment(HostEnvShell):
                     [systemctl, "--user", "--no-block", "kill", "--signal=SIGKILL", unit],
                     env=systemd_scope.systemd_user_bus_env(), stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._stop_command_scope(proc, no_block=True)
 
     def _parse_cwd_marker(self, result: dict):
         """Base semantics plus: Git Bash ``pwd -P`` emits MSYS form on Windows —
