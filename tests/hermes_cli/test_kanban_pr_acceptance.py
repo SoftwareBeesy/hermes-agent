@@ -1646,6 +1646,58 @@ def test_downstream_green_of_a_different_check_does_not_cure_the_red(github):
             assert "cured_downstream" not in receipt
 
 
+@pytest.mark.platforms("linux")
+def test_downstream_skipped_run_does_not_cure_the_red(github):
+    # O descendente do merge tem run do mesmo check+App, mas concluído ``skipped``.
+    # Só ``success`` cura; neutral/skipped não provam nada aqui, então o vermelho do
+    # head continua bloqueante.
+    github.update(
+        state="MERGED", required=[], head=CURED_HEAD, merge_commit=CURED_MERGE,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 1},
+        downstream_commits=[CURED_CAND],
+        compare_by_pair={(CURED_MERGE, CURED_CAND): {"status": "ahead", "behind_by": 0}},
+        runs=[_check_run("build", 1, head=CURED_HEAD),
+              _check_run("test-summary", 9, conclusion="failure", head=CURED_HEAD)],
+        runs_by_sha={CURED_CAND: [
+            _check_run("test-summary", 109, conclusion="skipped",
+                       head=CURED_CAND, app_id=1)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="skipped downstream", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "cured_downstream" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_downstream_green_at_a_non_descendant_commit_does_not_cure_the_red(github):
+    # Run verde do mesmo check+App no head de um PR aberto, mas esse commit NÃO é
+    # descendente do merge (``diverged``/``behind``): a prova exige descendência, então
+    # não cura e o vermelho do head continua bloqueante.
+    github.update(
+        state="MERGED", required=[], head=CURED_HEAD, merge_commit=CURED_MERGE,
+        compare={"status": "ahead", "behind_by": 0, "ahead_by": 1},
+        compare_by_pair={(CURED_MERGE, CURED_CAND): {"status": "diverged", "behind_by": 3,
+                                                     "ahead_by": 1}},
+        open_prs=[{"number": 142, "head": {"sha": CURED_CAND}}],
+        runs=[_check_run("build", 1, head=CURED_HEAD),
+              _check_run("test-summary", 9, conclusion="failure", head=CURED_HEAD)],
+        runs_by_sha={CURED_CAND: [
+            _check_run("test-summary", 109, head=CURED_CAND, app_id=1)]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="non-descendant green", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        assert kb.get_task(conn, tid).status != "done"
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "cured_downstream" not in receipt
+
+
 # --- WAIVCANCEL3: nominal waiver + proof measured at the merge commit ---
 
 HEAD_W = "a" * 40
