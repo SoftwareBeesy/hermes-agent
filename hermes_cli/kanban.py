@@ -592,6 +592,8 @@ def _cmd_show(args: argparse.Namespace) -> int:
                 print(f"        → {r.summary.splitlines()[0][:160]}")
             if r.error:
                 print(f"        ! {r.error.splitlines()[0][:160]}")
+            if r.death_cause:
+                print(f"        death: {r.death_cause}")
     return 0
 
 
@@ -1303,6 +1305,8 @@ def _cmd_runs(args: argparse.Namespace) -> int:
             print(f"     → {r.summary.splitlines()[0][:100]}")
         if r.error:
             print(f"     ✖ {r.error[:100]}")
+        if r.death_cause:
+            print(f"     death: {r.death_cause}")
     return 0
 
 

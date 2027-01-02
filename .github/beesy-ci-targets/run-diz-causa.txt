@@ -1,0 +1,6 @@
+# RUNCAUSA — run que morre diz a causa (contexto do próximo worker, runs/CLI,
+# exit facts autoritativos no _end_run) e drenagem sem spawn novo.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_kanban_death_cause.py
+tests/hermes_cli/test_kanban_death_cause_context.py
+tests/hermes_cli/test_kanban_drain.py

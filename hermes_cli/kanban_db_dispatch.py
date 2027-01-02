@@ -1232,6 +1232,7 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 outcome=dead.run_outcome, status=dead.run_outcome,
                 error=dead.error_text,
                 metadata=dict(dead.event_payload),
+                exit_code=dead.code, exit_kind=dead.kind,
             )
             _kb._append_event(conn, row["id"], dead.event_kind, dead.event_payload, run_id=run_id)
             sweep.exited_hook_payloads.append({

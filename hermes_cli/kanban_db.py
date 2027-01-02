@@ -712,6 +712,7 @@ class Run:
     summary: Optional[str]
     metadata: Optional[dict]
     error: Optional[str]
+    death_cause: Optional[str]
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Run:
@@ -720,6 +721,7 @@ class Run:
                 col: _lossy_text(row[col]) for col in (
                     "task_id", "profile", "step_key", "status", "claim_lock",
                     "worker_pid", "max_runtime_seconds", "outcome", "summary", "error",
+                    "death_cause",
                 )
             },
             **{col: _to_epoch(row[col]) for col in ("claim_expires", "last_heartbeat_at", "ended_at")},
@@ -1820,13 +1822,14 @@ def _append_event(
 
 def _death_cause_for_run(
     conn: sqlite3.Connection, run_id: int, *, outcome: str, error: Optional[str],
-    metadata: Optional[dict], died_at: int,
+    metadata: Optional[dict], exit_code=None, exit_kind: Optional[str] = None,
+    interrupt_cause: Optional[str] = None, died_at: int,
 ) -> Optional[str]:
     """The run's death label; ``None`` for an outcome that is not a death.
 
-    Reads the run's ``started_at``/``last_heartbeat_at`` and the exit facts the
-    close path recorded in ``metadata`` (``exit_code``, ``exit_kind``,
-    ``interrupt_cause``)."""
+    Reads the run's ``started_at``/``last_heartbeat_at`` and the exit facts: the
+    caller's exact values win over what the close path recorded in ``metadata``
+    (``exit_code``, ``exit_kind``, ``interrupt_cause``)."""
     if not _death_cause.is_death_outcome(outcome):
         return None
     meta = metadata if isinstance(metadata, dict) else {}
@@ -1835,12 +1838,16 @@ def _death_cause_for_run(
     ).fetchone()
     started_at = _to_epoch(row["started_at"]) if row else None
     last_alive_at = _to_epoch(row["last_heartbeat_at"]) if row else None
+
+    def _given_or_meta(given, key):
+        return given if given is not None else meta.get(key)
+
     return _death_cause.derive_death_cause(
         outcome=outcome,
         error=error,
-        exit_code=meta.get("exit_code"),
-        exit_kind=meta.get("exit_kind"),
-        interrupt_cause=meta.get("interrupt_cause"),
+        exit_code=_given_or_meta(exit_code, "exit_code"),
+        exit_kind=_given_or_meta(exit_kind, "exit_kind"),
+        interrupt_cause=_given_or_meta(interrupt_cause, "interrupt_cause"),
         started_at=started_at,
         died_at=died_at,
         last_alive_at=last_alive_at,
@@ -1851,6 +1858,7 @@ def _death_cause_for_run(
 def _end_run(
     conn: sqlite3.Connection, task_id: str, *, outcome: str, summary: Optional[str] = None,
     error: Optional[str] = None, metadata: Optional[dict] = None, status: Optional[str] = None,
+    exit_code=None, exit_kind: Optional[str] = None, interrupt_cause: Optional[str] = None,
 ) -> Optional[int]:
     """Close the active run (``status`` defaults to ``outcome``) and clear
     ``current_run_id``; None when no run was active (never-claimed task).
@@ -1867,7 +1875,9 @@ def _end_run(
     if run_id is None:
         return None
     death_cause = _death_cause_for_run(
-        conn, run_id, outcome=outcome, error=error, metadata=metadata, died_at=now,
+        conn, run_id, outcome=outcome, error=error, metadata=metadata,
+        exit_code=exit_code, exit_kind=exit_kind, interrupt_cause=interrupt_cause,
+        died_at=now,
     )
     conn.execute(
         """
