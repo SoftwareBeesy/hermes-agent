@@ -15,11 +15,15 @@ import { Navigate, useLocation, useNavigate } from 'react-router'
 
 import { formatRefValue } from '@/components/assistant-ui/directive-text'
 import { StartupOverlay } from '@/components/boot-failure-overlay'
+import { DesktopInstallOverlay } from '@/components/desktop-install-overlay'
 import { ExternalOpenFailedDialog } from '@/components/external-open-failed-dialog'
 import { FindBar } from '@/components/find-bar'
+import { FreeTierSignInDialog } from '@/components/free-tier/sign-in-dialog'
 import { GatewayConnectingOverlay } from '@/components/gateway-connecting-overlay'
 import { PendingMemoryDialog } from '@/components/memory/pending-memory-dialog'
 import { NotificationStack } from '@/components/notifications'
+import { DesktopOnboardingOverlay } from '@/components/onboarding'
+import { OnboardingEnd } from '@/components/onboarding/onboarding-end'
 import { $newSessionTabAction, registerPaneCloser } from '@/components/pane-shell/tree/store'
 import { setWorkspaceScope } from '@/components/pane-shell/workspace-scope'
 import { FloatingPet } from '@/components/pet/floating-pet'
@@ -196,7 +200,6 @@ import { PreviewSigninsBoot } from './hooks/use-preview-signins-boot'
 import { useQuickEntryBridge } from './hooks/use-quick-entry-bridge'
 import { useResumeLastSession } from './hooks/use-resume-last-session'
 import { useSessionTileDelegate } from './hooks/use-session-tile-delegate'
-import { MainWindowOverlays } from './main-window-overlays'
 import { McpInstallDeepLinkDialog } from './mcp-install-deeplink-dialog'
 import { useTitlebarToolContributions } from './panes'
 import { ScopedTitlebarBody } from './scoped-titlebar-body'
@@ -1321,17 +1324,22 @@ export function ContribWiring({ children }: { children: ReactNode }) {
 
         {/* The full real overlay set (mirrors DesktopController's `overlays`). */}
         <RemoteDisplayBanner />
-        <MainWindowOverlays
-          enabled={gatewayState === 'open'}
-          onCompleted={() => {
-            void refreshHermesConfig()
-            void refreshCurrentModel()
-            void queryClient.invalidateQueries({ queryKey: ['model-options'] })
-          }}
-          onSelectModel={selectModel}
-          profile={activeGatewayProfile}
-          requestGateway={requestGateway}
-        />
+        {/* bee.bot asks no telemetry consent and sends nothing; opt-in lives only in Settings. */}
+        {!isAuxiliaryWindow() && <DesktopInstallOverlay />}
+        {!isAuxiliaryWindow() && (
+          <DesktopOnboardingOverlay
+            enabled={gatewayState === 'open'}
+            onCompleted={() => {
+              void refreshHermesConfig()
+              void refreshCurrentModel()
+              void queryClient.invalidateQueries({ queryKey: ['model-options'] })
+            }}
+            profile={activeGatewayProfile}
+            requestGateway={requestGateway}
+          />
+        )}
+        {!isAuxiliaryWindow() && <OnboardingEnd />}
+        {!isAuxiliaryWindow() && <FreeTierSignInDialog onSelectModel={selectModel} />}
         <ModelPickerOverlay
           gateway={gateway || undefined}
           onSelect={selectModel}
