@@ -1422,6 +1422,14 @@ def create_profile(
     # A running multiplexer enumerates profiles/ at boot: ask it to serve this one now (it also
     # rescans periodically, so a missed signal only delays serving).
     _notify_multiplexer(canon)
+    # Perfil novo nasce na pasta da suíte/repo declarada no Escopo do SOUL (best-effort: uma
+    # falha aqui nunca derruba a criação — o roster refaz a checagem no próximo paint).
+    try:
+        from hermes_cli.profile_sections import apply_filing
+
+        apply_filing(profile_dir)
+    except Exception:
+        logger.debug("profile %s: filing from SOUL scope skipped", canon, exc_info=True)
     return profile_dir
 
 

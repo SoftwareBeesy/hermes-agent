@@ -272,6 +272,25 @@ def _profile_ui_meta_fields(row: dict, profile_dir) -> None:
     row["has_avatar"] = _try(lambda: any((profile_dir / "assets" / f"avatar.{e}").is_file() for e in _ASSET_EXTS), False)
 
 
+def _file_profile_section(row: dict, profile_dir) -> None:
+    """Filing best-effort da pasta pelo Escopo do SOUL (``hermes_cli.profile_sections``).
+
+    Só escreve quando :func:`plan_filing` diz que há o que fazer — o read cacheado mantém o
+    caminho quente sem reescrita a cada paint. A resposta do roster continua com as mesmas
+    chaves; quando uma pasta nasce agora, o ``ui_meta`` da linha é relido para já sair certo.
+    """
+    try:
+        from hermes_cli.profile_sections import apply_filing, plan_filing
+
+        if plan_filing(profile_dir).get("estado") != "filed":
+            return
+        if not apply_filing(profile_dir).get("aplicado"):
+            return
+        _profile_ui_meta_fields(row, profile_dir)
+    except Exception:
+        return
+
+
 @_profile_handler("profiles.list", 5061)
 def _(rid, params: dict) -> dict:
     """List Hermes profiles. ``include_sessions`` (default true) adds ``last_session`` /
@@ -291,6 +310,7 @@ def _(rid, params: dict) -> dict:
         if include_sessions:
             _profile_session_fields(row, p.path)
         _profile_ui_meta_fields(row, Path(str(p.path)))
+        _file_profile_section(row, Path(str(p.path)))
         bot_title = str(getattr(p, "bot_title", "") or "").strip()
         if machine_name and row["name"] == "default" and not row["display_name"].strip() and not bot_title:
             row["display_name"] = machine_name

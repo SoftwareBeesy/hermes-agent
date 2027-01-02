@@ -77,6 +77,9 @@ export interface BotMeta {
    *  the name with the membership lets another desktop on the same backend
    *  rebuild a section it never created instead of drawing a flat list. */
   sectionName?: null | string
+  /** A chave do Escopo do SOUL que gerou a pasta: `suite:<slug>` ou `repo:<owner/repo>`.
+   *  Ausente numa pasta escolhida à mão; o roster usa isto para marcar "fora da suíte". */
+  sectionAuto?: null | string
   color?: string
   /** Set when the user has customized the avatar, so defaults stop applying. */
   custom?: boolean
