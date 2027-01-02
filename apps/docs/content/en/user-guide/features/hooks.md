@@ -393,7 +393,7 @@ def register(ctx):
 
 - Callbacks receive **keyword arguments**. Always accept `**kwargs` for forward compatibility.
 - Callback exceptions are logged and skipped; later callbacks continue. A callback that fails the same way on every call (typically a signature naming a field the hook does not send, e.g. `tool_data` instead of `tool_name`/`args`) is reported **once** at WARNING — the message lists the fields the hook provides — and identical repeats go to DEBUG, so a mis-declared plugin cannot flood the log.
-- If a Python plugin callback on a **timeout-bounded** hook (hot-path observers such as `on_tool_start` / `post_tool_call` / `pre_llm_call`, plus the policy hook `pre_tool_call`) **blocks** longer than `plugins.hook_callback_timeout` (default 30s, set `0` to disable, max 600), it is abandoned without joining the worker so the agent loop continues. Timed-out or still-running `pre_tool_call` callbacks **fail closed** (block the tool); other bounded hooks fail open (skip). Hooks with a documented caller-thread contract (`subagent_stop`) are never moved onto a timeout worker. Shell hooks keep their own per-entry `timeout`.
+- If a Python plugin callback on a **timeout-bounded** hook (hot-path observers such as `on_tool_start` / `post_tool_call` / `pre_llm_call`, plus the policy hook `pre_tool_call`) **blocks** longer than `plugins.hook_callback_timeout` (default 30s, set `0` to disable, max 600), it is abandoned without joining the worker so the agent loop continues. Timed-out or still-running `pre_tool_call` callbacks **fail closed** (block the tool); other bounded hooks fail open (skip). A `pre_llm_call` shell hook with `fail_closed: true` still closes the turn through its own entry `timeout`, which must stay below this manager timeout. Hooks with a documented caller-thread contract (`subagent_stop`) are never moved onto a timeout worker. Shell hooks keep their own per-entry `timeout`.
 - The catalog below is descriptive: **observers** ignore returns, **transforms** accept the first valid string replacement, and **directive/control** hooks consume documented return shapes. Plugin middleware is a separate registry and surface, not another hook category.
 - Correlation fields such as `turn_id`, `api_request_id`, `task_id`, `session_id`, and `api_call_count` are hook-specific and may be absent. Treat IDs as opaque.
 - Tool hooks also carry `conversation_id`: the conversation's first session id, which stays the same when a rotating compression replaces `session_id`, and which a delegated subagent shares with its delegator. Key per-conversation state on it.
@@ -736,7 +736,7 @@ A `{"action": "block", "message": "..."}` return vetoes the turn **before any in
 
 The blocked prompt is stored as `[Message withheld: a pre_llm_call policy hook blocked it.]`. That placeholder is what later turns replay and what compaction summaries, `session_search`, external memory providers and the background memory review read, so the prompt never reaches a model in this turn or a later one. What the user typed is kept only as display metadata, so the CLI `--resume` recap, the TUI, the desktop app and the dashboard still show it. The hook runs before turn-start compaction, and a blocked turn skips compaction, titling and external-memory prefetch/sync.
 
-A block applies only when a callback returns it. A callback that raises, or runs past `plugins.hook_callback_timeout` (30 s by default), is logged and skipped, and the turn goes ahead. A policy hook should therefore catch its own errors and return a block when it can't decide. Model metadata lookups (such as a `/models` context-length probe on a fresh session) can still run before the hook; they carry no message content.
+A block applies only when a callback returns it. A callback that raises, or runs past `plugins.hook_callback_timeout` (30 s by default), is logged and skipped, and the turn goes ahead. A policy hook should therefore catch its own errors and return a block when it can't decide. A shell hook with `fail_closed: true` narrows that: a timeout, a spawn error or unparseable stdout vetoes the turn with `hook <command> failed closed: <reason>`, before any inference request. Keep its entry `timeout` below `plugins.hook_callback_timeout` (see [Fail-open vs fail-closed](#fail-open-vs-fail-closed)). Model metadata lookups (such as a `/models` context-length probe on a fresh session) can still run before the hook; they carry no message content.
 
 ```python
 # Inject context
@@ -2119,7 +2119,7 @@ hooks:
       command: "<shell command>" # Required; runs via shlex.split, shell=False
       timeout: <seconds>         # Optional; default 60, capped at 300
                                  # (async_rewake: default 3600, capped at 86400)
-      fail_closed: <bool>        # Optional; default false. pre_tool_call only.
+      fail_closed: <bool>        # Optional; default false. pre_tool_call / pre_llm_call only.
                                  # `failClosed` also accepted (Cursor/Claude Code compat)
       async_rewake: <bool>       # Optional; default false. Run in the background and
                                  # wake the session on exit 2 (see "Async rewake").
@@ -2129,7 +2129,7 @@ hooks:
 hooks_auto_accept: false         # See "Consent model" below
 ```
 
-Event names must be one of the [plugin hook events](#plugin-hooks); typos produce a "Did you mean X?" warning and are skipped. Unknown keys inside a single entry are ignored; missing `command` is a skip-with-warning. `timeout > 300` is clamped with a warning (`> 86400` for an `async_rewake` hook). `fail_closed: true` on an event other than `pre_tool_call` warns and is ignored (only blocking-capable events can fail closed), and so does `fail_closed: true` together with `async_rewake: true`.
+Event names must be one of the [plugin hook events](#plugin-hooks); typos produce a "Did you mean X?" warning and are skipped. Unknown keys inside a single entry are ignored; missing `command` is a skip-with-warning. `timeout > 300` is clamped with a warning (`> 86400` for an `async_rewake` hook). `fail_closed: true` on an event other than `pre_tool_call` or `pre_llm_call` warns and is ignored (only blocking-capable events can fail closed), and so does `fail_closed: true` together with `async_rewake: true`.
 
 On Windows, a `command` that starts with an existing script file — the `~/.hermes/agent-hooks/x.sh` shape the examples below use — is spawned through that file's own interpreter (Git Bash for `.sh`/`.bash`, the running Hermes Python for `.py`), because `CreateProcess` has no shebang support and rejects a bare script with `WinError 193`. Every other command, and every POSIX platform, passes `argv` straight to `Popen`, where the kernel already honours the shebang.
 
@@ -2192,11 +2192,11 @@ The same field is included by the shared outbound-webhook payload builder.
 // Silent no-op — any empty / non-matching output is fine:
 ```
 
-Except for `pre_tool_call` exit code 2 described below, malformed JSON, ordinary non-zero exit codes, and timeouts fail open by default: they log a warning but do not abort the agent loop. A `fail_closed` hook changes the behavior as described below.
+Except for exit code 2 on `pre_tool_call` and `pre_llm_call` described below, malformed JSON, ordinary non-zero exit codes, and timeouts fail open by default: they log a warning but do not abort the agent loop. A `fail_closed` hook changes the behavior as described below.
 
 ### Exit code 2 = block (Claude Code / Cursor compatible)
 
-A `pre_tool_call` hook that exits with code **2** blocks the tool call even when its stdout carries no block JSON. The block message is resolved in priority order:
+A `pre_tool_call` or `pre_llm_call` hook that exits with code **2** blocks the tool call — or, on `pre_llm_call`, the whole turn before any inference request — even when its stdout carries no block JSON. The block message is resolved in priority order:
 
 1. stdout block JSON (`reason` / `message`), when present;
 2. stderr, whole up to 100,000 characters (the same limit as a tool result; a longer reason is cut with a visible marker);
@@ -2210,13 +2210,13 @@ echo "policy violation: rm -rf is not permitted" >&2
 exit 2
 ```
 
-For events whose block directive is not honored (everything except `pre_tool_call`), exit 2 is treated like any other non-zero exit: a warning is logged and stdout is still parsed. An [`async_rewake`](#async-rewake) hook is the exception on every event: its exit 2 wakes the session.
+For events whose block directive is not honored (everything except `pre_tool_call` and `pre_llm_call`), exit 2 is treated like any other non-zero exit: a warning is logged and stdout is still parsed. An [`async_rewake`](#async-rewake) hook is the exception on every event: its exit 2 wakes the session.
 
 ### Fail-open vs fail-closed
 
-By default shell hooks **fail open**: a spawn error, timeout, or unparseable stdout logs a warning and the action proceeds. That is the right default for observability hooks — but wrong for security gates. A crashed secret-scanner must not silently allow the tool call it was supposed to vet.
+By default shell hooks **fail open**: a spawn error, timeout, or unparseable stdout logs a warning and the action proceeds. That is the right default for observability hooks — but wrong for security gates. A crashed secret-scanner must not silently allow the tool call it was supposed to vet, and an identity/context injector must not let a turn reach the provider without its data.
 
-Set `fail_closed: true` (or `failClosed: true`, the Cursor/Claude Code spelling) on a `pre_tool_call` entry to invert that:
+Set `fail_closed: true` (or `failClosed: true`, the Cursor/Claude Code spelling) on a `pre_tool_call` entry (veto the tool call) or a `pre_llm_call` entry (veto the whole turn before any inference request) to invert that:
 
 ```yaml
 hooks:
@@ -2225,9 +2225,13 @@ hooks:
       command: "~/.hermes/agent-hooks/secret-scan.sh"
       timeout: 10
       fail_closed: true
+  pre_llm_call:
+    - command: "~/.hermes/agent-hooks/ficha-contato.sh"
+      timeout: 20
+      fail_closed: true
 ```
 
-With `fail_closed: true`, each of these now **blocks** the tool call with `hook <command> failed closed: <reason>`:
+With `fail_closed: true`, each of these now **blocks** the tool call — or, on `pre_llm_call`, the turn — with `hook <command> failed closed: <reason>`:
 
 | Failure | Fail-open (default) | `fail_closed: true` |
 |---------|--------------------|--------------------|
@@ -2237,7 +2241,9 @@ With `fail_closed: true`, each of these now **blocks** the tool call with `hook 
 | Non-JSON stdout (e.g. a stack trace) | warn, proceed | **block** |
 | Clean exit, valid no-op JSON (`{}`) | proceed | proceed |
 
-`fail_closed` only applies to blocking-capable events (`pre_tool_call` today); setting it on any other event logs a warning at config-parse time and is ignored. `hermes hooks test` reflects these semantics — the `parsed` line shows exactly the block shape the dispatcher would receive.
+`fail_closed` only applies to blocking-capable events (`pre_tool_call`, `pre_llm_call`); setting it on any other event logs a warning at config-parse time and is ignored. `hermes hooks test` reflects these semantics — the `parsed` line shows exactly the block shape the dispatcher would receive.
+
+On a `fail_closed` `pre_llm_call` hook, keep the entry `timeout` **below** `plugins.hook_callback_timeout` (default 30 s) — `timeout: 20` is a good choice. The plugin manager bounds every `pre_llm_call` callback and knows nothing about the shell hook's `fail_closed`; if the manager abandons the callback at its own limit, the turn proceeds (fail open). The shell hook has its own subprocess timeout, and that is the one that closes the turn, so it must fire first.
 
 ### Async rewake: wake an idle session [#async-rewake]
 

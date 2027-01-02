@@ -23,8 +23,9 @@ DEFAULT_MAX_CONSECUTIVE_WAKES = 20
 # async_rewake hook can wake from (agent/shell_hooks/rewake.py).
 REWAKE_EVENTS = frozenset({"on_session_start", "post_tool_call", "post_llm_call", "on_session_end", "subagent_stop"})
 
-# Events whose block directive is honored downstream; exit-2 blocking and fail_closed only apply here.
-_BLOCKING_EVENTS = frozenset({"pre_tool_call"})
+# Events whose block directive is honored downstream: a tool call (pre_tool_call) and a whole turn
+# (pre_llm_call, vetoed before any inference request). Exit-2 blocking and fail_closed only apply here.
+_BLOCKING_EVENTS = frozenset({"pre_tool_call", "pre_llm_call"})
 
 _TOOL_EVENTS = frozenset({"pre_tool_call", "on_tool_start", "post_tool_call"})
 
