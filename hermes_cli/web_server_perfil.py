@@ -72,9 +72,12 @@ def perfil_menu() -> str:
         return normalize_menu(override)
 
     try:
-        from hermes_cli.config import load_config
+        from hermes_cli.config_effective import load_user_config_effective
 
-        dashboard = load_config().get("dashboard") or {}
+        # Effective user+managed config, no DEFAULT_CONFIG merge and no root-scope
+        # bind: ``load_config`` here would create ``$HOME/.hermes`` on every request
+        # (it binds the root scope), and an absent key is already ``admin``.
+        dashboard = load_user_config_effective(backup=False).get("dashboard") or {}
         return normalize_menu(dashboard.get("perfil_menu"))
     except Exception:  # health: allow BLE001 -- a bad config must not break the dashboard
         return ADMIN_MENU
