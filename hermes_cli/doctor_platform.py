@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import sys
 from pathlib import Path
+from hermes_cli import desktop_packaged
 from hermes_cli.colors import Colors, color
 from hermes_cli.config import is_nix_install_method, recommended_update_command_for_method
 from hermes_cli.doctor_report import (
@@ -337,12 +338,12 @@ def check_macos_tcc_grants() -> None:
 def _desktop_app_bundle() -> Path | None:
     """Locate the locally-built desktop bundle (``apps/desktop/release/mac-<arch>/Hermes.app``), newest first.
 
-    The only layout whose ad-hoc re-signed bundle can invalidate TCC grants. ``/Applications/Hermes.app`` is
-    deliberately not probed: it is the separately-signed, certificate-anchored Hermes-Setup launcher.
+    Brand-aware: also recognises the fork's bundle (``bee.bot.app``). The only layout whose ad-hoc
+    re-signed bundle can invalidate TCC grants. ``/Applications/Hermes.app`` is deliberately not probed:
+    it is the separately-signed, certificate-anchored Hermes-Setup launcher.
     """
     release_dir = Path(project_root_str()) / "apps" / "desktop" / "release"
-    candidates = [p for p in release_dir.glob("mac*/Hermes.app") if p.is_dir()]
-    return max(candidates, key=lambda p: p.stat().st_mtime) if candidates else None
+    return desktop_packaged.packaged_app_bundle_in(release_dir)
 
 
 def _macos_desktop_dr(app: Path) -> str | None:
