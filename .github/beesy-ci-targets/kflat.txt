@@ -1,0 +1,3 @@
+# KFLAT — portão sombra do teste real no complete_task (só diário, nunca recusa).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+tests/hermes_cli/test_teste_real_gate.py
