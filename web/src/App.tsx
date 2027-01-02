@@ -17,6 +17,7 @@ import {
   Route,
   NavLink,
   Navigate,
+  Link,
   useLocation,
   useNavigate,
 } from "react-router";
@@ -24,6 +25,7 @@ import {
   Activity,
   BarChart3,
   BookOpen,
+  ChevronDown,
   Clock,
   Code,
   Cpu,
@@ -68,6 +70,13 @@ import { SidebarStatusStrip, gatewayLine } from "@/components/SidebarStatusStrip
 import { useBelowBreakpoint } from "@nous-research/ui/hooks/use-below-breakpoint";
 import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import { AuthWidget } from "@/components/AuthWidget";
+import { BrandMark, hasBrand, useBrandFavicon } from "@/components/BrandMark";
+import { brandLocaleDefault, brandNavLabel, partitionBrandNav } from "@/components/brandNav";
+import {
+  perfilAllowsPath,
+  perfilMenuFromStatus,
+  type PerfilMenu,
+} from "@/lib/perfil";
 import { PageHeaderProvider } from "@/contexts/PageHeaderProvider";
 import { useProfileScope } from "@/contexts/useProfileScope";
 import { ProfileSwitcher } from "@/components/ProfileSwitcher";
@@ -124,7 +133,115 @@ function RouteFallback({ label = "Loading…" }: { label?: string }) {
 }
 
 function RootRedirect() {
-  return <Navigate to="/sessions" replace />;
+  return <Navigate to="/profiles" replace />;
+}
+
+/** Shown when the dev profile opens a config route directly. */
+function PerfilBlockedNotice() {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+      <div
+        className={cn(
+          "w-full max-w-md rounded-lg border border-current/20 bg-background-base p-6 text-center",
+        )}
+      >
+        <ShieldCheck aria-hidden className="mx-auto mb-3 h-8 w-8 text-text-tertiary" />
+        <h2 className="font-expanded text-sm font-bold tracking-[0.08em] text-midground">
+          Área fora do seu perfil
+        </h2>
+        <p className="mt-2 text-sm text-text-secondary">
+          Esta página não faz parte do painel do perfil dev.
+        </p>
+        <Link
+          to="/profiles"
+          className="mt-4 inline-block text-sm text-midground underline underline-offset-4"
+        >
+          Ir para Bots
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function isPerfilBlocked(perfil: PerfilMenu, path: string): boolean {
+  return perfil === "dev" && !perfilAllowsPath(perfil, path);
+}
+
+function embeddedChatVisible(enabled: boolean, blocked: boolean): boolean {
+  return enabled && !blocked;
+}
+
+function PerfilRoutes({ blocked, children }: { blocked: boolean; children: ReactNode }) {
+  return blocked ? <PerfilBlockedNotice /> : <>{children}</>;
+}
+
+function PerfilFooter({
+  brand,
+  closeMobile,
+  collapsed,
+  perfil,
+  status,
+  tooltipWarmRef,
+}: {
+  brand: boolean;
+  closeMobile: () => void;
+  collapsed: boolean;
+  perfil: PerfilMenu;
+  status: StatusResponse | null;
+  tooltipWarmRef: TooltipWarmRef;
+}) {
+  if (perfil === "dev") {
+    return (
+      <SidebarStatusSection
+        collapsed={collapsed}
+        showLabel={false}
+        status={status}
+        tooltipWarmRef={tooltipWarmRef}
+      />
+    );
+  }
+  return (
+    <SidebarSystemActions
+      brand={brand}
+      collapsed={collapsed}
+      onNavigate={closeMobile}
+      status={status}
+      tooltipWarmRef={tooltipWarmRef}
+    />
+  );
+}
+
+function SidebarHeaderTools({
+  collapsed,
+  perfil,
+  t,
+  tooltipWarmRef,
+}: {
+  collapsed: boolean;
+  perfil: PerfilMenu;
+  t: Translations;
+  tooltipWarmRef: TooltipWarmRef;
+}) {
+  if (perfil === "dev") return null;
+  return (
+    <>
+      <SidebarIconWithTooltip
+        collapsed={collapsed}
+        label={t.theme?.switchTheme ?? "Switch theme"}
+        tooltipWarmRef={tooltipWarmRef}
+      >
+        <ThemeSwitcher collapsed={collapsed} dropUp />
+      </SidebarIconWithTooltip>
+
+      <SidebarIconWithTooltip
+        collapsed={collapsed}
+        label={t.language.switchTo}
+        tooltipWarmRef={tooltipWarmRef}
+      >
+        <LanguageSwitcher collapsed={collapsed} dropUp />
+      </SidebarIconWithTooltip>
+    </>
+  );
 }
 
 function UnknownRouteFallback({ pluginsLoading }: { pluginsLoading: boolean }) {
@@ -184,12 +301,6 @@ function ChatRouteSink() {
 }
 
 const BUILTIN_NAV_REST: NavItem[] = [
-  {
-    path: "/sessions",
-    labelKey: "sessions",
-    label: "Sessions",
-    icon: MessageSquare,
-  },
   { path: "/files", label: "Files", icon: FolderOpen },
   {
     path: "/analytics",
@@ -220,6 +331,12 @@ const BUILTIN_NAV_REST: NavItem[] = [
     labelKey: "documentation",
     label: "Documentation",
     icon: BookOpen,
+  },
+  {
+    path: "/sessions",
+    labelKey: "sessions",
+    label: "Sessions",
+    icon: MessageSquare,
   },
 ];
 
@@ -253,7 +370,7 @@ function resolveIcon(name: string): ComponentType<{ className?: string }> {
   return ICON_MAP[name] ?? Puzzle;
 }
 
-function buildNavItems(
+export function buildNavItems(
   builtIn: NavItem[],
   manifests: PluginManifest[],
 ): NavItem[] {
@@ -267,6 +384,7 @@ function buildNavItems(
       path: manifest.tab.path,
       label: manifest.label,
       icon: resolveIcon(manifest.icon),
+      plugin: true,
     };
 
     const pos = manifest.tab.position ?? "end";
@@ -288,20 +406,16 @@ function buildNavItems(
   return items;
 }
 
-/** Split merged nav into built-in sidebar entries vs plugin tabs, preserving plugin order hints. */
-function partitionSidebarNav(
+/**
+ * Final sidebar nav in the order `buildNavItems()` resolved. Plugin items stay
+ * interleaved where their `position` placed them; the `plugin` flag marks which
+ * entries came from a plugin manifest instead of regrouping them into a tail.
+ */
+export function partitionSidebarNav(
   builtIn: NavItem[],
   manifests: PluginManifest[],
-): { coreItems: NavItem[]; pluginItems: NavItem[] } {
-  const merged = buildNavItems(builtIn, manifests);
-  const builtinPaths = new Set(builtIn.map((i) => i.path));
-  const coreItems: NavItem[] = [];
-  const pluginItems: NavItem[] = [];
-  for (const item of merged) {
-    if (builtinPaths.has(item.path)) coreItems.push(item);
-    else pluginItems.push(item);
-  }
-  return { coreItems, pluginItems };
+): { items: NavItem[] } {
+  return { items: buildNavItems(builtIn, manifests) };
 }
 
 function buildRoutes(
@@ -370,12 +484,23 @@ function buildRoutes(
 const SIDEBAR_COLLAPSED_KEY = "hermes-sidebar-collapsed";
 
 export default function App() {
-  const { t } = useI18n();
+  const { t, setLocale } = useI18n();
   const { pathname } = useLocation();
   const { profile } = useProfileScope();
   const { manifests, loading: pluginsLoading } = usePlugins(profile);
   const { theme } = useTheme();
+  const brand = hasBrand(theme);
+  useBrandFavicon(theme);
+  useEffect(() => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem("hermes-locale");
+    } catch { /* localStorage may be unavailable in private browsing */ }
+    const l = brandLocaleDefault(brand, stored);
+    if (l) setLocale(l);
+  }, [brand, setLocale]);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [advancedNavOpen, setAdvancedNavOpen] = useState(false);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
   const [collapsed, setCollapsed] = useState(() => {
@@ -398,6 +523,7 @@ export default function App() {
   const isDesktopCollapsed = collapsed && !isMobile;
   const tooltipWarmRef = useRef(0);
   const sidebarStatus = useSidebarStatus();
+  const perfil = perfilMenuFromStatus(sidebarStatus);
   const isDocsRoute = pathname === "/docs" || pathname === "/docs/";
   const normalizedPath = pathname.replace(/\/$/, "") || "/";
   const isChatRoute = normalizedPath === "/chat";
@@ -470,6 +596,12 @@ export default function App() {
     () => partitionSidebarNav(builtinNav, manifests),
     [builtinNav, manifests],
   );
+  const brandNav = useMemo(
+    () => partitionBrandNav(sidebarNav.items, perfil),
+    [sidebarNav, perfil],
+  );
+  const perfilBlocked = isPerfilBlocked(perfil, normalizedPath);
+  const showEmbeddedChat = embeddedChatVisible(embeddedChat, perfilBlocked);
   const routes = useMemo(
     () => buildRoutes(builtinRoutes, manifests),
     [builtinRoutes, manifests],
@@ -550,9 +682,13 @@ export default function App() {
           <Menu />
         </Button>
 
-        <Typography className="font-bold text-[0.95rem] leading-[0.95] tracking-[0.05em] text-midground">
-          {t.app.brand}
-        </Typography>
+        {brand ? (
+          <BrandMark variant="compact" />
+        ) : (
+          <Typography className="font-bold text-[0.95rem] leading-[0.95] tracking-[0.05em] text-midground">
+            {t.app.brand}
+          </Typography>
+        )}
       </header>
 
       {mobileOpen && (
@@ -612,11 +748,15 @@ export default function App() {
               >
                 <PluginSlot name="header-left" />
 
-                <Typography className="font-bold text-[1.125rem] leading-[0.95] tracking-[0.0525rem] text-midground uppercase">
-                  Hermes
-                  <br />
-                  Agent
-                </Typography>
+                {brand ? (
+                  <BrandMark />
+                ) : (
+                  <Typography className="font-bold text-[1.125rem] leading-[0.95] tracking-[0.0525rem] text-midground uppercase">
+                    Hermes
+                    <br />
+                    Agent
+                  </Typography>
+                )}
               </div>
 
               <Button
@@ -652,33 +792,41 @@ export default function App() {
               className="min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden border-t border-current/10 py-2"
               aria-label={t.app.navigation}
             >
-              <ul className="flex flex-col">
-                {sidebarNav.coreItems.map((item) => (
-                  <SidebarNavLink
-                    closeMobile={closeMobile}
-                    collapsed={isDesktopCollapsed}
-                    item={item}
-                    key={item.path}
-                    t={t}
-                    tooltipWarmRef={tooltipWarmRef}
-                  />
-                ))}
-              </ul>
-
-              <SidebarPluginNav
-                closeMobile={closeMobile}
-                collapsed={isDesktopCollapsed}
-                items={sidebarNav.pluginItems}
-                t={t}
-                tooltipWarmRef={tooltipWarmRef}
-              />
+              {brand ? (
+                <BrandNavBrand
+                  agenda={brandNav.agenda}
+                  closeMobile={closeMobile}
+                  collapsed={isDesktopCollapsed}
+                  gear={brandNav.gear}
+                  gearOpen={advancedNavOpen}
+                  onToggleGear={() => setAdvancedNavOpen((open) => !open)}
+                  top={brandNav.top}
+                  t={t}
+                  tooltipWarmRef={tooltipWarmRef}
+                />
+              ) : (
+                <ul className="flex flex-col">
+                  {sidebarNav.items.map((item) => (
+                    <SidebarNavLink
+                      closeMobile={closeMobile}
+                      collapsed={isDesktopCollapsed}
+                      item={item}
+                      key={item.path}
+                      t={t}
+                      tooltipWarmRef={tooltipWarmRef}
+                    />
+                  ))}
+                </ul>
+              )}
             </nav>
 
             <CockpitSidebarSlot layoutVariant={layoutVariant} />
 
-            <SidebarSystemActions
+            <PerfilFooter
+              brand={brand}
+              closeMobile={closeMobile}
               collapsed={isDesktopCollapsed}
-              onNavigate={closeMobile}
+              perfil={perfil}
               status={sidebarStatus}
               tooltipWarmRef={tooltipWarmRef}
             />
@@ -700,22 +848,12 @@ export default function App() {
                 )}
               >
                 <PluginSlot name="header-right" />
-
-                <SidebarIconWithTooltip
+                <SidebarHeaderTools
                   collapsed={isDesktopCollapsed}
-                  label={t.theme?.switchTheme ?? "Switch theme"}
+                  perfil={perfil}
+                  t={t}
                   tooltipWarmRef={tooltipWarmRef}
-                >
-                  <ThemeSwitcher collapsed={isDesktopCollapsed} dropUp />
-                </SidebarIconWithTooltip>
-
-                <SidebarIconWithTooltip
-                  collapsed={isDesktopCollapsed}
-                  label={t.language.switchTo}
-                  tooltipWarmRef={tooltipWarmRef}
-                >
-                  <LanguageSwitcher collapsed={isDesktopCollapsed} dropUp />
-                </SidebarIconWithTooltip>
+                />
               </div>
             </div>
 
@@ -751,23 +889,25 @@ export default function App() {
                     "min-h-0 flex flex-1 flex-col",
                 )}
               >
-                <ProfileKeyedRoutes>
-                  <Suspense fallback={<RouteFallback />}>
-                    <Routes>
-                      {routes.map(({ key, path, element }) => (
-                        <Route key={key} path={path} element={element} />
-                      ))}
-                      <Route
-                        path="*"
-                        element={
-                          <UnknownRouteFallback pluginsLoading={pluginsLoading} />
-                        }
-                      />
-                    </Routes>
-                  </Suspense>
-                </ProfileKeyedRoutes>
+                <PerfilRoutes blocked={perfilBlocked}>
+                  <ProfileKeyedRoutes>
+                    <Suspense fallback={<RouteFallback />}>
+                      <Routes>
+                        {routes.map(({ key, path, element }) => (
+                          <Route key={key} path={path} element={element} />
+                        ))}
+                        <Route
+                          path="*"
+                          element={
+                            <UnknownRouteFallback pluginsLoading={pluginsLoading} />
+                          }
+                        />
+                      </Routes>
+                    </Suspense>
+                  </ProfileKeyedRoutes>
+                </PerfilRoutes>
 
-                {embeddedChat &&
+                {showEmbeddedChat &&
                   !chatOverriddenByPlugin &&
                   (pluginsLoading ? (
                     isChatRoute ? (
@@ -822,20 +962,19 @@ function ProfileKeyedRoutes({ children }: { children: ReactNode }) {
   return <div key={profile || "__own__"} className="contents">{children}</div>;
 }
 
-function SidebarNavLink({
+export function SidebarNavLink({
   closeMobile,
   collapsed,
   item,
   tooltipWarmRef,
+  brand = false,
   t,
 }: SidebarNavLinkProps) {
-  const { path, label, labelKey, icon: Icon } = item;
+  const { path, icon: Icon } = item;
   const [hovered, setHovered] = useState(false);
   const [tooltipAnchor, setTooltipAnchor] = useState<HTMLElement | null>(null);
 
-  const navLabel = labelKey
-    ? ((t.app.nav as Record<string, string>)[labelKey] ?? label)
-    : label;
+  const navLabel = brandNavLabel(item, brand, t);
   const showTooltip = (event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
     setHovered(true);
     setTooltipAnchor(event.currentTarget);
@@ -861,11 +1000,15 @@ function SidebarNavLink({
           cn(
             "group/nav relative flex items-center gap-3",
             "px-5 py-2.5",
+            brand && "min-h-12",
             "font-sans text-display uppercase text-sm tracking-[0.12em]",
             "whitespace-nowrap transition-colors cursor-pointer",
-            "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-midground",
+            "focus-visible:outline-none focus-visible:ring-midground",
+            brand ? "focus-visible:ring-2" : "focus-visible:ring-1",
             isActive
-              ? "text-midground"
+              ? brand
+                ? "bg-primary text-primary-foreground"
+                : "text-midground"
               : "text-text-secondary hover:text-midground",
           )
         }
@@ -908,39 +1051,137 @@ function SidebarNavLink({
   );
 }
 
-function SidebarPluginNav({
-  items,
-  ...linkProps
-}: Omit<SidebarNavLinkProps, "item"> & { items: NavItem[] }) {
-  if (items.length === 0) return null;
+interface BrandNavBrandProps {
+  agenda: NavItem[];
+  closeMobile: () => void;
+  collapsed: boolean;
+  gear: NavItem[];
+  gearOpen: boolean;
+  onToggleGear: () => void;
+  top: NavItem[];
+  t: Translations;
+  tooltipWarmRef: TooltipWarmRef;
+}
+
+/** Brand-shell nav: top items, an agenda group and the admin gear group. */
+export function BrandNavBrand({
+  agenda,
+  closeMobile,
+  collapsed,
+  gear,
+  gearOpen,
+  onToggleGear,
+  top,
+  t,
+  tooltipWarmRef,
+}: BrandNavBrandProps) {
+  const renderItem = (item: NavItem) => (
+    <SidebarNavLink
+      brand
+      closeMobile={closeMobile}
+      collapsed={collapsed}
+      item={item}
+      key={item.path}
+      t={t}
+      tooltipWarmRef={tooltipWarmRef}
+    />
+  );
 
   return (
-    <div
-      aria-labelledby="hermes-sidebar-plugin-nav-heading"
-      className="flex flex-col border-t border-current/10 pb-2"
-      role="group"
-    >
-      <span
-        className={cn(
-          "px-5 pt-2.5 pb-1",
-          "font-sans text-display text-xs tracking-[0.12em] text-text-tertiary",
-          linkProps.collapsed && "lg:hidden",
-        )}
-        id="hermes-sidebar-plugin-nav-heading"
-      >
-        {linkProps.t.app.pluginNavSection}
-      </span>
+    <>
+      <ul className="flex flex-col">{top.map(renderItem)}</ul>
 
-      <ul className="flex flex-col">
-        {items.map((item) => (
-          <SidebarNavLink {...linkProps} item={item} key={item.path} />
-        ))}
-      </ul>
+      {agenda.length > 0 && (
+        <>
+          <div aria-hidden className="mx-5 my-1 border-t border-current/10" />
+          <ul className="flex flex-col">{agenda.map(renderItem)}</ul>
+        </>
+      )}
+
+      {gear.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-controls="bb-nav-gear"
+            aria-expanded={gearOpen}
+            data-brand-nav-group="gear"
+            onClick={onToggleGear}
+            className={cn(
+              "group/nav flex w-full items-center gap-3",
+              "px-5 py-2.5 min-h-12",
+              "font-sans text-display uppercase text-sm tracking-[0.12em]",
+              "text-text-secondary hover:text-midground transition-colors cursor-pointer",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-midground",
+            )}
+          >
+            <Settings aria-hidden className="h-3.5 w-3.5 shrink-0" />
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-left transition-opacity duration-300",
+                collapsed ? "lg:opacity-0" : "lg:opacity-100",
+              )}
+            >
+              Configurações
+            </span>
+            <ChevronDown
+              aria-hidden
+              className={cn(
+                "h-3.5 w-3.5 shrink-0 transition-transform duration-200",
+                gearOpen && "rotate-180",
+              )}
+            />
+          </button>
+
+          <ul id="bb-nav-gear" hidden={!gearOpen} className="flex flex-col">
+            {gear.map(renderItem)}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+function SidebarStatusSection({
+  collapsed,
+  showLabel,
+  status,
+  tooltipWarmRef,
+}: {
+  collapsed: boolean;
+  showLabel: boolean;
+  status: StatusResponse | null;
+  tooltipWarmRef: TooltipWarmRef;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="shrink-0 flex flex-col border-t border-current/10 py-1">
+      {showLabel && (
+        <span
+          className={cn(
+            "px-5 pt-0.5 pb-0.5",
+            "font-sans text-display text-xs tracking-[0.12em] text-text-tertiary",
+            collapsed && "lg:hidden",
+          )}
+        >
+          {t.app.system}
+        </span>
+      )}
+
+      <div className={cn(collapsed && "lg:hidden")}>
+        <SidebarStatusStrip status={status} />
+      </div>
+
+      <GatewayDot
+        collapsed={collapsed}
+        status={status}
+        tooltipWarmRef={tooltipWarmRef}
+      />
     </div>
   );
 }
 
 function SidebarSystemActions({
+  brand = false,
   collapsed,
   onNavigate,
   status,
@@ -1004,7 +1245,7 @@ function SidebarSystemActions({
       spin: true,
     },
   ];
-  if (canUpdateHermes) {
+  if (canUpdateHermes && !brand) {
     items.push({
       action: "update",
       icon: Download,
@@ -1045,28 +1286,13 @@ function SidebarSystemActions({
 
   return (
     <>
-    <div
-      className={cn(
-        "shrink-0 flex flex-col",
-        "border-t border-current/10",
-        "py-1",
-      )}
-    >
-      <span
-        className={cn(
-          "px-5 pt-0.5 pb-0.5",
-          "font-sans text-display text-xs tracking-[0.12em] text-text-tertiary",
-          collapsed && "lg:hidden",
-        )}
-      >
-        {t.app.system}
-      </span>
-
-      <div className={cn(collapsed && "lg:hidden")}>
-        <SidebarStatusStrip status={status} />
-      </div>
-
-      <GatewayDot collapsed={collapsed} status={status} tooltipWarmRef={tooltipWarmRef} />
+    <div className={cn("shrink-0 flex flex-col", "py-1")}>
+      <SidebarStatusSection
+        collapsed={collapsed}
+        showLabel
+        status={status}
+        tooltipWarmRef={tooltipWarmRef}
+      />
 
       <ul className="flex flex-col">
         {items.map((item) => (
@@ -1362,6 +1588,7 @@ interface NavItem {
   label: string;
   labelKey?: string;
   path: string;
+  plugin?: boolean;
 }
 
 interface SidebarIconWithTooltipProps {
@@ -1375,11 +1602,13 @@ interface SidebarNavLinkProps {
   closeMobile: () => void;
   collapsed: boolean;
   item: NavItem;
+  brand?: boolean;
   t: Translations;
   tooltipWarmRef: TooltipWarmRef;
 }
 
 interface SidebarSystemActionsProps {
+  brand?: boolean;
   collapsed: boolean;
   onNavigate: () => void;
   status: StatusResponse | null;
