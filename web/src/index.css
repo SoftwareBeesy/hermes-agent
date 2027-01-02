@@ -11,17 +11,23 @@
 /* ------------------------------------------------------------------ */
 /* Brand type. Oswald (headings, badges) and Mona Sans (body) load     */
 /* from Google Fonts via index.html and fall back to the system sans   */
-/* when it is unreachable. No design-system face is served.            */
+/* when it is unreachable. Mondwest is the one DS face kept, served    */
+/* from public/fonts.                                                  */
 /* ------------------------------------------------------------------ */
+@font-face {
+  font-family: 'Mondwest';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/Mondwest-Regular.woff2') format('woff2');
+}
 
 /* After the DS `globals.css` import, so these win the cascade: every
-   Rules-family and Mondwest consumer (page headers, DS dialog and card
-   titles, badges, `font-mondwest` labels) renders Oswald through the
-   existing tokens. */
+   Rules-family consumer (page headers, DS dialog and card titles, badges)
+   renders Oswald through the existing tokens. */
 :root {
   --font-rules-compressed: 'Oswald', var(--theme-font-sans);
   --font-rules-expanded: 'Oswald', var(--theme-font-sans);
-  --font-mondwest: 'Oswald', var(--theme-font-sans);
 }
 
 /* ------------------------------------------------------------------ */
@@ -98,6 +104,16 @@
      these as `--series-input-token` / `--series-output-token`. */
   --series-input-token: #ffe6cb;
   --series-output-token: #34d399;
+
+  /* Paleta do badge de atenção para temas que não definem a sua.
+     O customCSS de um tema escreve estas variáveis inline em <html> e vence
+     (inline > :root). Um par só para os dois temas padrão, de propósito: o
+     --color-warning claro (#ffbd38) é cor de superfície, não serve de texto;
+     este par é AA sobre o próprio fundo opaco em qualquer tema padrão. */
+  --bb-warning: #F2B35B;
+  --bb-warning-bg: #33240C;
+  --bb-danger: #F28B8B;
+  --bb-danger-bg: #3A1717;
 }
 
 /* Theme tokens cascade into the document root so every descendant inherits

@@ -173,4 +173,16 @@ def build_profile_parser(subparsers, *, cmd_profile: Callable) -> None:
         "info", help="Show a profile's distribution manifest (version, requirements, source)")
     profile_info.add_argument("profile_name", help="Profile to inspect")
 
+    # ---------- Sections (pasta × Escopo do SOUL) ----------
+    profile_sections = profile_subparsers.add_parser(
+        "sections", help="List/fix the folder filed from each profile's SOUL scope")
+    sections_subparsers = profile_sections.add_subparsers(dest="sections_action")
+    sections_check = sections_subparsers.add_parser(
+        "check", help="Report profiles whose folder diverges from the scope in SOUL.md")
+    sections_check.add_argument(
+        "--json", action="store_true", help="Print the divergences as JSON (fleet checker)")
+    sections_check.add_argument(
+        "--fix", action="store_true",
+        help="File the missing/legacy folders (never overwrites a manually chosen folder)")
+
     profile_parser.set_defaults(func=cmd_profile)

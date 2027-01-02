@@ -1,6 +1,15 @@
 // The desktop product identity — THE single source for every name-shaped
-// value a variant owns. HERMES_DESKTOP_VARIANT=light builds "Hermes
-// Light", the remote-only client; everything else is full "Hermes".
+// value a variant owns.
+//
+// bee.bot is the Beesy product: the default variant is the one we ship, and it
+// is the only variant that carries the bee.bot brand. `light` (remote-only
+// client) and `bundled` (payload-carrying release artifact) are internal build
+// targets inherited from upstream Nous Research: they are not published as
+// bee.bot and keep the upstream Hermes identity on purpose, because their
+// appId, update feed and MSIX identity belong to that release line. Renaming
+// them would break updates of existing installs without any product gain.
+// `store` is a packaging identity layered on `bundled` (same app, MSIX re-signed
+// on submission).
 //
 // Consumed at build time by electron-builder.config.cjs (packaging
 // identity). electron/product-identity.ts is the typed runtime accessor.
@@ -8,8 +17,12 @@
 /// <reference types="node" />
 'use strict'
 
+/** @type {Record<string, { display: string, kebab: string, pascal: string, appId?: string }>} */
 const variants = {
-  '': { display: 'Hermes', kebab: 'hermes', pascal: 'Hermes' },
+  // pascal stays 'Hermes' so the installed app keeps its hermes userData
+  // (~/.config/Hermes, bots/sessions); renaming the folder needs a migration.
+  '': { display: 'bee.bot', kebab: 'beebot', pascal: 'Hermes', appId: 'br.com.beesy.beebot' },
+  // internal/upstream identity — not the bee.bot product (see header)
   light: {
     display: 'Hermes Light',
     kebab: 'hermes-light',
@@ -34,6 +47,9 @@ if (!['', 'light', 'bundled', 'store'].includes(variant)) {
 const store = variant === 'store'
 const light = variant === 'light'
 const name = variants[store ? 'bundled' : (variant || '')]
+// The default (bee.bot) variant carries its own reverse-DNS appId; the legacy
+// light/bundled variants keep theirs so existing installs still update.
+const appIdBase = name.appId ?? `com.nousresearch.${name.kebab}`
 
 // The electron-updater feed channel this build PUBLISHES to. A canary
 // tag (canary.YYYYMMDDTHHMMSSZ-vX.Y.Z) writes canary.yml / light-canary.yml;
@@ -73,7 +89,7 @@ const identity = {
   store,
   light,
   displayName,
-  appId: `com.nousresearch.${name.kebab}${kebabSuffix}`,
+  appId: `${appIdBase}${kebabSuffix}`,
   // Store and commit builds do not publish a release feed.
   channel: store || buildCommit ? null : light ? (canary ? 'light-canary' : 'light') : (canary ? 'canary' : 'latest'),
   appNamePascal: `${name.pascal}${pascalSuffix}`,
@@ -90,7 +106,7 @@ const identity = {
           // can never pass for a stable Partner Center submission.
           identityName: canary ? 'NousResearchInc.HermesAgentCanary' : 'NousResearchInc.HermesAgent',
           publisher: 'CN=EE6D86E4-606F-4E38-B940-AD7248C9D519',
-          publisherDisplayName: 'Nous Research Inc.'
+          publisherDisplayName: 'Beesy'
         }
       }
     : {})

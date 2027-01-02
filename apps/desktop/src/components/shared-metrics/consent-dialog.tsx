@@ -2,7 +2,6 @@ import { useStore } from '@nanostores/react'
 import { useEffect, useId, useMemo, useState } from 'react'
 
 import { $apiRequestScope } from '@/api/client'
-import { UsageStatsDialog } from '@/app/discovery/usage-stats-dialog'
 import { DocsLink } from '@/components/onboarding/flow'
 import { Button } from '@/components/ui/button'
 import {
@@ -26,14 +25,12 @@ import {
   $sharedMetricsConsent,
   $sharedMetricsDetailsOpen,
   answerSharedMetricsOffer,
-  closeSharedMetricsDetails,
   readSharedMetricsConsent,
   SHARED_METRICS_DOCS_URL,
   type SharedMetricsChoice,
   sharedMetricsOfferPending,
   sharedMetricsProfileRequester
 } from '@/store/shared-metrics'
-import { usePortalShell } from '@/store/shell-variant'
 
 interface SharedMetricsConsentDialogProps {
   /** The focused gateway is open. */
@@ -47,13 +44,13 @@ const CHOICE_ORDER: readonly SharedMetricsChoice[] = ['share', 'off']
 /**
  * Owner of the one-time shared-metrics question, the Desktop twin of `hermes
  * setup`'s Shared Metrics section. It reads the focused profile's answer once
- * first-run onboarding is out of the way; an unanswered profile gets an OFFER in
- * the composer status stack (`SharedMetricsConsentStrip`), never a modal — a
- * healthy install opens straight to chat. An answer given in the CLI (or here,
- * or in Settings) is the same config keys, so nobody is asked twice. This host
- * also paints the "What is collected" details the strip opens on request:
- * two equal choices, neither preselected or focused, and closing it decides
- * nothing (the strip stays until answered).
+ * first-run onboarding is out of the way. The telemetry card that used to offer
+ * this question in the composer status stack was removed in SOBRASV1, so this
+ * dialog currently has NO mount point in production — only its own test renders
+ * it. It stays because the work card that authorizes this change has a
+ * two-component-file radius, and removing the dialog itself is recorded as a
+ * follow-up in the SOBRASV1 receipt. An answer given in the CLI (or here, or in
+ * Settings) is the same config keys, so nobody is asked twice.
  */
 export function SharedMetricsConsentDialog({ enabled, profile: fallbackProfile }: SharedMetricsConsentDialogProps) {
   const scope = useStore($apiRequestScope)
@@ -77,7 +74,6 @@ function SharedMetricsConsentDialogForOwner({ connectionId, enabled, profile }: 
   const detailsOpen = useStore($sharedMetricsDetailsOpen)
   const [expanded, setExpanded] = useState(true)
   const [saving, setSaving] = useState(false)
-  const portal = usePortalShell()
 
   const scopedRequest = useMemo(
     () => sharedMetricsProfileRequester(
@@ -135,13 +131,6 @@ function SharedMetricsConsentDialogForOwner({ connectionId, enabled, profile }: 
     } finally {
       setSaving(false)
     }
-  }
-
-  // The redesign asks in the chat sidebar and explains in its own short dialog; the rules above hold.
-  if (portal) {
-    const reask = consent?.reask === true
-
-    return <UsageStatsDialog choose={choose} onClose={closeSharedMetricsDetails} reask={reask} saving={saving} />
   }
 
   return (

@@ -24,10 +24,10 @@ export const enDelegationRouting: DelegationRoutingTranslations = {
   modeFailed: 'Could not change subagent routing',
   loadFailed: 'Could not load subagent routing',
   blockedPill: 'Not running',
-  blockedDetail: 'This mode is saved, so Hermes refuses every subagent instead of quietly using Default.',
+  blockedDetail: 'This mode is saved, so the bot refuses every subagent instead of quietly using Default.',
   blockedMissing: 'Subagents will not start until Advanced Delegation is installed.',
   blockedDisabled: 'Subagents will not start until Advanced Delegation is turned on for this profile.',
-  blockedNotLoaded: 'Subagents will not start until Hermes loads Advanced Delegation. Restart Hermes to finish.',
+  blockedNotLoaded: 'Subagents will not start until the bot loads Advanced Delegation. Restart the bot to finish.',
   blockedUnavailable: label => `Subagents will not start until ${label} can run here. Its plugin reports it cannot.`,
   blockedUnregistered: name =>
     `Subagents will not start until a plugin that provides “${name}” is installed and turned on.`,

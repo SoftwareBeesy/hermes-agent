@@ -2,7 +2,7 @@ import type { BackupTransferTranslations } from './types_backup_transfer'
 
 // Settings ▸ Backup & Transfer, composed by en.ts as `settings.backup`.
 export const enBackupTransfer: BackupTransferTranslations = {
-  intro: 'Save this agent to a file, or copy your agents into your Hermes Cloud machine.',
+  intro: 'Save this bot to a file, or copy your agents into your Hermes Cloud machine.',
   backupCommand: 'Back up this agent',
   transferCommand: 'Transfer to Hermes Cloud',
   backupTitle: 'Back up this agent',
@@ -17,7 +17,7 @@ export const enBackupTransfer: BackupTransferTranslations = {
   backupFailed: 'The backup did not finish',
   transferTitle: 'Transfer to Hermes Cloud',
   transferHelp:
-    'Copy your agents into your Hermes Cloud machine. They join the agents already there; nothing there is replaced, and nothing on this computer changes.',
+    'Copy your agents into your Hermes Cloud machine, where the bot runs them. They join the agents already there; nothing there is replaced, and nothing on this computer changes.',
   signInTitle: 'Sign in to Hermes Cloud',
   signInHelp: 'Use the Nous account your cloud agents belong to.',
   signIn: 'Sign in',
