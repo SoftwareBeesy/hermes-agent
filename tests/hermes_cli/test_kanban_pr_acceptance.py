@@ -741,6 +741,7 @@ def test_rebind_with_non_pr_published_pr_is_missing_not_typeerror(github):
         assert task.completion_contract == CLOSED_PR_URL
         assert _rebound_events(conn, tid) == []
     assert receipt["classification"] == "missing"
+    assert {"head_sha", "assignee", "gh_login", "gh_identity"} <= set(receipt)
     assert "published_pr" in receipt["detail"]
 
 
@@ -752,8 +753,10 @@ def test_rebind_guard_refuses_non_pr_published_pr_before_any_read(github):
     """The guard is only reachable by a direct call: the public path filters first.
 
     Proves a non-PR ``published_pr`` becomes a ``missing`` refusal without any
-    ``gh`` read. Deleting the guard turns this test red: the following comparison's
-    ``TypeError`` falls into the ``except`` and the classification becomes ``infra``.
+    ``gh`` read of the PR. The refusal receipt stamps identity (one ``GET /user``),
+    but no read touches the contract PR. Deleting the guard turns this test red: the
+    following comparison's ``TypeError`` falls into the ``except`` and the
+    classification becomes ``infra``.
     """
     from hermes_cli.kanban_pr_acceptance_store import _rebind_dead_contract, _snapshot
 
@@ -768,9 +771,10 @@ def test_rebind_guard_refuses_non_pr_published_pr_before_any_read(github):
         assert receipt["ok"] is False
         assert receipt["classification"] == "missing"
         assert "not a GitHub PR URL" in receipt["detail"]
+        assert {"head_sha", "assignee", "gh_login", "gh_identity"} <= set(receipt)
         assert kb.get_task(conn, tid).completion_contract == CLOSED_PR_URL
         assert _rebound_events(conn, tid) == []
-    assert github["requests"] == []
+    assert github["requests"] == ["/user"]  # identity stamp only; the contract PR is never read
 
 
 @pytest.mark.platforms("linux")

@@ -8,19 +8,16 @@ from hermes_cli.kanban_pr_acceptance import (
     _PR,
     _GateAuthError,
     _assignee_profile_home,
+    acceptance_receipt,
     collect_acceptance,
     fault_receipt,
     pr_state,
+    stamp_identity,
 )
 
 _REBIND_RECOVERY = (
     "Point metadata.published_pr at the same-repository PR that carries the deliverable "
     "and passes the gate, then retry completion."
-)
-
-_DEFAULT_RECOVERY = (
-    "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
-    "Use kanban_block if human input is needed; receipts remain on the task event log."
 )
 
 
@@ -29,15 +26,16 @@ def _snapshot(conn, task_id):
     return tuple(row) if row else None
 
 
-def _refusal(published_pr, detail):
-    return {"ok": False, "classification": "missing", "pr_url": published_pr,
-            "detail": detail, "checks": [], "recovery": _REBIND_RECOVERY}
+def _refusal(published_pr, detail, assignee):
+    receipt = stamp_identity(acceptance_receipt(published_pr, assignee,
+                                                recovery=_REBIND_RECOVERY), assignee)
+    receipt["detail"] = detail
+    return receipt
 
 
-def _record_receipt(published_pr):
-    """Failed-read receipt skeleton, identical to ``collect_acceptance``'s."""
-    return {"ok": False, "classification": "missing", "head_sha": None,
-            "pr_url": published_pr, "checks": [], "recovery": _DEFAULT_RECOVERY}
+def _fault_receipt(published_pr, assignee, exc):
+    return fault_receipt(
+        stamp_identity(acceptance_receipt(published_pr, assignee), assignee), exc, assignee)
 
 
 def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assignee):
@@ -68,6 +66,7 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
                 published_pr,
                 f"metadata.published_pr is not a GitHub PR URL: {published_pr!r}; it must be "
                 "the exact same-repository PR URL that carries the deliverable.",
+                assignee,
             )
         if contract_match[1] != candidate_match[1]:
             return snapshot, _refusal(
@@ -75,6 +74,7 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
                 f"metadata.published_pr is in {candidate_match[1]}, a different repository than the "
                 f"completion contract ({contract_match[1]}); a contract is never rebound across "
                 "repositories.",
+                assignee,
             )
         state = pr_state(contract, profile_home=_assignee_profile_home(assignee))
         if not (state["state"] == "CLOSED" and state["merged"] is False):
@@ -82,6 +82,7 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
                 published_pr,
                 f"The completion contract PR is {state['state']}, not closed without merge; a live "
                 "or merged contract is never rebound.",
+                assignee,
             )
         candidate = collect_acceptance(published_pr, published_pr, assignee=assignee)
         if candidate.get("ok") is not True:
@@ -90,13 +91,14 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
                 f"metadata.published_pr is not green (acceptance classification "
                 f"{candidate.get('classification')!r}); the gate rebinds only to a successor it "
                 "measures green.",
+                assignee,
             )
     except _GateAuthError as exc:
-        return snapshot, fault_receipt(_record_receipt(published_pr), exc, assignee)
+        return snapshot, _fault_receipt(published_pr, assignee, exc)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError,
             RuntimeError, ImportError):
         # Never persist gh stderr (credentials/host); the infra receipt is actionable.
-        return snapshot, fault_receipt(_record_receipt(published_pr), None, assignee)
+        return snapshot, _fault_receipt(published_pr, assignee, None)
     # Below this line the only subsystem is local SQLite: a write failure is not a
     # GitHub receipt. write_txn rolls the rebind back and the error propagates, so the
     # card keeps its contract and no event — never an ``infra`` that blames ``gh``.
@@ -108,6 +110,7 @@ def _rebind_dead_contract(conn, task_id, snapshot, contract, published_pr, assig
         return snapshot, _refusal(
             published_pr,
             "This card already has a contract_rebound event; at most one sanctioned rebind per card.",
+            assignee,
         )
     from hermes_cli.kanban_db import _append_event
 
