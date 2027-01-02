@@ -31,6 +31,9 @@ export interface KanbanTask {
    *  `transient`; null for legacy/un-typed blocks). Kept across unblock, so
    *  render it as CURRENT only while status is `blocked`. */
   block_kind?: null | string
+  /** Unix seconds of the CURRENT block event (`kind='blocked'`), stamped by the
+   *  board payload only while status is `blocked`. Absent on older backends. */
+  blocked_at?: null | number
   /** Unblock-loop counter — how many times this task re-blocked for the same
    *  reason after a human unblock. 0/absent on legacy payloads. */
   block_recurrences?: number
@@ -49,6 +52,10 @@ export interface KanbanBoard {
   now: number
   /** Set when the gateway answered with drawn fields only (`body` is then a preview). */
   cards?: 'compact'
+  /** Parent id → ordered child ids, straight from `task_links`. Absent on
+   *  backends before the ongoing pane (the pane then treats every card as
+   *  loose) and empty on a board with no links. */
+  links?: Record<string, string[]>
 }
 
 /** `GET /stats`: the counts the status bar reads (archived cards excluded). */
