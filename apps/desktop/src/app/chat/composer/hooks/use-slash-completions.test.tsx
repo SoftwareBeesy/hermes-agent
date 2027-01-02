@@ -3,6 +3,9 @@ import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { HermesGateway } from '@/hermes'
+import { I18nProvider } from '@/i18n'
+import { en } from '@/i18n/en'
+import { fr } from '@/i18n/fr'
 import { queryClient } from '@/lib/query-client'
 import { invalidateSlashCompletions } from '@/lib/slash-completion-cache'
 
@@ -38,20 +41,58 @@ const RANKED_CATALOG = {
   }
 }
 
+// A profile that has the four native commands the curated menu relies on.
+const MENU_CATALOG = {
+  categories: [
+    {
+      name: 'Session',
+      pairs: [
+        ['/new', 'Start a new session'],
+        ['/btw', 'Ask a side question'],
+        ['/stop', 'Stop the active turn'],
+        ['/compress', 'Compress context']
+      ]
+    }
+  ],
+  pairs: [
+    ['/new', 'Start a new session'],
+    ['/btw', 'Ask a side question'],
+    ['/stop', 'Stop the active turn'],
+    ['/compress', 'Compress context']
+  ]
+}
+
+const CURATED_MENU = [
+  ['/premium', 'Premium'],
+  ['/deliberar', 'Debate entre modelos'],
+  ['/btw', 'Pergunta rápida'],
+  ['/stop', 'Para o bot'],
+  ['/compress', 'Resume a conversa'],
+  ['/new', 'Conversa nova']
+]
+
 const commandsOf = (items: readonly Unstable_TriggerItem[]) =>
   items.map(item => (item.metadata as { command?: string })?.command)
 
-function harness(gateway: HermesGateway, options: { profile?: string } = {}) {
+const groupsOf = (items: readonly Unstable_TriggerItem[]) =>
+  new Set(items.map(item => (item.metadata as { group?: string })?.group))
+
+function harness(gateway: HermesGateway, options: { locale?: string; profile?: string } = {}) {
   const api: { search?: (query: string) => readonly Unstable_TriggerItem[] } = {}
+  const { locale, profile } = options
 
   function Probe() {
-    const { adapter } = useSlashCompletions({ gateway, ...options })
+    const { adapter } = useSlashCompletions({ gateway, profile })
     api.search = adapter?.search
 
     return null
   }
 
-  render(<Probe />)
+  render(
+    <I18nProvider configClient={null} initialLocale={locale}>
+      <Probe />
+    </I18nProvider>
+  )
 
   return api as { search: (query: string) => readonly Unstable_TriggerItem[] }
 }
@@ -186,5 +227,112 @@ describe('useSlashCompletions', () => {
     expect(groupOf('/refine')).toBe('Commands')
     expect(groupOf('/compress')).toBe('Commands')
     expect(groupOf('/docx')).toBe('Skills')
+  })
+
+  // A curated `desktop.slash_menu` replaces the whole bare-`/` list: exactly its
+  // rows, in file order, under one header, with the config descriptions — but
+  // only rows this profile's catalog actually offers. Here `/premium` and
+  // `/deliberar` exist (skills installed), and a row naming a command the
+  // profile lacks (`/fantasma`) is dropped rather than shown disabled.
+  it('shows a curated menu row only when the profile has that command', async () => {
+    const menu = [...CURATED_MENU, ['/fantasma', 'Não existe']]
+
+    const request = vi.fn().mockResolvedValue({
+      ...MENU_CATALOG,
+      pairs: [...MENU_CATALOG.pairs, ['/premium', 'Premium skill'], ['/deliberar', 'Debate skill']],
+      menu
+    })
+
+    const api = harness({ request } as unknown as HermesGateway)
+
+    const items = await completions(api, '')
+
+    expect(commandsOf(items)).toEqual(CURATED_MENU.map(([command]) => command))
+    expect(groupsOf(items)).toEqual(new Set([en.commandCenter.commands]))
+    expect((items[0].metadata as { meta?: string })?.meta).toBe('Premium')
+  })
+
+  // O cabeçalho do grupo é a chave i18n da paleta, não um literal: sob `fr` ele
+  // acompanha o locale, o que um texto fixo não faria.
+  it('localizes the curated menu header instead of a hardcoded literal', async () => {
+    const request = vi.fn().mockResolvedValue({ ...MENU_CATALOG, menu: CURATED_MENU })
+    const api = harness({ request } as unknown as HermesGateway, { locale: 'fr' })
+
+    const items = await completions(api, '')
+
+    expect(commandsOf(items).length).toBeGreaterThan(0)
+    expect(fr.commandCenter.commands).not.toBe(en.commandCenter.commands)
+    expect(groupsOf(items)).toEqual(new Set([fr.commandCenter.commands]))
+  })
+
+  // The bug behind D-105: a bot without the `premium` skill must never offer
+  // `/premium` (or `/deliberar`), because picking it would do nothing. The
+  // native rows the profile does have stay exactly where the config put them.
+  it('drops curated rows the profile lacks and keeps the ones it has', async () => {
+    const request = vi.fn().mockResolvedValue({ ...MENU_CATALOG, menu: CURATED_MENU })
+    const api = harness({ request } as unknown as HermesGateway)
+
+    const items = await completions(api, '')
+
+    expect(commandsOf(items)).toEqual(['/btw', '/stop', '/compress', '/new'])
+    expect(commandsOf(items)).not.toContain('/premium')
+    expect(commandsOf(items)).not.toContain('/deliberar')
+    expect(groupsOf(items)).toEqual(new Set([en.commandCenter.commands]))
+  })
+
+  // If every curated row is missing here, the popover must not turn into an
+  // empty headed menu — it falls back to today's full catalog.
+  it('falls back to the full catalog when no curated row exists in the profile', async () => {
+    const request = vi.fn().mockResolvedValue({
+      ...MENU_CATALOG,
+      menu: [
+        ['/premium', 'Premium'],
+        ['/deliberar', 'Debate entre modelos']
+      ]
+    })
+
+    const api = harness({ request } as unknown as HermesGateway)
+
+    const items = await completions(api, '')
+
+    expect(commandsOf(items)).toEqual(['/new', '/btw', '/stop', '/compress'])
+    expect((items[0].metadata as { group?: string })?.group).toBe('Session')
+  })
+
+  // An alias of the same command counts as present: the catalog lists the skill
+  // only under `/premium-pro` (canonical `/premium`), and the menu row for
+  // `/premium` still matches.
+  it('matches a curated row through a catalog alias', async () => {
+    const request = vi.fn().mockResolvedValue({
+      ...MENU_CATALOG,
+      canon: { '/premium-pro': '/premium' },
+      pairs: [...MENU_CATALOG.pairs, ['/premium-pro', 'Premium via alias']],
+      menu: [
+        ['/premium', 'Premium'],
+        ['/deliberar', 'Debate entre modelos']
+      ]
+    })
+
+    const api = harness({ request } as unknown as HermesGateway)
+
+    expect(commandsOf(await completions(api, ''))).toEqual(['/premium'])
+  })
+
+  // Typing stays a search over the full backend list: an unlisted command still
+  // completes even when a curated menu owns the bare `/`.
+  it('still finds an unlisted command by typing when a curated menu exists', async () => {
+    const request = vi
+      .fn()
+      .mockImplementation((method: string) =>
+        Promise.resolve(
+          method === 'commands.catalog'
+            ? { ...CATALOG, menu: [['/premium', 'Premium']] }
+            : { items: [{ text: '/resume', display: '/resume', kind: 'command', meta: 'Resume a session' }] }
+        )
+      )
+
+    const api = harness({ request } as unknown as HermesGateway)
+
+    expect(commandsOf(await completions(api, 'res'))).toContain('/resume')
   })
 })

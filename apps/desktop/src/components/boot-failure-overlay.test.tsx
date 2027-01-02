@@ -25,7 +25,7 @@ vi.mock('@/store/notifications', async importOriginal => ({
 
 function failBoot() {
   $desktopBoot.set({
-    error: 'Could not connect to Hermes gateway',
+    error: 'Could not connect to bee.bot gateway',
     fakeMode: false,
     message: 'boot failed',
     phase: 'renderer.error',

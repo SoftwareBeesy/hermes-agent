@@ -84,6 +84,11 @@ export function shouldApplyPostBootProgressError(error: string | null | undefine
 // relay's 4513/4514 close (which carries the host gateway's reason) or the mint failed. They name the
 // gateway, so no SSH reachability or generic SSH sentence may replace them.
 const GATEWAY_SOCKET_FAILURES = [
+  'bee.bot gateway protocol readiness',
+  'bee.bot gateway connection closed',
+  'bee.bot gateway is not connected',
+  'bee.bot gateway request timed out',
+  'could not connect to bee.bot gateway',
   'hermes gateway protocol readiness',
   'hermes gateway connection closed',
   'hermes gateway is not connected',

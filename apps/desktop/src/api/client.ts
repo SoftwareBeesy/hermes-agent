@@ -682,7 +682,7 @@ export class HermesGateway extends JsonRpcGatewayClient {
 
       if (generation === this.connectionGeneration) {
         const detail = error instanceof Error ? `: ${errorKind(error)}` : ''
-        this.invalidate('Hermes gateway protocol negotiation failed', `protocol negotiation failed${detail}`)
+        this.invalidate('bee.bot gateway protocol negotiation failed', `protocol negotiation failed${detail}`)
       }
 
       throw error
@@ -1169,7 +1169,7 @@ export class HermesGateway extends JsonRpcGatewayClient {
 
   private requireConnectionGeneration(generation: number): void {
     if (generation !== this.connectionGeneration) {
-      throw new GatewayTransportError('connection_changed', 'Hermes gateway connection changed; reopen the session')
+      throw new GatewayTransportError('connection_changed', 'bee.bot gateway connection changed; reopen the session')
     }
   }
 
@@ -1378,8 +1378,8 @@ export class HermesGateway extends JsonRpcGatewayClient {
     super({
       ...options,
       replySurface: 'desktop',
-      closedErrorMessage: 'Hermes gateway connection closed',
-      connectErrorMessage: 'Could not connect to Hermes gateway',
+      closedErrorMessage: 'bee.bot gateway connection closed',
+      connectErrorMessage: 'Could not connect to bee.bot gateway',
       createRequestId: nextId => nextId,
       notConnectedErrorMessage: GATEWAY_NOT_CONNECTED_MESSAGE,
       // The channel already answered -32603; surface the crash in devtools like the dial-failure sink.
@@ -1398,7 +1398,7 @@ export class HermesGateway extends JsonRpcGatewayClient {
         console.error(`[gateway] error frame with no request id (code ${error.code ?? 'none'}): ${error.message}`),
       // The channel already answered -32601; note the missing registry in devtools.
       onUnhandledRequest: request =>
-        console.warn(`[gateway] Hermes Desktop has no server-request registry for ${request.method} (${request.id})`),
+        console.warn(`[gateway] bee.bot has no server-request registry for ${request.method} (${request.id})`),
       requestTimeoutMs: DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS,
       socketFactory: openGatewaySocket
     })

@@ -19,7 +19,6 @@ vi.mock('@/hermes', async importOriginal => ({
 }))
 
 import { $pluginDecisions, $pluginRecords, dropPlugin, patchPlugin, publishPlugin } from '@/contrib/plugins-store'
-import { en } from '@/i18n/en'
 import { queryClient } from '@/lib/query-client'
 import { $notifications } from '@/store/notifications'
 import {
@@ -114,7 +113,7 @@ describe('A reviewed catalog pick', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Blender' })
     expect(within(dialog).getByText('Verified')).toBeTruthy()
     expect(within(dialog).getByText(BLENDER.summary)).toBeTruthy()
-    expect(within(dialog).getByText('Reviewed by Nous. Installs for Hermes and turns on right away.')).toBeTruthy()
+    expect(within(dialog).getByText('Reviewed by Beesy. Installs for Hermes and turns on right away.')).toBeTruthy()
     expect(within(dialog).queryByText(BLENDER.repo)).toBeNull()
     expect(within(dialog).queryByRole('combobox')).toBeNull()
     expect(within(dialog).queryByRole('checkbox')).toBeNull()
@@ -124,8 +123,8 @@ describe('A reviewed catalog pick', () => {
 
     expect(within(dialog).getByText(BLENDER.repo)).toBeTruthy()
     expect(within(dialog).getByText('Reviewed pin abec9e82')).toBeTruthy()
-    expect(await within(dialog).findByText('Agent plugin · blender')).toBeTruthy()
-    expect(within(dialog).getByRole('combobox', { name: en.settings.plugins.installModal.profileLabel })).toBeTruthy()
+    expect(await within(dialog).findByText('Bot plugin · blender')).toBeTruthy()
+    expect(within(dialog).getByRole('combobox', { name: 'Install for profile' })).toBeTruthy()
     // Contents are read-only: the package decides its halves, not a checklist.
     expect(within(dialog).queryByRole('checkbox')).toBeNull()
   })
@@ -310,10 +309,10 @@ describe('A reviewed catalog pick', () => {
     renderFlow()
     act(() => openPluginInstallRequest(BLENDER))
     fireEvent.click(await screen.findByRole('button', { name: 'Advanced' }))
-    fireEvent.click(screen.getByRole('combobox', { name: en.settings.plugins.installModal.profileLabel }))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Install for profile' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Research Bot' }))
 
-    expect(screen.getByText('Reviewed by Nous. Installs for Research Bot and turns on right away.')).toBeTruthy()
+    expect(screen.getByText('Reviewed by Beesy. Installs for Research Bot and turns on right away.')).toBeTruthy()
     fireEvent.click(installButton())
 
     await waitFor(() => expect(installCalls()[0]?.[1]).toMatchObject({ catalog_name: 'blender', profile: 'research' }))
@@ -476,7 +475,7 @@ describe('A raw git URL', () => {
     renderFlow()
     act(() => openPluginInstallRequest({ repo: 'https://github.com/example/plugin', legacyHint: 'desktop' }))
     expect(await screen.findByText(/^Desktop UI/)).toBeTruthy()
-    expect(screen.queryByText(/^Agent plugin/)).toBeNull()
+    expect(screen.queryByText(/^Bot plugin/)).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.queryByRole('textbox', { name: 'Repository' })).toBeNull()
     expect(probePluginRepo).toHaveBeenCalledTimes(1)
@@ -716,7 +715,7 @@ describe('Unified package desktop half on a local backend', () => {
 
     expect(await screen.findByText(reason)).toBeTruthy()
     const toasts = $notifications.get().map(n => n.message)
-    expect(toasts).toContain('Agent plugin pkg installed')
+    expect(toasts).toContain('Bot plugin pkg installed')
     expect(toasts).not.toContain('Desktop plugin pkg installed')
     expect(installDesktopPlugin).not.toHaveBeenCalled()
   })

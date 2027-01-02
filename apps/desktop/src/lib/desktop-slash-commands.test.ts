@@ -288,6 +288,28 @@ describe('desktop slash command curation', () => {
     expect(filtered.skill_count).toBe(1)
   })
 
+  it('preserves the curated slash menu without disturbing pairs or skill_count', () => {
+    const base = {
+      pairs: [
+        ['/new', 'Start a new session'],
+        ['/ship-it', 'Run release checklist']
+      ] as [string, string][],
+      skill_count: 5
+    }
+    const menu = [
+      ['/premium', 'Premium'],
+      ['/btw', 'Quick question']
+    ]
+
+    const withoutMenu = filterDesktopCommandsCatalog(base)
+    const withMenu = filterDesktopCommandsCatalog({ ...base, menu })
+
+    expect(withMenu.menu).toEqual(menu)
+    // The curated menu changes nothing about the searchable catalog.
+    expect(withMenu.pairs).toEqual(withoutMenu.pairs)
+    expect(withMenu.skill_count).toEqual(withoutMenu.skill_count)
+  })
+
   it('builds /skin completions from desktop themes', () => {
     const completions = desktopSkinSlashCompletions(
       [

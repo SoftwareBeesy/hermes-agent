@@ -72,6 +72,14 @@ export interface Translations {
     pluginNotRegistered: string;
   };
 
+  // Bot attention badges (optional so untranslated locales fall back to English).
+  attention?: {
+    waiting: string;
+    failed: string;
+    waitingShort?: string;
+    failedShort?: string;
+  };
+
   // ── App shell ──
   app: {
     brand: string;
