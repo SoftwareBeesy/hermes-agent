@@ -38,6 +38,12 @@ import { useBots } from './i18n'
 import { RosterSectionHeader } from './roster-sections'
 import { $draggingBot, BOT_DRAG_MIME } from './user-sections'
 
+// v1 label: a named section reads "Suíte · <name>", its leftover bucket reads
+// "No suite" (i18n `sections.unassigned`). The prefix is a brand literal, not
+// a translatable key — `sections` is parity-checked across every locale bundle
+// and a new key here would force all of them to translate it.
+const SUITE_PREFIX = 'Suíte · '
+
 // ── name dialog ──────────────────────────────────────────────────────────────
 
 /** Agents-directory wording for the create flow; the plugin's own panes omit it. */
@@ -243,7 +249,7 @@ export function UserSectionHeader({
             collapsed={collapsed}
             count={count}
             icon="folder"
-            label={name}
+            label={`${SUITE_PREFIX}${name}`}
             onDoubleClick={onRename}
             onToggle={onToggle}
             tip={b.sections.headingTip}

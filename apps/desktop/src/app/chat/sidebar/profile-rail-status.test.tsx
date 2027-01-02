@@ -113,8 +113,12 @@ afterEach(() => {
   $unreadFinishedMarkers.set({})
 })
 
+function openRailMenu() {
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Profiles' }), { button: 0, ctrlKey: false })
+}
+
 describe('ProfileRail per-profile status (#91710)', () => {
-  it('marks an inactive profile square unread and names the count accessibly', () => {
+  it('marks an inactive profile row unread and names the count accessibly', () => {
     profiles.set([
       { is_default: true, name: 'default' },
       { is_default: false, name: 'writer' }
@@ -124,13 +128,14 @@ describe('ProfileRail per-profile status (#91710)', () => {
     $unreadFinishedMarkers.set({ writer: ['s1'] })
 
     render(<ProfileRail />)
+    openRailMenu()
 
-    const writerSquare = screen.getByRole('button', { name: 'writer, 1 unread' })
+    const writerRow = screen.getByRole('menuitemradio', { name: 'writer, 1 unread' })
 
-    expect(writerSquare.querySelector('[data-slot="profile-status-dot"]')).not.toBeNull()
+    expect(writerRow.querySelector('[data-slot="profile-status-dot"]')).not.toBeNull()
   })
 
-  it('keeps the active profile square clean', () => {
+  it('keeps the active profile row clean', () => {
     profiles.set([
       { is_default: true, name: 'default' },
       { is_default: false, name: 'writer' }
@@ -139,28 +144,31 @@ describe('ProfileRail per-profile status (#91710)', () => {
 
     render(<ProfileRail />)
 
-    // default is the active home: no status dot on its square, no status in
+    // default is the active home: no status dot on its row, no status in
     // its accessible name — the sidebar it owns already shows the row dots.
-    // (The default square doubles as the "show all" toggle when already home.)
+    // (The default pill doubles as the "show all" toggle when already home.)
     const homePill = screen.getByRole('button', { name: 'Show all profiles' })
 
     expect(homePill.querySelector('[data-slot="profile-status-dot"]')).toBeNull()
 
-    const writerSquare = screen.getByRole('button', { name: 'writer, 1 unread' })
+    openRailMenu()
 
-    expect(writerSquare.querySelector('[data-slot="profile-status-dot"]')).not.toBeNull()
+    const writerRow = screen.getByRole('menuitemradio', { name: 'writer, 1 unread' })
+
+    expect(writerRow.querySelector('[data-slot="profile-status-dot"]')).not.toBeNull()
   })
 
-  it('leaves every square clean when no profile has unread or live work', () => {
+  it('leaves every row clean when no profile has unread or live work', () => {
     profiles.set([
       { is_default: true, name: 'default' },
       { is_default: false, name: 'writer' }
     ])
 
     render(<ProfileRail />)
+    openRailMenu()
 
-    expect(screen.getByRole('button', { name: 'writer' })).toBeTruthy()
-    // eslint-disable-next-line no-restricted-globals -- whole-rail assertion: no square painted a status dot
+    expect(screen.getByRole('menuitemradio', { name: 'writer' })).toBeTruthy()
+    // eslint-disable-next-line no-restricted-globals -- whole-rail assertion: no row painted a status dot
     expect(document.querySelector('[data-slot="profile-status-dot"]')).toBeNull()
   })
 
