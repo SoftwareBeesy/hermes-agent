@@ -1,0 +1,4 @@
+# Alvos do beesy-ci que já existem na base v0.23.5 (a428f5344f7).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite este.
+tests/hermes_cli/test_kanban_memory_guard.py

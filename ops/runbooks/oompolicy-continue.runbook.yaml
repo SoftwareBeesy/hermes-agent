@@ -1,0 +1,25 @@
+name: oompolicy-continue
+description: Troca OOMPolicy para continue por drop-in novo, aplicado com daemon-reload (sem alterar MainPID/NRestarts).
+sha256: "659bf8f52a9daf427c115ec197570edd2b9d2ba8d300ce6209c7bfc31eb4035b"
+timeout_s: 120
+args:
+  unit: {flag: --unit, kind: value, default: hermes-gateway, pattern: '^[A-Za-z0-9][A-Za-z0-9_.@-]{1,60}$'}
+  dropin_dir: {flag: --dropin-dir, kind: value, default: /home/beesy/.config/systemd/user}
+  state_dir: {flag: --state-dir, kind: value, default: /home/beesy/.hermes/.state}
+  card: {flag: --card, kind: value}
+  dry_run: {flag: --dry-run, kind: switch}
+  smoke: {flag: --smoke, kind: switch}
+exit_codes:
+  '0': ok
+  '2': aborted
+  # 3 de proposito sem mapa: vira failure e o executor chama oompolicy-continue-rollback
+smoke:
+  - type: cmd
+    argv:
+      - /bin/bash
+      - ops/runbooks/oompolicy-continue.sh
+      - --smoke
+    expect_stdout: '^SMOKE OK$'
+    timeout_s: 60
+rollback:
+  runbook: oompolicy-continue-rollback

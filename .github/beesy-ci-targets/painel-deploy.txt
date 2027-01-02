@@ -1,0 +1,1 @@
+tests/ops/test_painel_deploy.py

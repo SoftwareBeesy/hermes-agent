@@ -1,0 +1,4 @@
+# Alvos do beesy-ci para o PR do runbook gateway-restart do Hermes.
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada frente cria o SEU proprio arquivo neste diretorio — nunca edite os outros.
+tests/ops/test_gateway_restart.py

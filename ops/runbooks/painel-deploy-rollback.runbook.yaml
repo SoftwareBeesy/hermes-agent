@@ -1,0 +1,22 @@
+name: painel-deploy-rollback
+description: Desfaz a publicacao do painel a partir do backup verificado do painel-deploy (no-op sem backup).
+sha256: "41581ce2f5f168c04356cef75649220f28d602b7d7eaff8ed3dc3b983f4832a8"
+timeout_s: 600
+args:
+  alvo: {flag: --alvo, kind: value, default: prod, pattern: '^(prod|lab)$'}
+  install_dir: {flag: --install-dir, kind: value, default: /home/beesy/.hermes/hermes-agent}
+  hermes_home: {flag: --hermes-home, kind: value, default: /home/beesy/.hermes}
+  port: {flag: --port, kind: value, default: '9120', pattern: '^[0-9]{2,5}$'}
+  backup_dir: {flag: --backup-dir, kind: value}
+  versao: {flag: --versao, kind: value}
+  dry_run: {flag: --dry-run, kind: switch}
+  smoke: {flag: --smoke, kind: switch}
+  resume: {flag: --resume, kind: switch}
+exit_codes:
+  '0': ok
+  '2': aborted
+smoke:
+  - type: http
+    url: http://127.0.0.1:{{port}}/api/dashboard/themes
+    expect: 200
+    timeout_s: 30
