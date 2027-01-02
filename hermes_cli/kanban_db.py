@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from hermes_cli import kanban_death_cause as _death_cause
 from hermes_cli.kanban_constants import (
     DEFAULT_CLAIM_TTL_SECONDS,
     VALID_BLOCK_KINDS,
@@ -935,7 +936,9 @@ CREATE TABLE IF NOT EXISTS task_runs (
     --          gave_up | reclaimed | (null while still running)
     summary             TEXT,
     metadata            TEXT,
-    error               TEXT
+    error               TEXT,
+    -- Why the run died (see ``kanban_death_cause``); NULL for non-death outcomes.
+    death_cause         TEXT
 );
 
 -- Files attached to a task (PDFs, images, source documents). The blob
@@ -1800,6 +1803,36 @@ def _append_event(
     )
 
 
+def _death_cause_for_run(
+    conn: sqlite3.Connection, run_id: int, *, outcome: str, error: Optional[str],
+    metadata: Optional[dict], died_at: int,
+) -> Optional[str]:
+    """The run's death label; ``None`` for an outcome that is not a death.
+
+    Reads the run's ``started_at``/``last_heartbeat_at`` and the exit facts the
+    close path recorded in ``metadata`` (``exit_code``, ``exit_kind``,
+    ``interrupt_cause``)."""
+    if not _death_cause.is_death_outcome(outcome):
+        return None
+    meta = metadata if isinstance(metadata, dict) else {}
+    row = conn.execute(
+        "SELECT started_at, last_heartbeat_at FROM task_runs WHERE id = ?", (run_id,),
+    ).fetchone()
+    started_at = _to_epoch(row["started_at"]) if row else None
+    last_alive_at = _to_epoch(row["last_heartbeat_at"]) if row else None
+    return _death_cause.derive_death_cause(
+        outcome=outcome,
+        error=error,
+        exit_code=meta.get("exit_code"),
+        exit_kind=meta.get("exit_kind"),
+        interrupt_cause=meta.get("interrupt_cause"),
+        started_at=started_at,
+        died_at=died_at,
+        last_alive_at=last_alive_at,
+        boot_time=_death_cause.current_boot_time(),
+    )
+
+
 def _end_run(
     conn: sqlite3.Connection, task_id: str, *, outcome: str, summary: Optional[str] = None,
     error: Optional[str] = None, metadata: Optional[dict] = None, status: Optional[str] = None,
@@ -1810,11 +1843,17 @@ def _end_run(
     ``worker_pid`` / ``worker_started_at`` / ``claim_lock`` stay on the closed
     row: they are the only evidence left of the OS process once the task row
     is wiped, and :func:`kanban_db_dispatch.reap_terminal_workers` needs them
-    to end a worker that survived its own terminal transition."""
+    to end a worker that survived its own terminal transition.
+
+    Every close path funnels here, so ``death_cause`` is derived once and
+    stored on the same UPDATE; it is information only, never a retry input."""
     now = int(time.time())
     run_id = _current_run_id(conn, task_id)
     if run_id is None:
         return None
+    death_cause = _death_cause_for_run(
+        conn, run_id, outcome=outcome, error=error, metadata=metadata, died_at=now,
+    )
     conn.execute(
         """
         UPDATE task_runs
@@ -1824,11 +1863,13 @@ def _end_run(
                error         = ?,
                metadata      = ?,
                ended_at      = ?,
-               claim_expires = NULL
+               claim_expires = NULL,
+               death_cause   = ?
          WHERE id = ?
            AND ended_at IS NULL
         """,
-        (status or outcome, outcome, summary, error, _json_or_null(metadata), now, run_id),
+        (status or outcome, outcome, summary, error, _json_or_null(metadata), now,
+         death_cause, run_id),
     )
     conn.execute("UPDATE tasks SET current_run_id = NULL WHERE id = ?", (task_id,))
     return run_id

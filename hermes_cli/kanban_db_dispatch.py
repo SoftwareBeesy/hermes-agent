@@ -108,6 +108,8 @@ class DispatchResult:
     skipped_locked: bool = False
     """True when another process held the board's dispatch lock: this tick did
     no DB writes; the lock holder is making progress on the same board."""
+    skipped_paused: bool = False
+    """True when ``hermes kanban drain`` paused dispatch: this tick raised no worker."""
     memory_pressure: Optional[str] = None
     """Memory pressure that restricted this tick: ``"critical"`` (no new
     workers), ``"elevated"`` (at most one), ``None`` (no restriction).
@@ -2159,7 +2161,19 @@ def _dispatch_once_locked(
     call ``spawn_fn(task, workspace_path, board=board) -> Optional[int]``, recording
     the PID so later ticks catch crashes before the TTL. Cap semantics:
     :func:`_tick_spawn_budget`."""
+    from hermes_cli import kanban_drain
+
     result = DispatchResult()
+    pause_state = kanban_drain.read_pause_state(board=board)
+    if pause_state is not None:
+        # Drain stops the tick before reclaim/promote/spawn: no card is marked,
+        # no live run is touched, and the pause survives a gateway restart because
+        # it lives in ``dispatch-pause.json`` beside the board DB.
+        result.skipped_paused = True
+        if not dry_run:
+            kanban_drain.record_dispatch_paused(conn, pause_state)
+        _kb._log.info(kanban_drain.paused_message(pause_state))
+        return result
     _run_reclaim_phase(
         conn, result, stale_timeout_seconds=stale_timeout_seconds,
         failure_limit=failure_limit, reconcile_orphans=reconcile_orphans, board=board,

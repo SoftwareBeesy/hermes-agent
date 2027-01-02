@@ -369,6 +369,14 @@ _SPECS = [
                   f"(spawn_failed, timed_out, or crashed; default: {kc.DEFAULT_FAILURE_LIMIT})"),
         _json_flag(),
     ], help="One dispatcher pass: reclaim stale, promote ready, spawn workers"),
+    _cmd("drain", [
+        _arg("--status", action="store_true",
+             help="Only report the pause state and the live runs that die on restart"),
+        _arg("--resume", action="store_true", help="Remove the dispatch pause"),
+        _arg("--by", help="Who paused dispatch (recorded in dispatch-pause.json)"),
+        _arg("--reason", help="Why dispatch is paused"),
+        _json_flag(),
+    ], help="Pause new worker spawns; live runs are listed, never touched"),
     _cmd("daemon", [
         _arg("--interval", type=float, default=60.0, help="Seconds between dispatch ticks (default: 60)"),
         _arg("--max", type=int, help="Cap number of spawns per tick"),

@@ -36,3 +36,44 @@ Regras da série:
 |---|---|---|
 | `b60081896a` | `beesy-ci` mínimo (`ubuntu-latest`, `uv sync --frozen --group dev`) e os alvos em `.github/beesy-ci-targets/*.txt` | check `beesy-ci` verde no head |
 | `9a4a514a` | porte do gate de admissão por RAM livre (RAMADMIT, PR #8) | `.venv/bin/python -m pytest -q tests/hermes_cli/test_kanban_memory_guard.py tests/gateway/test_kanban_dispatcher_live_caps.py` |
+
+## BASE112FIX (1.1.2)
+
+Ramo `front/v1.1.2` (base upstream `d8778557d325`, HEAD `a7a7c5eefe`). Adaptação mínima das
+duas unidades kanban que vinham do lado v0.23.5 e saída dos arquivos de caminho legado.
+
+Adaptado (A):
+
+- **death_cause** — a coluna entra no esquema da 1.1.2: `task_runs` em `kanban_db.SCHEMA_SQL`,
+  migração aditiva em `kanban_db_connect._TASK_RUN_COLUMNS` e no `_REBUILD_SPECS["task_runs"]`.
+  `kanban_db._death_cause_for_run` deriva o rótulo (lendo `started_at`/`last_heartbeat_at` e o
+  `metadata.exit_code`) e `_end_run` grava `death_cause` no mesmo `UPDATE`, como no lado v0.23.5.
+  `hermes_cli/kanban_death_cause.py` já era idêntico ao de referência.
+- **drain** — `DispatchResult.skipped_paused` volta e `_dispatch_once_locked` para o tick antes de
+  reclaim/promote/spawn, gravando um evento `dispatch_paused` por transição. O subcomando
+  `kanban drain` (`--status`/`--resume`/`--by`/`--reason`/`--json`) entra em `kanban_parser` e o
+  handler `_cmd_drain` em `kanban.py` (`_HANDLERS` + ações negadas a filho delegado).
+  `hermes_cli/kanban_drain.py` já era idêntico ao de referência.
+
+Removido (B) — duplicado por caminho legado ou que não fecha verde contra a 1.1.2:
+
+- `tools/approval_detection.py` — `hermes_agent/compat/moves.py:79` mapeia
+  `tools.approval_detection -> approval.detection.patterns`; a 1.1.2 tem `approval/detection/`.
+- `tests/tools/test_approval.py`, `tests/tools/test_approval_sudo_privilege_flags.py` — importam
+  `tools.approval`, movido para `approval.gate` (a 1.1.2 tem `tests/approval/test_approval.py`).
+- `tests/tools/test_command_scope.py` — importa `tools.process_registry`, movido para
+  `terminal_backends.process_registry` (`moves.py:51`).
+- `tests/hermes_cli/test_web_perfil_menu.py` + `hermes_cli/web_server_perfil.py` — 23 de 27
+  asserções falham contra o servidor web da 1.1.2; o middleware `PerfilGateMiddleware` não tem
+  ponto de encaixe em `hermes_cli/web_server.py` sem mexer no fabricante. Vão no lote.
+
+Resultado do pytest (critério do brief): `164 passed`.
+
+```sh
+.venv/bin/python -m pytest -q \
+  tests/hermes_cli/test_kanban_memory_guard.py \
+  tests/ops/test_gateway_restart.py tests/ops/test_oompolicy_continue.py \
+  tests/ops/test_troca_origem.py tests/ops/test_painel_deploy.py \
+  tests/hermes_cli/test_kanban_death_cause.py tests/hermes_cli/test_kanban_drain.py \
+  tests/tools/test_kanban_descendant_scope.py
+```

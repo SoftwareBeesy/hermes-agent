@@ -21,6 +21,7 @@ from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_dispatch as kbd
 from hermes_cli import kanban_db_workspace as kbw
 from hermes_cli import kanban_db_notify as kbn
+from hermes_cli import kanban_drain as kdr
 from hermes_cli import kanban_swarm as ks
 from hermes_cli import kanban_workflow
 from hermes_cli.kanban_output import (
@@ -212,6 +213,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review",
     "gc",
+    "drain",
 })
 
 _DELEGATED_CHILD_DENIED_BOARD_ACTIONS: frozenset[str] = frozenset({
@@ -1346,6 +1348,51 @@ def _cmd_decompose(args: argparse.Namespace) -> int:
                              ("task_id", "ok", "reason", "fanout", "child_ids", "new_title"), _decompose_ok_line)
 
 
+def _cmd_drain(args: argparse.Namespace) -> int:
+    """Pause new spawns (default), report the pause, or resume it.
+
+    Read-only toward cards: a live run is listed, never touched, because the
+    pause only stops the dispatcher from raising new workers."""
+    if getattr(args, "status", False) and getattr(args, "resume", False):
+        return _err("kanban drain: pass either --status or --resume, not both", 2)
+    board = kb.get_current_board()
+    if getattr(args, "resume", False):
+        resumed = kdr.resume_dispatch(board=board)
+        payload = {"paused": False, "resumed": resumed, "resume_command": kdr.RESUME_COMMAND}
+        if _json_out(args, payload):
+            return 0
+        print("Dispatch resumed; the next tick raises workers again." if resumed
+              else "Dispatch was not paused; nothing to resume.")
+        return 0
+    if not getattr(args, "status", False):
+        kdr.pause_dispatch(
+            board=board,
+            by=getattr(args, "by", None) or _profile_author(),
+            reason=getattr(args, "reason", None),
+        )
+    state = kdr.read_pause_state(board=board)
+    with kbc.connect_closing(board=board) as conn:
+        live = kdr.list_live_runs(conn)
+    payload = {
+        "paused": state is not None,
+        "pause": state,
+        "running": live,
+        "dying_on_restart": len(live),
+        "resume_command": kdr.RESUME_COMMAND,
+    }
+    if _json_out(args, payload):
+        return 0
+    print(kdr.paused_message(state) if state is not None else "Dispatch is not paused.")
+    if live:
+        print(f"\n{'TASK':22s}  {'PROFILE':14s}  {'HOST:PID':24s}  {'ALIVE':>10s}  TITLE")
+        for run in live:
+            print(f"{(run['task_id'] or '-'):22s}  {(run['profile'] or '-'):14s}  "
+                  f"{((run['host'] or '-') + ':' + str(run['pid'])):24s}  "
+                  f"{run['age']:>10s}  {(run['title'] or '')[:60]}")
+    print(kdr.dying_on_restart_line(len(live)))
+    return 0
+
+
 _HANDLERS = {
     "init": _cmd_init, "create": _cmd_create, "swarm": _cmd_swarm,
     "list": _cmd_list, "ls": _cmd_list, "show": _cmd_show,
@@ -1360,7 +1407,7 @@ _HANDLERS = {
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
     "reopen-review": _cmd_reopen_review, "promote": _cmd_promote,
     "archive": _cmd_archive, "tail": _cmd_tail, "dispatch": _cmd_dispatch,
-    "daemon": _cmd_daemon, "watch": _cmd_watch, "stats": _cmd_stats,
+    "drain": _cmd_drain, "daemon": _cmd_daemon, "watch": _cmd_watch, "stats": _cmd_stats,
     "log": _cmd_log, "runs": _cmd_runs, "heartbeat": _cmd_heartbeat,
     "assignees": _cmd_assignees, "notify-subscribe": _cmd_notify_subscribe,
     "notify-list": _cmd_notify_list, "notify-unsubscribe": _cmd_notify_unsubscribe,
