@@ -496,6 +496,7 @@ _UPDATE_DEPENDENCIES = (
     "hermes_cli/config_version_stamp.py",  # post_update converts legacy AGENT_BROWSER_* before stamping
     "hermes_cli/web_build_limits.py",  # source_build caps the dashboard Node build
     "hermes_cli/desktop_console.py",
+    "hermes_cli/desktop_packaged.py",  # main_desktop's packaged-app detector (DESKBRAND)
     "hermes_cli/bundled_app.py",
     "hermes_cli/gui_uninstall.py",
     "hermes_cli/linux_desktop_entry.py",

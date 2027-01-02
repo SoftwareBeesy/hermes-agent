@@ -2,7 +2,7 @@
 
 Extraído de ``main_desktop`` para que ``linux_desktop_entry`` e ``doctor_platform``
 possam achar o app sem pagar o custo de arranque de importar ``main_desktop``
-(``tests/hermes_cli/test_desktop_startup_cost.py``). Não importa ``main_desktop``.
+(``tests/hermes_cli/test_desktop_packaged_brand.py``). Não importa ``main_desktop``.
 
 Duas camadas, nesta ordem:
 
