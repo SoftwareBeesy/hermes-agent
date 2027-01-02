@@ -1,6 +1,7 @@
 """Two lifecycle invariants, using real SQLite and a local GitHub HTTP contract."""
 import json
 import os
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,8 +41,17 @@ def github(tmp_path, monkeypatch):
             elif "/rules/branches/" in self.path:
                 value = [[]]
             elif "/check-runs" in self.path:
+                head_match = re.search(r"/commits/([0-9a-f]{40})/check-runs", self.path)
+                run_sha = head_match[1] if head_match else sha
                 if "pages" in state:
                     value = [dict(page) for page in state["pages"]]
+                elif run_sha == (state.get("base_sha") or "e" * 40):
+                    base_runs = state.get("base_runs")
+                    if base_runs is None:
+                        value = [{"total_count": 0, "check_runs": []}]
+                    else:
+                        runs = [{**run, "head_sha": run_sha} for run in base_runs]
+                        value = [{"total_count": len(runs), "check_runs": runs}]
                 else:
                     if "runs" in state:
                         runs = [dict(run) for run in state["runs"]]
@@ -63,7 +73,8 @@ def github(tmp_path, monkeypatch):
                 value = [list(state.get("statuses") or [])]
             elif "/pulls/" in self.path:
                 merged = state["state"] == "MERGED"
-                value = {"head": {"sha": sha}, "base": {"ref": "main"},
+                value = {"head": {"sha": sha},
+                         "base": {"ref": "main", "sha": state.get("base_sha") or "e" * 40},
                          "state": "closed" if merged else "open", "merged": merged,
                          "merge_commit_sha": state.get("merge_commit") if merged else None}
             elif "/compare/" in self.path:
@@ -713,3 +724,130 @@ def test_skipped_required_check_on_old_head_is_still_stale(github):
         receipt = _last_receipt(conn, tid)
     assert receipt["ok"] is False
     assert receipt["classification"] == "stale"
+
+
+# --- ACCEPTPRE: a merged head check already red at the PR base is set aside with proof ---
+
+
+@pytest.mark.platforms("linux")
+def test_merged_head_red_check_that_predates_the_diff_is_accepted(github):
+    base = "e" * 40
+    github.update(state="MERGED", required=[], base_sha=base,
+                  runs=[_check_run("build", 1),
+                        _check_run("Playwright + axe", 9, conclusion="failure")],
+                  base_runs=[_check_run("Playwright + axe", 99, conclusion="failure", head=base)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="pre-existing red", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        task = kb.get_task(conn, tid)
+        receipt = _last_receipt(conn, tid)
+    assert task.status == "done"
+    assert receipt["ok"] is True
+    assert receipt["classification"] == "success"
+    assert len(receipt["pre_existing"]) == 1
+    excused = receipt["pre_existing"][0]
+    assert excused["name"] == "Playwright + axe"
+    assert excused["head_check_id"] == 9
+    assert excused["base_check_id"] == 99
+    assert excused["base_sha"] == base
+    assert next(c for c in receipt["checks"] if c["id"] == 9)["classification"] == "pre_existing"
+
+
+@pytest.mark.platforms("linux")
+def test_merged_head_red_check_green_at_base_still_blocks(github):
+    base = "e" * 40
+    github.update(state="MERGED", required=[], base_sha=base,
+                  runs=[_check_run("build", 1),
+                        _check_run("Playwright + axe", 9, conclusion="failure")],
+                  base_runs=[_check_run("Playwright + axe", 99, conclusion="success", head=base)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="green base", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "pre_existing" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_merged_head_red_check_with_a_different_base_verdict_still_blocks(github):
+    base = "e" * 40
+    github.update(state="MERGED", required=[], base_sha=base,
+                  runs=[_check_run("build", 1),
+                        _check_run("Playwright + axe", 9, conclusion="failure")],
+                  base_runs=[_check_run("Playwright + axe", 99, conclusion="cancelled", head=base)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="different base verdict", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert receipt["classification"] == "failure"
+    assert "pre_existing" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_pending_head_check_is_never_set_aside(github):
+    base = "e" * 40
+    github.update(state="MERGED", required=[], base_sha=base,
+                  runs=[_check_run("build", 1),
+                        _check_run("Playwright + axe", 9, status="in_progress", conclusion=None)],
+                  base_runs=[_check_run("Playwright + axe", 99, conclusion="failure", head=base)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="pending head", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["classification"] == "pending"
+    assert "pre_existing" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_open_pr_never_uses_the_pre_existing_rule(github):
+    base = "e" * 40
+    github.update(state="OPEN", required=[], base_sha=base,
+                  runs=[_check_run("build", 1),
+                        _check_run("Playwright + axe", 9, conclusion="failure")],
+                  base_runs=[_check_run("Playwright + axe", 99, conclusion="failure", head=base)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="open red", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is False
+    assert "pre_existing" not in receipt
+
+
+@pytest.mark.platforms("linux")
+def test_blocked_receipt_names_the_check_and_never_claims_satisfaction(github):
+    base = "e" * 40
+    github.update(state="MERGED", required=[], base_sha=base,
+                  runs=[_check_run("build", 1),
+                        _check_run("Playwright + axe", 9, conclusion="failure")],
+                  base_runs=[_check_run("Playwright + axe", 99, conclusion="success", head=base)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="blocked message", completion_contract=PR_URL)
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": PR_URL})
+        receipt = _last_receipt(conn, tid)
+    assert "Playwright + axe" in receipt["detail"]
+    assert "Required checks satisfied" not in receipt["detail"]
+    assert "base sha" in receipt["recovery"]
+
+
+@pytest.mark.platforms("linux")
+def test_green_merged_head_pays_no_extra_base_read(github):
+    base = "e" * 40
+    github.update(state="MERGED", required=[], base_sha=base,
+                  runs=[_check_run("build", 1), _check_run("test", 2)])
+    with connect() as conn:
+        tid = kb.create_task(conn, title="green head", completion_contract=PR_URL)
+        assert kb.complete_task(conn, tid, result="done",
+                                metadata={"published_pr": PR_URL}) is True
+        receipt = _last_receipt(conn, tid)
+    assert receipt["ok"] is True
+    assert not any(f"/commits/{base}/check-runs" in path for path in github["requests"])
+
+
