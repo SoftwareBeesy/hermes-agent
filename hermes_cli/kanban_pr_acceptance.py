@@ -39,7 +39,11 @@ _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([
 # never satisfy collect_acceptance(), so it must never be accepted as a contract.
 _PLACEHOLDER_CONTRACTS = frozenset({"owner/repo"})
 _CANCELLED_PROVEN = "cancelled_proven"
-_NON_BLOCKING = frozenset({"success", "neutral", "skipped", _CANCELLED_PROVEN})
+# Um check vermelho/cancelado do head pode ser curado por prova de descendência: o mesmo check
+# (nome + GitHub App) concluiu ``success`` num commit descendente do merge (na branch ou no head
+# de um PR aberto contra ela). Só ``success`` cura; neutral/skipped não provam nada aqui.
+_CURED_DOWNSTREAM = "cured_downstream"
+_NON_BLOCKING = frozenset({"success", "neutral", "skipped", _CANCELLED_PROVEN, _CURED_DOWNSTREAM})
 # A merged head can carry a check-run that was already red before the diff existed -- a defect the base
 # commit brought along. In this mode (merged PR, no required checks) such a run is not evidence about the
 # merged change, so the gate may set it aside -- but only with proof: the same check (name + GitHub App)
@@ -50,6 +54,7 @@ _PRE_EXISTING_RED = frozenset({"failure", "infra"})
 # passing set for required-check repos and the rest of this module.
 _WAIVABLE = frozenset({"infra"})
 _SAME_TREE_PROOF_LIMIT = 6
+_DOWNSTREAM_CURE_LIMIT = 12
 
 
 def is_placeholder_contract(value: str | None) -> bool:
@@ -575,6 +580,134 @@ def _resolve_cancelled_runs(repo: str, branch: str, number: int, sha: str, pr: d
     return outcomes
 
 
+def _downstream_candidates(repo: str, merge: str, branch: str,
+                           profile_home: str | None) -> list[dict]:
+    """Candidatos a cura, descendentes do merge: commits da branch e heads de PRs abertos.
+
+    A ordem importa: os commits já publicados na branch vêm antes dos heads de PRs abertos
+    contra ela. O conjunto é limitado a ``_DOWNSTREAM_CURE_LIMIT`` no total. Cada item é
+    ``{"sha", "source"}``.
+    """
+    candidates: list[dict] = []
+    seen: set = set()
+    try:
+        compared = _api(f"repos/{repo}/compare/{merge}...{quote(branch, safe='')}?per_page=100",
+                        profile_home=profile_home)
+        if compared.get("status") in {"ahead", "identical"}:
+            for entry in compared.get("commits") or []:
+                sha = entry.get("sha")
+                if sha and sha not in seen:
+                    seen.add(sha)
+                    candidates.append({"sha": sha, "source": "branch"})
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError,
+            IndexError, RuntimeError, ImportError):
+        pass
+    try:
+        pulls = _api(f"repos/{repo}/pulls?state=open&base={quote(branch, safe='')}"
+                     "&per_page=50&sort=updated&direction=desc", profile_home=profile_home)
+        for entry in pulls or []:
+            sha = (entry.get("head") or {}).get("sha")
+            if sha and sha not in seen:
+                seen.add(sha)
+                candidates.append({"sha": sha, "source": f"pr#{entry.get('number')}"})
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError,
+            IndexError, RuntimeError, ImportError):
+        pass
+    return candidates[:_DOWNSTREAM_CURE_LIMIT]
+
+
+def _cured_downstream_evidence(repo: str, current: dict | None, branch: str, head_sha: str,
+                               red_checks: list[dict],
+                               profile_home: str | None) -> tuple[list[dict], int]:
+    """Prova de cura: o mesmo check (nome + App) concluído ``success`` num descendente do merge.
+
+    Devolve ``(provas, inspecionados)``. Cada prova é um dict
+    ``{name, app_id, head_conclusion, cured_by_sha, source, run_id, url, candidate_conclusion}``.
+    ``inspecionados`` conta só os candidatos que passaram na prova de descendência do merge.
+    Só ``success`` cura; neutral/skipped não provam nada aqui. Para assim que todos os vermelhos
+    estiverem curados, e o primeiro candidato vence (nunca cura duas vezes o mesmo check).
+    """
+    merge = (current or {}).get("merge_commit_sha")
+    if not merge or not red_checks:
+        return [], 0
+    wanted = {(c.get("name"), c.get("app_id")) for c in red_checks}
+    proofs: list[dict] = []
+    resolved: set = set()
+    inspected = 0
+    for candidate in _downstream_candidates(repo, merge, branch, profile_home):
+        sha = candidate["sha"]
+        if len(resolved) == len(wanted):
+            break
+        if sha == head_sha:
+            continue
+        try:
+            # Prove descendência do merge antes de ler qualquer check.
+            compared = _api(f"repos/{repo}/compare/{merge}...{sha}?per_page=1",
+                            profile_home=profile_home)
+            if (compared.get("status") not in {"ahead", "identical"}
+                    or int(compared.get("behind_by") or 0) != 0):
+                continue
+            inspected += 1
+            pages = _api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest",
+                         paginate=True, profile_home=profile_home)
+            runs = [run for page in pages for run in page["check_runs"]]
+            if len({run["id"] for run in runs}) != pages[0]["total_count"]:
+                raise ValueError("Incomplete check-run pagination")
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError,
+                IndexError, RuntimeError, ImportError):
+            continue
+        for check in red_checks:
+            key = (check.get("name"), check.get("app_id"))
+            if key in resolved:
+                continue
+            for run in runs:
+                if (run.get("status") != "completed" or run.get("conclusion") != "success"
+                        or run.get("name") != key[0]
+                        or (run.get("app") or {}).get("id") != key[1]):
+                    continue
+                proofs.append({
+                    "name": key[0], "app_id": key[1],
+                    "head_conclusion": check.get("conclusion"),
+                    "cured_by_sha": sha, "source": candidate["source"],
+                    "run_id": run.get("id"), "url": run.get("html_url"),
+                    "candidate_conclusion": run.get("conclusion"),
+                })
+                resolved.add(key)
+                break
+        if len(resolved) == len(wanted):
+            break
+    return proofs, inspected
+
+
+def _apply_downstream_cure(repo: str, current: dict | None, branch: str, sha: str,
+                           red_checks: list[dict], outcomes: list, receipt: dict,
+                           profile_home: str | None) -> list:
+    """Aplica a cura aos vermelhos que sobraram bloqueantes, sem tocar nos caminhos anteriores."""
+    proofs, inspected = _cured_downstream_evidence(
+        repo, current, branch, sha, red_checks, profile_home)
+    if not proofs:
+        return outcomes
+    cured_keys = {(p["name"], p["app_id"]) for p in proofs}
+    for check in receipt["checks"]:
+        key = (check.get("name"), check.get("app_id"))
+        if key not in cured_keys or check.get("conclusion") not in {"failure", "cancelled"}:
+            continue
+        proof = next(p for p in proofs if (p["name"], p["app_id"]) == key)
+        old = check.get("classification")
+        try:
+            outcomes.remove(old)
+        except ValueError:
+            pass
+        outcomes.append(_CURED_DOWNSTREAM)
+        check["classification"] = _CURED_DOWNSTREAM
+        check["cured_by_sha"] = proof["cured_by_sha"]
+        check["cured_source"] = proof["source"]
+    receipt["cured_downstream"] = proofs
+    receipt["cured_downstream_inspected"] = inspected
+    receipt["acceptance_mode"] = "merged_no_required_checks_cured_downstream"
+    return outcomes
+
+
 def collect_acceptance(contract: str, published_pr: str | None,
                        assignee: str | None = None, *, waiver: dict | None = None) -> dict:
     receipt = acceptance_receipt(published_pr, assignee)
@@ -759,6 +892,12 @@ def collect_acceptance(contract: str, published_pr: str | None,
                     receipt, profile_home)
             _waived_cancelled_acceptance(pr, current, repo, branch, sha, outcomes, receipt,
                                          waiver, profile_home)
+            red = [c for c in receipt["checks"]
+                   if c.get("conclusion") in {"failure", "cancelled"}
+                   and c.get("classification") not in _NON_BLOCKING]
+            if red:
+                outcomes = _apply_downstream_cure(repo, current, branch, sha, red, outcomes,
+                                                  receipt, profile_home)
         else:
             contained = _merged_absent_required_acceptance(
                 pr, current, repo, branch, sha, runs, outcomes, receipt, profile_home)
@@ -800,20 +939,35 @@ def collect_acceptance(contract: str, published_pr: str | None,
                             "name": c.get("name"), "conclusion": c.get("conclusion"),
                             "url": c.get("url"), "proven_by": c.get("proven_by"),
                         })
+                    elif classification == _CURED_DOWNSTREAM:
+                        non_blocking.append({
+                            "name": c.get("name"), "conclusion": "cured_downstream",
+                            "cured_by_sha": c.get("cured_by_sha"), "url": c.get("url"),
+                        })
                 if non_blocking:
                     receipt["non_blocking"] = non_blocking
                     proven = [c for c in non_blocking if c.get("proven_by")]
-                    if proven:
-                        commits = sorted({
-                            c["proven_by"].get("commit") for c in proven
-                            if c["proven_by"].get("commit")})
+                    cured = receipt.get("cured_downstream") or []
+                    if proven or cured:
+                        parts = []
+                        if proven:
+                            commits = sorted({
+                                c["proven_by"].get("commit") for c in proven
+                                if c["proven_by"].get("commit")})
+                            parts.append(
+                                f"{len(proven)} cancelled check(s) proven by same-tree runs at "
+                                f"commit(s) {', '.join(commits)}: " + ", ".join(sorted({
+                                    f"{c['name']}={c['proven_by']['conclusion']}@{c['proven_by']['commit']}"
+                                    for c in proven})))
+                        if cured:
+                            parts.append(
+                                f"{len(cured)} cured check(s) proven by a green descendant: "
+                                + ", ".join(sorted({
+                                    f"{p['name']} by {str(p['cured_by_sha'])[:7]} "
+                                    f"(run {p['run_id']})" for p in cured})))
                         receipt["detail"] = (
                             f"Required checks satisfied in {receipt.get('acceptance_mode')} mode; "
-                            f"{len(proven)} cancelled check(s) proven by same-tree runs at "
-                            f"commit(s) {', '.join(commits)}: %s" % ", ".join(sorted({
-                                f"{c['name']}={c['proven_by']['conclusion']}@{c['proven_by']['commit']}"
-                                for c in proven}))
-                        )
+                            + "; ".join(parts))
                     else:
                         if receipt.get("acceptance_mode") != "merged_waived_cancelled_check":
                             receipt["detail"] = (
