@@ -7,6 +7,11 @@ receipts only after rechecking the captured run/status/contract under its lock.
 login: :func:`_gh_env` resolves that profile's own credentials/config for the
 subprocess — a multi-profile host's default ``gh`` login cannot read another
 org's private repos (#122689).
+
+The binary itself is resolved from absolute install paths (:func:`_gh_path`), not
+by the caller's ``PATH``: a fleet worker's ``PATH`` starts with a bot shim that
+refuses without ``GH_TOKEN``, and this automated gate must not let that shim's
+identity policy answer for the assignee profile's login.
 """
 from __future__ import annotations
 
@@ -16,8 +21,26 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
+from hermes_platform.resolver import known_dirs
+from hermes_platform.resolver.github_cli import locate_github_cli
+
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
+
+
+def _gh_candidate_dirs() -> tuple[str, ...]:
+    """Absolute install dirs searched before ``PATH``. A test seam, not configuration."""
+    return known_dirs.github_cli_dirs()
+
+
+def _gh_path() -> str | None:
+    """The real ``gh`` binary, or None when no absolute install exists.
+
+    Absolute first, ``PATH`` last: an automated acceptance read must never be
+    answered by a fleet PATH shim refusing for lack of ``GH_TOKEN``.
+    """
+    command = locate_github_cli(known_dirs=_gh_candidate_dirs()).command
+    return command[0] if command else None
 
 
 def validate_contract(value: str | None) -> str:
@@ -30,7 +53,8 @@ def validate_contract(value: str | None) -> str:
 
 def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
          profile_home: str | None = None):
-    command = ["gh", "api", endpoint, "--hostname", "github.com"]
+    binary = _gh_path() or "gh"
+    command = [binary, "api", endpoint, "--hostname", "github.com"]
     if query is not None:
         command += ["-f", "query=" + query]
     if paginate:
