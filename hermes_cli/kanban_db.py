@@ -2820,7 +2820,13 @@ def _gate_empty_completion(
 # Valid modes; an unknown value reported by the library falls back to "sombra".
 _TESTE_REAL_MODOS = frozenset({"off", "sombra", "bloqueio"})
 # Shadow verdict -> diário motivo (anything else -> "indeterminado").
-_TESTE_REAL_MOTIVOS = {"passa": "passa", "aponta": "recusaria"}
+_TESTE_REAL_MOTIVOS = {
+    "passa": "passa",
+    "aponta": "recusaria",
+    # Encerramento sem nenhuma ação de produção: motivo decidido, não
+    # "indeterminado" — a contagem por motivo precisa deste caso na conta.
+    "passa_sem_producao": "passa_sem_producao",
+}
 # Key the library reads in politica.json to pick the gate mode.
 _TESTE_REAL_POLITICA_CHAVE = "R-TESTE-REAL"
 # Per-process cache: framework library loaded by resolved path (one load per
@@ -2981,8 +2987,11 @@ def _gate_teste_real_sombra(
         if execucao.situacao == "ausente":
             chave = _teste_real_modulo_log_key()
             agora = time.monotonic()
-            ultima = _TESTE_REAL_AUSENCIA.get(chave, 0.0)
-            if agora - ultima < _TESTE_REAL_AUSENCIA_JANELA_S:
+            # Sem registro não é registro antigo: monotonic() conta desde o
+            # boot, então uma máquina ligada há menos que a janela engoliria o
+            # primeiro aviso se "nunca avisei" fosse 0.0.
+            ultima = _TESTE_REAL_AUSENCIA.get(chave)
+            if ultima is not None and agora - ultima < _TESTE_REAL_AUSENCIA_JANELA_S:
                 return None
             # Cada `hermes kanban complete` é um processo novo; a memória de
             # processo não basta — a última linha do próprio diário diz se o

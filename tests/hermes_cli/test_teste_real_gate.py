@@ -505,3 +505,46 @@ def test_campos_da_biblioteca_na_lista_fechada():
     assert kb._teste_real_faltando(["https://user:pass@host/path"]) == [
         "https[redigido]host/path"
     ]
+
+
+def test_veredito_passa_sem_producao_registra_motivo_decidido(
+    conn, diario, monkeypatch, tmp_path
+):
+    modulo = _fake_modulo(tmp_path, veredito="passa_sem_producao")
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(modulo))
+    tid = _ready_task(conn)
+    assert kb.complete_task(conn, tid, summary="pronto") is True
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    assert linhas[0]["veredito"] == "passa_sem_producao"
+    assert linhas[0]["motivo"] == "passa_sem_producao"
+    assert linhas[0]["motivo"] != "indeterminado"
+
+
+def test_motivo_do_diario_decide_todo_veredito_da_biblioteca():
+    assert kb._teste_real_motivo("sombra", "passa") == "passa"
+    assert kb._teste_real_motivo("sombra", "passa_sem_producao") == "passa_sem_producao"
+    assert kb._teste_real_motivo("sombra", "aponta") == "recusaria"
+    for fora in ("qualquer-novo", "", None):
+        assert kb._teste_real_motivo("sombra", fora) == "indeterminado"
+    assert (
+        kb._teste_real_motivo("bloqueio", "aponta")
+        == "bloqueio_pendente_de_autorizacao"
+    )
+
+
+def test_modulo_ausente_grava_em_maquina_recem_ligada(
+    conn, diario, monkeypatch, tmp_path
+):
+    """monotonic() conta desde o boot: com menos que a janela de uptime o
+    primeiro aviso de módulo ausente tem de sair mesmo assim."""
+    monkeypatch.setenv("TESTE_REAL_MODULO", str(tmp_path / "nao-existe.py"))
+    tid = _ready_task(conn)
+    # Relógio de máquina recém-ligada: sempre crescente e sempre < 3600 s.
+    relogio = iter(range(12_000, 99_000))
+    monkeypatch.setattr(kb.time, "monotonic", lambda: next(relogio) / 1000.0)
+    assert kb.complete_task(conn, tid, summary="pronto") is True
+    linhas = _linhas(diario)
+    assert len(linhas) == 1
+    assert linhas[0]["motivo"] == "modulo_ausente"
+    assert linhas[0]["veredito"] is None
