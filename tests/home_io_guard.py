@@ -17,19 +17,25 @@ def _pm_generation_dirs(prefixes) -> set[Path]:
     each prefix that is a generation's ``venv``."""
     found = set()
     for prefix in prefixes:
-        venv = Path(prefix).resolve()
-        if venv.name in ("venv", ".venv") and venv.parent.parent.name in ("environments", "test-environment"):
-            found.add(venv.parent)
+        for venv in (Path(prefix), Path(prefix).resolve()):
+            if venv.name in ("venv", ".venv") and venv.parent.parent.name in ("environments", "test-environment"):
+                found.add(venv.parent)
     return found
 
 
 _INTERPRETER_PREFIXES = tuple({
-    Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix)
+    # Both the lexical path Python reports and its resolved form: a profile home can be a
+    # symlink into another tree, and the guard refuses lexical roots before resolving.
+    form
+    for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix)
+    for form in (Path(p), Path(p).resolve())
 } | {
     # A PM-activated developer shell runs sys.prefix's python against a dependency generation
     # whose site-packages sits under the (real) Hermes home; third-party imports from it are the
     # interpreter's installation, not Hermes state.
-    Path(p).resolve() for p in sys.path if p and Path(p).name in ("site-packages", "dist-packages")
+    form
+    for p in sys.path if p and Path(p).name in ("site-packages", "dist-packages")
+    for form in (Path(p), Path(p).resolve())
 } | {
     # scripts/run_tests.sh runs a PM generation venv (<installs>/<key>/{environments,test-environment}
     # /<gen>/venv) that sits under the home whenever HOME is the run's fake home. The generation dir
