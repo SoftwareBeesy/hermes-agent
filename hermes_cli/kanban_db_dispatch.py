@@ -116,30 +116,52 @@ class DispatchResult:
     Reclaim/promotion bookkeeping still ran; deferred tasks stay queued."""
 
 
+_SUPPRESSION_IDS_PER_REASON = 5
+
+
 def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
     """One line naming why the tick(s) held ready work back, or ``""``.
 
-    ``active_pr=1, recent_success=2, rate_limited=1, skipped_locked=1,
-    memory_pressure=critical`` — the respawn-guard reasons counted per task
-    plus the tick-level holds. Feeds the "dispatcher stuck" warnings of the
-    CLI daemon and the embedded gateway dispatcher, which otherwise report a
-    bare zero-spawn count while ``hermes kanban tail`` is the only place the
-    guard reason is written (#111910).
+    ``active_pr=2 (t_a1, t_b2), recent_success=1 (t_c3), rate_limited=1
+    (t_d4), nonspawnable=1 (t_e5), skipped_locked=1,
+    memory_pressure=critical`` — the respawn-guard reasons and the task they
+    held, plus the tick-level holds. Each reason keeps its ``k=v`` prefix and
+    names up to five card ids in queue order, then ``+N`` for the rest, so
+    ``hermes kanban list --status ready`` is not the only way to find the
+    stranded cards. Feeds the "dispatcher stuck" warnings of the CLI daemon and
+    the embedded gateway dispatcher, which otherwise report a bare zero-spawn
+    count (#111910).
     """
     counts: dict[str, int] = {}
+    ids: dict[str, list[str]] = {}
     pressure: Optional[str] = None
+
+    def _hold(reason: str, task_ids: Iterable[str]) -> None:
+        for task_id in task_ids:
+            ids.setdefault(reason, []).append(task_id)
+            counts[reason] = counts.get(reason, 0) + 1
+
     for res in results:
         if res is None:
             continue
-        for _task_id, reason in res.respawn_guarded:
-            counts[reason] = counts.get(reason, 0) + 1
-        if res.rate_limited:
-            counts["rate_limited"] = counts.get("rate_limited", 0) + len(res.rate_limited)
+        for task_id, reason in res.respawn_guarded:
+            _hold(reason, [task_id])
+        _hold("rate_limited", res.rate_limited)
+        _hold("nonspawnable", res.skipped_nonspawnable)
         if res.skipped_locked:
             counts["skipped_locked"] = counts.get("skipped_locked", 0) + 1
         if res.memory_pressure:
             pressure = res.memory_pressure
-    parts = [f"{k}={v}" for k, v in sorted(counts.items())]
+
+    parts = []
+    for reason in sorted(counts):
+        part = f"{reason}={counts[reason]}"
+        held = ids.get(reason) or []
+        if held:
+            shown = ", ".join(held[:_SUPPRESSION_IDS_PER_REASON])
+            extra = len(held) - _SUPPRESSION_IDS_PER_REASON
+            part += f" ({shown}{f', +{extra}' if extra > 0 else ''})"
+        parts.append(part)
     if pressure:
         parts.append(f"memory_pressure={pressure}")
     return ", ".join(parts)
