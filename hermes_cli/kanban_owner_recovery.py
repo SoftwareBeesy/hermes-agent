@@ -131,6 +131,31 @@ def _owner_process_gone(receipt) -> bool:
     return birth is not None and current != birth
 
 
+def owner_absent_infrastructure(conn, task_id) -> bool:
+    """True when the attempt's owner is provably gone after settling the admission.
+
+    The claimant (the profile's gateway) claimed the card, wrote its ``owner_admitted`` receipt,
+    recorded a TERMINAL admission — it can no longer be executing the attempt — and then died, or
+    its pid was recycled by a later process. Nothing about the card ran under a live owner, so
+    this is a host fault, not a spent work attempt: the dispatcher books it as infrastructure
+    (``infra_failures``) instead of charging ``consecutive_failures``.
+
+    A recorded ``worker_lost`` vetoes it: the owner was alive enough to lose a bound worker,
+    which is execution progress and still belongs to the card. Missing evidence is never a host
+    fault: no receipt, an unsettled/unknown admission, or an owner we cannot prove dead all
+    return False.
+    """
+    if _latest_run_event(conn, task_id, 'worker_lost'):
+        return False
+    receipt = _owner_receipt(conn, task_id)
+    if receipt is None:
+        return False
+    admission = _admission_row(receipt)
+    if admission is None or admission[0] != 'terminal':
+        return False
+    return _owner_process_gone(receipt)
+
+
 def _run_worker_pids(conn, task_row, task_id):
     """Every worker pid recorded for the task's current run, with its spawn fingerprint."""
     recorded = [(task_row['worker_pid'], task_row['worker_started_at'])]
@@ -285,15 +310,8 @@ def owner_reclaim_blocked_after_kill(conn, task_id, *, signalled: bool) -> bool:
     return owner_reclaim_blocked(conn, task_id, crash_sweep=signalled)
 
 
-def managed_run_exit_code(conn, task_id, worker_pid, claim_lock):
-    """The exit code a managed run's authority recorded for the task's CURRENT run, else None.
-
-    Managed interpreters are children of the authority, not the dispatcher, so their result is
-    read from the run's ``worker_result`` event (it survives a dispatcher restart and cannot be
-    reaped here). It speaks for the run only under the same claim and from a pid of this run:
-    the dispatcher's own worker, or the owner-side interpreter ``worker_bound`` recorded under
-    that claim — ``session_kanban._record_worker_result`` writes the interpreter's pid, never the
-    spawned submitter's ``tasks.worker_pid``."""
+def _managed_run_result(conn, task_id, worker_pid, claim_lock):
+    """O payload ``worker_result`` que fala pelo run ATUAL (mesma claim, pid deste run), senão {}."""
     def latest(kind):
         row = conn.execute(
             "SELECT e.payload FROM task_events e JOIN tasks t ON t.current_run_id=e.run_id "
@@ -306,4 +324,21 @@ def managed_run_exit_code(conn, task_id, worker_pid, claim_lock):
 
     result, bound = latest('worker_result'), latest('worker_bound')
     pids = {worker_pid, *([bound.get('pid')] if bound.get('claim_lock') == claim_lock else [])}
-    return result.get('exit_code') if result.get('claim_lock') == claim_lock and result.get('pid') in pids else None
+    return result if result.get('claim_lock') == claim_lock and result.get('pid') in pids else {}
+
+
+def managed_run_exit_code(conn, task_id, worker_pid, claim_lock):
+    """The exit code a managed run's authority recorded for the task's CURRENT run, else None.
+
+    Managed interpreters are children of the authority, not the dispatcher, so their result is
+    read from the run's ``worker_result`` event (it survives a dispatcher restart and cannot be
+    reaped here). It speaks for the run only under the same claim and from a pid of this run:
+    the dispatcher's own worker, or the owner-side interpreter ``worker_bound`` recorded under
+    that claim — ``session_kanban._record_worker_result`` writes the interpreter's pid, never the
+    spawned submitter's ``tasks.worker_pid``."""
+    return _managed_run_result(conn, task_id, worker_pid, claim_lock).get("exit_code")
+
+
+def managed_run_interrupt_cause(conn, task_id, worker_pid, claim_lock):
+    """A causa de interrupção gravada no ``worker_result`` do run atual, ou None."""
+    return _managed_run_result(conn, task_id, worker_pid, claim_lock).get("interrupt_cause")

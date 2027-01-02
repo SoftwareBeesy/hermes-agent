@@ -62,6 +62,49 @@ def build_kanban_policy(connection, params, config):
                    request_json=json.dumps(request, sort_keys=True), kanban_json=json.dumps(context)), private
 
 
+def _admit_claim(conn, params, session_id, owner_db, request_id):
+    """Record this session's admission for the claim, or take possession from a gone owner.
+
+    Either this exact attempt was already admitted to this session (a retry after a crash
+    between session creation and admission: markers are keyed on the deterministic request
+    identity, so the same session wins), or the marker names a previous owner that is provably
+    gone — its pid is dead or the number now belongs to another process. Then the new owner
+    writes its own marker (``took_over_from``) instead of refusing, so a lost owner no longer
+    wedges the card. A live previous owner keeps the claim: the attempt is refused as stale.
+
+    Caller holds a write transaction on the Kanban DB (the cross-profile dispatch bus).
+    """
+    import os
+    import psutil
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_owner_recovery import _owner_process_gone
+    from hermes_cli.process_identity import worker_birth
+
+    def receipt(**extra):
+        payload = {'db': owner_db, 'session_id': session_id, 'request_id': request_id,
+                   'pid': os.getpid(), 'birth': worker_birth(psutil.Process())}
+        payload.update(extra)
+        return payload
+
+    marker = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND run_id=? AND kind='owner_admitted' "
+        "ORDER BY id DESC LIMIT 1", (params['task_id'], params['run_id'])).fetchone()
+    if marker:
+        prior = json.loads(marker[0])
+        if prior.get('session_id') == session_id:
+            return
+        if not _owner_process_gone(prior):
+            raise AuthorityRefusal('stale_kanban_claim')
+        kb._append_event(conn, params['task_id'], 'owner_admitted',
+                         receipt(took_over_from=prior.get('session_id')), run_id=params['run_id'])
+        return
+    task = kb.get_task(conn, params['task_id'])
+    if not (task and task.status == 'running' and task.current_run_id == params['run_id']
+            and task.claim_lock == params['claim_lock']):
+        raise AuthorityRefusal('stale_kanban_claim')
+    kb._append_event(conn, task.id, 'owner_admitted', receipt(), run_id=task.current_run_id)
+
+
 def kanban_launch_policy(task, cwd, config, private=None):
     """The launch policy a claimed card runs, its model resolved by ``task_model`` (shared with the
     dispatcher's pre-spawn refusal). Refuses ``invalid_params`` (field ``model``) only when nothing
@@ -117,31 +160,13 @@ async def run_task(connection, params):
                                    trusted_policy=policy, trusted_secrets=private)
     from hermes_cli.kanban_db_connect import connect_closing
     from hermes_cli import kanban_db as kb
-    import os
-    import psutil
-    from hermes_cli.process_identity import worker_birth
     context = json.loads(policy.kanban_json)
 
     def admit_claim():
         # The Kanban DB is the cross-profile dispatch bus (busy_timeout up to 120 s): the claim
         # check and its marker share one write transaction, off the owner loop.
         with connect_closing(Path(context['db'])) as conn, kb.write_txn(conn):
-            # Either this exact attempt was already admitted to this session (retry after a
-            # crash between session creation and admission), or the claim is still current
-            # now; a reclaimed/closed task never reaches resume/submit.
-            marker = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND run_id=? AND kind='owner_admitted' ORDER BY id DESC LIMIT 1",
-                                  (params['task_id'], params['run_id'])).fetchone()
-            if marker:
-                if json.loads(marker[0])['session_id'] != ref.session_id:
-                    raise AuthorityRefusal('stale_kanban_claim')
-            else:
-                task = kb.get_task(conn, params['task_id'])
-                if not (task and task.status == 'running' and task.current_run_id == params['run_id'] and task.claim_lock == params['claim_lock']):
-                    raise AuthorityRefusal('stale_kanban_claim')
-                kb._append_event(conn, task.id, 'owner_admitted',
-                    {'db': owner_db, 'session_id': ref.session_id,
-                     'request_id': request_id, 'pid': os.getpid(), 'birth': worker_birth(psutil.Process())},
-                    run_id=task.current_run_id)
+            _admit_claim(conn, params, ref.session_id, owner_db, request_id)
     from gateway.session_runtime_workers import tracked_write
     await tracked_write(authority, admit_claim)
     await connection.resume(ref, {})
@@ -298,6 +323,13 @@ def _credential_failure_meta(exc):
     return None, None
 
 
+def _interrupt_cause_for(result):
+    """The cause booked for a cut worker turn: ``engine_shutdown`` only when this gateway's own
+    stop/restart interrupted it (``owner_stopped``), never for a clean or operator-stopped turn."""
+    from gateway.session_bot_outcome import owner_stopped
+    return "engine_shutdown" if isinstance(result, dict) and owner_stopped(result) else None
+
+
 def _run_worker_turns(agent, frame, history):
     context = json.loads(frame['policy'].get('kanban_json') or 'null')
     if context is None:
@@ -319,12 +351,14 @@ def _run_worker_turns(agent, frame, history):
                                           **({'turn_author': author} if author is not None else {}))
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
     code, last_output, steer = 1, '', None
+    _interrupt_cause = None
     failure_reason, failure_resets_at = None, None
     provider = getattr(agent, 'provider', None)
     model = getattr(agent, 'model', None)
     try:
         result = _run_task_turns(agent, frame, history, context)
         code = turn_exit_code(result, kanban_worker=True)
+        _interrupt_cause = _interrupt_cause_for(result)
         provider = getattr(agent, 'provider', None) or provider
         model = getattr(agent, 'model', None) or model
         if isinstance(result, dict):
@@ -350,7 +384,7 @@ def _run_worker_turns(agent, frame, history):
         raise
     finally:
         _record_worker_result(
-            context, code, last_output, steer,
+            context, code, last_output, steer, interrupt_cause=_interrupt_cause,
             failure_reason=failure_reason, failure_resets_at=failure_resets_at,
             provider=provider, model=model,
         )
@@ -376,7 +410,7 @@ def record_start_failure(frame, exc):
 
 
 def _record_worker_result(
-    context, code, last_output, pending_steer=None, *,
+    context, code, last_output, pending_steer=None, *, interrupt_cause=None,
     failure_reason=None, failure_resets_at=None, provider=None, model=None,
 ):
     _TURNS_DONE.set()
@@ -390,6 +424,8 @@ def _record_worker_result(
     }
     if pending_steer:
         payload['pending_steer'] = pending_steer
+    if interrupt_cause is not None:
+        payload['interrupt_cause'] = interrupt_cause
     if isinstance(failure_reason, str) and failure_reason:
         payload['failure_reason'] = failure_reason
     if (isinstance(failure_resets_at, (int, float)) and not isinstance(failure_resets_at, bool)

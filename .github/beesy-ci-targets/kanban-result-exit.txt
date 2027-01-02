@@ -1,0 +1,5 @@
+# Alvos do beesy-ci para o PR do escritor da causa do corte (KANRESULTEXIT).
+# Um caminho de arquivo de teste por linha; '#' comenta.
+# Cada mudança nossa adiciona o SEU PRÓPRIO arquivo neste diretório — nunca edite os outros.
+tests/gateway/test_kanban_result_exit.py
+tests/hermes_cli/test_kanban_managed_worker_loss.py
