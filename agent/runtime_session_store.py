@@ -14,6 +14,7 @@ import logging
 import os
 from pathlib import Path
 import queue
+import random
 import sys
 import threading
 import time
@@ -113,6 +114,49 @@ class WorkerOwnerUnreachable(WorkerOwnerUnavailable):
     """A detached worker's dial to a ready owner failed before any request was sent."""
 
 
+# A managed worker starts in parallel with its multiplexed owner, which can be starting,
+# restarting or briefly wedged on another profile's turn. Opening the adoption link is
+# therefore retried with a growing delay for one bounded window; each attempt rediscovers,
+# remints its single-use ticket and redials, so no ticket or link outlives a failed attempt.
+# Only ``worker.adopt`` opens under this budget: once a request has been written, the outcome
+# is unknown and is never replayed.
+_WORKER_ADOPT_OPEN_BUDGET_S = 60.0
+_WORKER_ADOPT_RETRY_BASE_S = 0.25
+_WORKER_ADOPT_RETRY_MAX_S = 1.0
+_TRANSIENT_OWNER_STATES = frozenset({'absent', 'starting'})
+_TRANSIENT_OWNER_REASONS = frozenset({'control_timeout', 'multiplexer_slow', 'runtime_exited'})
+_TRANSIENT_OPEN_ERRORS = (TimeoutError, BlockingIOError, ConnectionRefusedError, FileNotFoundError,
+                          ConnectionError)
+
+
+def _owner_unavailable(*, state=None, reason_code=None, attempts=None, elapsed_s=None):
+    """``owner_unavailable`` with the discovery verdict kept as text and attributes."""
+    fields = []
+    if state is not None:
+        fields.append(f'state={state}')
+    if state is not None or reason_code is not None:
+        fields.append(f'reason_code={reason_code or "none"}')
+    if attempts is not None:
+        fields.append(f'attempts={attempts}')
+    if elapsed_s is not None:
+        fields.append(f'elapsed_s={elapsed_s:.2f}')
+    error = WorkerOwnerUnavailable('owner_unavailable' + (f': {" ".join(fields)}' if fields else ''))
+    error.state, error.reason_code = state, reason_code
+    error.attempts, error.elapsed_s = attempts, elapsed_s
+    return error
+
+
+def _transient_open_failure(exc):
+    """Whether an open failure is the owner not being up *yet*, rather than a final verdict."""
+    if isinstance(exc, (WorkerOwnerStarting, WorkerOwnerUnreachable)):
+        return True
+    if isinstance(exc, WorkerOwnerUnavailable):
+        state = getattr(exc, 'state', None)
+        reason_code = getattr(exc, 'reason_code', None)
+        return state in _TRANSIENT_OWNER_STATES or reason_code in _TRANSIENT_OWNER_REASONS
+    return False
+
+
 # Operations whose refusal may leave the store usable. A capacity refusal on
 # these operations is safe to release because the operation's own caller keeps
 # the original transcript when the write is refused (agent.compaction.stubs:
@@ -208,6 +252,9 @@ class WorkerRPC:
     discovered, identified and ticketed on connect exactly as each call once was.
     """
     asks_receipt_status = True  # the owner answers receipt.status (an older one refuses it: handled)
+    # A managed worker sets this to ``controls.stopped.is_set``: a Stop during the adoption wait
+    # ends it now instead of holding the process for the rest of the budget.
+    should_stop = None
 
     def __init__(self, home):
         self.home = Path(home).resolve()
@@ -235,15 +282,21 @@ class WorkerRPC:
         if discovery.state == 'ready' and discovery.endpoint is not None:
             self.endpoint = discovery.endpoint
         elif discovery.state == 'starting':
-            raise WorkerOwnerStarting('owner_unavailable')
+            error = WorkerOwnerStarting('owner_unavailable')
+            error.state, error.reason_code = discovery.state, discovery.reason_code
+            raise error
         elif discovery.state != 'draining' or self.endpoint is None:
-            raise WorkerOwnerUnavailable('owner_unavailable')
+            error = WorkerOwnerUnavailable('owner_unavailable')
+            error.state, error.reason_code = discovery.state, discovery.reason_code
+            raise error
         from hermes_cli.gateway_runtime import control_home_for
         endpoint = self.endpoint
         try:
             descriptor = query_identify(control_home_for(self.home, endpoint), timeout=5)
             if descriptor.get('pid') == os.getpid():
-                raise WorkerPersistenceError('synchronous_self_rpc')
+                error = WorkerPersistenceError('synchronous_self_rpc')
+                error.state, error.reason_code = discovery.state, 'synchronous_self_rpc'
+                raise error
             ticket = _session_ticket(self.home, endpoint, purpose='worker-adoption')
         except (ConnectionError, FileNotFoundError, TimeoutError, GatewayControlInterrupted, DiscoveryError) as exc:
             # A reply cut off mid-read (the owner exited after reading identify or the ticket
@@ -269,6 +322,59 @@ class WorkerRPC:
             raise WorkerOwnerUnreachable('owner_unavailable') from exc
         self.link = _OwnerLink(ws, attachment)
         return self.link
+
+    def _open(self, method):
+        if method != 'worker.adopt':
+            return self._connection()
+        return self._open_for_adoption()
+
+    def _open_for_adoption(self):
+        """Open the adoption link, retrying transient failures for the bounded startup window.
+
+        Every attempt goes through ``_connection`` again, so discovery, the single-use ticket and
+        the dial are all fresh; a failed attempt leaves no link or ticket behind. Permanent owner
+        verdicts and any failure after the request is written are raised immediately.
+        """
+        started = time.monotonic()
+        deadline = started + _WORKER_ADOPT_OPEN_BUDGET_S
+        attempts = 0
+        state = reason_code = None
+        delay = _WORKER_ADOPT_RETRY_BASE_S
+        last_error = None
+
+        def final_state():
+            if state is not None:
+                return state
+            return 'ready' if self.endpoint is not None else 'unavailable'
+
+        while True:
+            if self.should_stop is not None and self.should_stop():
+                raise _owner_unavailable(state=final_state(), reason_code='worker_stopped',
+                                         attempts=attempts, elapsed_s=time.monotonic() - started)
+            attempts += 1
+            try:
+                return self._connection()
+            except WorkerOwnerUnavailable as exc:
+                last_error = exc
+                state = getattr(exc, 'state', state)
+                reason_code = getattr(exc, 'reason_code', None) or reason_code
+                if not _transient_open_failure(exc):
+                    raise _owner_unavailable(state=final_state(), reason_code=reason_code,
+                                             attempts=attempts, elapsed_s=time.monotonic() - started) from exc
+            except WorkerPersistenceError:
+                raise  # not an owner verdict (synchronous_self_rpc, ...): final, no wait
+            except _TRANSIENT_OPEN_ERRORS as exc:
+                last_error = exc
+            elapsed = time.monotonic() - started
+            if self.should_stop is not None and self.should_stop():
+                raise _owner_unavailable(state=final_state(), reason_code='worker_stopped',
+                                         attempts=attempts, elapsed_s=elapsed)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise _owner_unavailable(state=final_state(), reason_code=reason_code, attempts=attempts,
+                                         elapsed_s=elapsed) from last_error
+            time.sleep(min(random.uniform(delay * 0.5, delay), remaining))
+            delay = min(delay * 2, _WORKER_ADOPT_RETRY_MAX_S)
 
     def _drop(self):
         link, self.link = self.link, None
@@ -301,7 +407,7 @@ class WorkerRPC:
                 link.send(request_id, message)
 
             try:
-                link = self._connection()
+                link = self._open(method)
                 try:
                     send(link)
                 except ConnectionClosed:
