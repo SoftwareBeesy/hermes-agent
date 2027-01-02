@@ -1,0 +1,6 @@
+# KANPRHOSTID1 (P-15) — o guard `active_pr` mede o PR citado com a identidade de leitura do
+# host quando o perfil dono não tem login, e "não consegui medir" vira motivo próprio
+# (`active_pr_nao_medido`) em vez de "PR aberto".
+tests/hermes_cli/test_kanban_respawn_guard_pr_state.py
+tests/hermes_cli/test_kanban_review_lifecycle.py
+tests/hermes_cli/test_kanban_review_lifecycle_complete.py

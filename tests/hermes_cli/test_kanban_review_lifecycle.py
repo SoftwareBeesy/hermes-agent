@@ -457,7 +457,7 @@ def test_active_pr_guard_skipped_for_review_lane_but_defers_ready_lane(
         ready_id = kb.create_task(conn, title="already PRed", assignee="worker")
         kb.add_comment(conn, ready_id, author="worker", body=pr_comment)
 
-        assert kbd.check_respawn_guard(conn, ready_id) == "active_pr"
+        assert kbd.check_respawn_guard(conn, ready_id) == "active_pr_nao_medido"
         assert kbd.check_respawn_guard(conn, review_id, lane="review") is None
 
         res = kbd.dispatch_once(conn, dry_run=True)
@@ -465,7 +465,7 @@ def test_active_pr_guard_skipped_for_review_lane_but_defers_ready_lane(
         guarded = dict(res.respawn_guarded)
         assert review_id in spawned_ids
         assert ready_id not in spawned_ids
-        assert guarded.get(ready_id) == "active_pr"
+        assert guarded.get(ready_id) == "active_pr_nao_medido"
 
         # Rate-limit cooldown still defers the review lane.
         _now = int(__import__("time").time())
@@ -521,18 +521,18 @@ def test_active_pr_guard_lifts_for_profile_handed_the_card_after_the_pr(
         _backdate_comments(conn, closer_id)
         assert kb.assign_task(conn, closer_id, "closer") is True
 
-        assert kbd.check_respawn_guard(conn, dev_id) == "active_pr"
+        assert kbd.check_respawn_guard(conn, dev_id) == "active_pr_nao_medido"
         assert kbd.check_respawn_guard(conn, closer_id) is None
 
         res = kbd.dispatch_once(conn, dry_run=True)
         assert closer_id in [s[0] for s in res.spawned]
-        assert dict(res.respawn_guarded).get(dev_id) == "active_pr"
+        assert dict(res.respawn_guarded).get(dev_id) == "active_pr_nao_medido"
 
         kb.add_comment(
             conn, closer_id, author="closer",
             body="Pushed to https://github.com/example/repo/pull/44",
         )
-        assert kbd.check_respawn_guard(conn, closer_id) == "active_pr"
+        assert kbd.check_respawn_guard(conn, closer_id) == "active_pr_nao_medido"
 
 
 def test_active_pr_guard_holds_through_same_profile_reassign_and_unassign(
@@ -556,16 +556,16 @@ def test_active_pr_guard_holds_through_same_profile_reassign_and_unassign(
         kb.add_comment(conn, tid, author="dev", body=pr_comment)
         _backdate_comments(conn, tid)
         assert kb.assign_task(conn, tid, "dev") is True
-        assert kbd.check_respawn_guard(conn, tid) == "active_pr"
+        assert kbd.check_respawn_guard(conn, tid) == "active_pr_nao_medido"
         assert kb.reassign_task(conn, tid, "dev", reclaim_first=True) is True
-        assert kbd.check_respawn_guard(conn, tid) == "active_pr"
+        assert kbd.check_respawn_guard(conn, tid) == "active_pr_nao_medido"
 
         assert kb.assign_task(conn, tid, None) is True
-        assert kbd.check_respawn_guard(conn, tid) == "active_pr"
+        assert kbd.check_respawn_guard(conn, tid) == "active_pr_nao_medido"
         # The dispatcher's own default_assignee write is not an operator handoff.
         res = kbd.dispatch_once(conn, dry_run=False, default_assignee="dev")
         assert tid in res.auto_assigned_default
-        assert dict(res.respawn_guarded).get(tid) == "active_pr"
+        assert dict(res.respawn_guarded).get(tid) == "active_pr_nao_medido"
         assert tid not in [s[0] for s in res.spawned]
 
         # A real handoff after all of that still lifts the guard.
