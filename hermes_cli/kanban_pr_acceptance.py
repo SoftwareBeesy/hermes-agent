@@ -19,10 +19,35 @@ from urllib.parse import quote
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
 
+# The literal placeholder from the docs/help text is not a repository: a card that stores it can
+# never satisfy collect_acceptance(), so it must never be accepted as a contract.
+_PLACEHOLDER_CONTRACTS = frozenset({"owner/repo"})
+
+
+def is_placeholder_contract(value: str | None) -> bool:
+    """True when ``value`` is the documentation placeholder rather than a real repository."""
+    return isinstance(value, str) and value.strip().lower() in _PLACEHOLDER_CONTRACTS
+
+
+def contract_repo(value: str | None) -> str | None:
+    """Repository a contract points at: ``owner/repo`` for repo text, the URL's repo for a PR URL."""
+    if not isinstance(value, str):
+        return None
+    match = _PR.fullmatch(value)
+    if match:
+        return match.group(1)
+    return value if _REPO.fullmatch(value) else None
+
 
 def validate_contract(value: str | None) -> str:
     if value is None or value == "local-only":
         return "local-only"
+    if is_placeholder_contract(value):
+        raise ValueError(
+            "completion_contract must name a real repository: 'OWNER/REPO' is the documentation "
+            "placeholder, not a repo. Pass '<owner>/<repo>' (e.g. 'SoftwareBeesy/hermes-agent') or "
+            "the exact GitHub PR URL, or 'local-only' when no PR gate is required"
+        )
     if not isinstance(value, str) or not (_REPO.fullmatch(value) or _PR.fullmatch(value)):
         raise ValueError("completion_contract must be local-only, OWNER/REPO, or an exact GitHub PR URL")
     return value
@@ -141,6 +166,14 @@ def collect_acceptance(contract: str, published_pr: str | None,
                "pr_url": published_pr, "checks": [],
                "recovery": "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
                            "Use kanban_block if human input is needed; receipts remain on the task event log."}
+    if is_placeholder_contract(contract):
+        receipt["detail"] = (
+            "The persisted completion contract is the documentation placeholder "
+            f"{contract!r}; it cannot be verified. Rebind it once the PR exists: "
+            f"hermes kanban edit <task-id> --completion-contract <owner>/<repo> "
+            "(or the exact PR URL) --contract-reason '<why>'"
+        )
+        return receipt
     try:
         profile_home = _assignee_profile_home(assignee)
         declared = _PR.fullmatch(contract)
